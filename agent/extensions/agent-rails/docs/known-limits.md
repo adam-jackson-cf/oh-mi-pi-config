@@ -44,6 +44,9 @@ What the rails do not catch or measure today.
   A bare import of an owned package resolves to the first target of its `exports` "." entry, in
   key order across every condition, that is a repository script, whatever conditions the
   importer runs under.
+- TypeScript import resolution follows `extends` only through repository files (`./` or `../`); a
+  package base is not read, so a `${configDir}` alias it defines is not resolved and imports
+  through it are treated as third-party. `${configDir}` in a repository config is not expanded.
 - The structure-naming candidate proposers (`kind-candidates`, `consumer-candidates`, `name-pairs`)
   propose for the languages their question has settings for in thresholds.json. Every Go setting and
   TypeScript's kind and consumer settings run in shadow: those judgments rest on few labelled

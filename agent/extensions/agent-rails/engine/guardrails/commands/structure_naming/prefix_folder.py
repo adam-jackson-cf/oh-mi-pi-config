@@ -320,6 +320,22 @@ def head_paths(
     return sorted(path for path in entries if not matches_any(path, excluded)), entries
 
 
+def blob_texts(
+    repo: Path, entries: dict[str, Any], paths: list[str]
+) -> dict[str, str | None]:
+    files = [
+        path
+        for path in paths
+        if entries[path].kind == "blob" and entries[path].mode != "120000"
+    ]
+    blobs = read_blobs(repo, sorted({entries[path].oid for path in files}))
+    texts: dict[str, str | None] = {}
+    for path in files:
+        data = blobs.get(entries[path].oid, b"")
+        texts[path] = decoded(path, data) if len(data) < MAX_SOURCE_BYTES else ""
+    return texts
+
+
 def sources(
     repo: Path, paths: list[str], entries: dict[str, Any], language: str
 ) -> dict[str, str | None]:
@@ -331,16 +347,13 @@ def sources(
         if language != "python"
         and (found := modules.nearest(path, modules.TSCONFIG, tracked)) is not None
     }
-    files = [
-        path
-        for path in [*members, *sorted(configs)]
-        if entries[path].kind == "blob" and entries[path].mode != "120000"
-    ]
-    blobs = read_blobs(repo, sorted({entries[path].oid for path in files}))
-    texts: dict[str, str | None] = {}
-    for path in files:
-        data = blobs.get(entries[path].oid, b"")
-        texts[path] = decoded(path, data) if len(data) < MAX_SOURCE_BYTES else ""
+    texts = blob_texts(repo, entries, [*members, *sorted(configs)])
+    modules.load_extended(
+        configs,
+        lambda path: texts.get(path) or "",
+        tracked,
+        lambda paths: texts.update(blob_texts(repo, entries, paths)),
+    )
     return texts
 
 
@@ -373,12 +386,14 @@ def evidence_of(
     language: str, texts: Mapping[str, str | None], commits: list[set[str]]
 ) -> Evidence:
     configs = {
-        path: modules.tsconfig(path, text or "")
-        for path, text in texts.items()
+        path: modules.tsconfig(path, lambda config: texts[config] or "", texts)
+        for path in texts
         if PurePosixPath(path).name == modules.TSCONFIG
     }
     trees = {
-        path: parsed(path, text) for path, text in texts.items() if path not in configs
+        path: parsed(path, text)
+        for path, text in texts.items()
+        if PurePosixPath(path).suffix != ".json"
     }
     graph = (
         python_links(trees) if language == "python" else script_links(trees, configs)

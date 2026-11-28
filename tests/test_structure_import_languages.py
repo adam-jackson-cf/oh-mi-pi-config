@@ -125,6 +125,29 @@ class TypeScriptImportTests(RepoCase):
                     (DIRECTION, f"unmapped or upward import {target}")
                 ]
 
+    def test_aliases_inherited_through_tsconfig_extends_resolve(self) -> None:
+        path = "web/src/shared/leak.ts"
+        files = {
+            **SCRIPT_BASE,
+            "tsconfig.base.json": (
+                '{"compilerOptions": {"baseUrl": "web", "paths": {"@/*": ["src/*"]}}}'
+            ),
+            "web/tsconfig.json": '{"extends": "../tsconfig.base"}',
+            path: 'import { orders } from "@/features/orders";\n',
+        }
+        found = self.direction(files, path, SCRIPT_CONFIG)
+        assert [(item.rule_id, item.message) for item in found] == [
+            (DIRECTION, "unmapped or upward import @/features/orders")
+        ]
+
+    def test_escaped_specifiers_resolve_to_their_decoded_value(self) -> None:
+        path = "web/src/shared/leak.ts"
+        files = {**SCRIPT_BASE, path: 'import "../features/\\u006frders";\n'}
+        found = self.direction(files, path, SCRIPT_CONFIG)
+        assert [(item.rule_id, item.message) for item in found] == [
+            (DIRECTION, "unmapped or upward import ../features/orders")
+        ]
+
     def test_downward_and_own_tier_imports_are_allowed(self) -> None:
         path = "web/src/features/report.ts"
         source = (
@@ -255,6 +278,14 @@ class GoImportTests(RepoCase):
                 internal("api/http"),
             ),
         }
+        found = self.direction(files, path, GO_CONFIG)
+        assert [item.message for item in found] == [
+            f"unmapped or upward import {internal('api/http')}"
+        ]
+
+    def test_escaped_import_paths_resolve_to_their_decoded_value(self) -> None:
+        path = "svc/internal/store/orders/orders.go"
+        files = {**GO_BASE, path: go_source("orders", internal("api/\\x68ttp"))}
         found = self.direction(files, path, GO_CONFIG)
         assert [item.message for item in found] == [
             f"unmapped or upward import {internal('api/http')}"

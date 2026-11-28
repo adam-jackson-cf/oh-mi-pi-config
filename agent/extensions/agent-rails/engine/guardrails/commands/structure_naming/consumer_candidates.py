@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING, Any
 
 from guardrails.commands.structure_naming import (
     consumer_languages,
+    importers,
     programs,
     scan_scope,
 )
 from guardrails.context.changes import (
     DiffError,
     changed_paths,
-    read_blobs,
     tree_entries,
 )
 from guardrails.context.config.house_style import apply_exceptions
@@ -353,17 +353,16 @@ def head_tree(
     repo: Path, head: str, excluded_paths: list[str], languages: Collection[str]
 ) -> dict[str, str]:
     tree: dict[str, str] = {}
-    want: list[tuple[str, str]] = []
-    for path, (_, kind, oid, size) in tree_entries(repo, head).items():
+    want: list[str] = []
+    entries = tree_entries(repo, head)
+    for path, (_, kind, _, size) in entries.items():
         if matches_any(path, excluded_paths):
             continue
         if kind == "blob" and PurePosixPath(path).name == "SKILL.md":
             tree[path] = ""
         elif wanted(path, kind, size, languages):
-            want.append((path, oid))
-    blobs = read_blobs(repo, sorted({oid for _, oid in want}))
-    for path, oid in want:
-        tree[path] = blobs[oid].decode("utf-8", "replace")
+            want.append(path)
+    tree.update(importers.head_texts(repo, entries, want))
     return tree
 
 

@@ -218,6 +218,16 @@ class ConsumerCandidatesCommandTests(unittest.TestCase):
         assert not any(path.startswith("pkg/entrypoints/") for path in tree)
         assert consumer_candidates.head_tree(self.repo, self.head, ["*"], PYTHON) == {}
 
+    def test_the_head_tree_reads_the_configs_a_tsconfig_extends(self) -> None:
+        files = {
+            "web/tsconfig.json": '{"extends": "../configs/base.json"}',
+            "configs/base.json": '{"compilerOptions": {"paths": {"@/*": ["web/*"]}}}',
+            "web/a.ts": "export const a = 1;\n",
+        }
+        head = self.commit(files)
+        tree = consumer_candidates.head_tree(self.repo, head, [], ("typescript",))
+        assert tree["configs/base.json"] == files["configs/base.json"]
+
     def test_an_unreadable_blob_batch_is_a_finding(self) -> None:
         failed = SimpleNamespace(returncode=1, stdout=b"", stderr=b"bad object")
         with patch.object(changes, "run_bytes", return_value=failed):

@@ -4,15 +4,19 @@ importers)."""
 
 from __future__ import annotations
 
+import posixpath
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from guardrails.context.changes import TreeEntry, read_blobs
 from guardrails.foundation.source import go, modules, python, typescript
 from guardrails.foundation.source.tree import SourceError, language_of
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ast_grep_py import SgNode
 
 GO_MODULE = "go.mod"
@@ -160,3 +164,23 @@ def manifests(languages: Collection[str]) -> frozenset[str]:
     go.mod for Go."""
     names = {"typescript": modules.TSCONFIG, "go": GO_MODULE}
     return frozenset(names[language] for language in languages if language in names)
+
+
+def head_texts(
+    repo: Path, entries: Mapping[str, TreeEntry], paths: list[str]
+) -> dict[str, str]:
+    """The text of the head-tree blobs at paths, with each repository config their
+    tsconfig.json files extend, which import resolution reads too."""
+    found: dict[str, str] = {}
+
+    def load(more: list[str]) -> None:
+        blobs = [path for path in more if entries[path].kind == "blob"]
+        data = read_blobs(repo, sorted({entries[path].oid for path in blobs}))
+        found.update({
+            path: data[entries[path].oid].decode("utf-8", "replace") for path in blobs
+        })
+
+    load(paths)
+    configs = [path for path in found if posixpath.basename(path) == modules.TSCONFIG]
+    modules.load_extended(configs, found.__getitem__, entries, load)
+    return found
