@@ -279,7 +279,7 @@ describe("/agentrails configure", () => {
 		assert.deepEqual(mergePolicies, before.mergePolicies);
 		assert.equal(afterMerge, undefined);
 		const prefilled = s.asked.find(entry => entry.title === "judgments: extension-impact/impact");
-		assert.deepEqual(prefilled?.options, ["follow global (enforced)", "shadow", "off"]);
+		assert.deepEqual(prefilled?.options, ["follow global (shadow)", "off"]);
 		assert.ok(s.asked.some(entry => entry.title === "gates.commitChecks" || entry.title.startsWith("Run commands.commit")));
 	}, TIMEOUT_MS);
 

@@ -51,7 +51,10 @@
       "combination": "jev_only",
       "action": "review_queue",
       "policy_area": "harness",
-      "mode": "enforced",
+      "mode": "shadow",
+      "shadow_exit": {
+        "labelled_flags": 10
+      },
       "tuned_threshold": 0.47,
       "threshold": 0.28,
       "rule": "P(impact) >= threshold flags the repository for review",
@@ -166,7 +169,8 @@
     "next_fix": "T2 is owner-confirmed and EI049 relabelled; EI055 and EI057 (a worktree-placement guard that today's mode.runs already lists) stay 1 under Y2, which T2's clarification keeps; grow the structured set before tuning again"
   },
   "shortfalls": [
-    "extension-impact@2 (config state, no mode) is not re-measured: the threshold 0.28 and every result are from extension-impact@1 (decisions.impact.measured_on); the rail stays enforced at 0.28, the safe side, until the council_queue run and re-score",
+    "extension-impact@2 (config state, no mode) is not re-measured: the threshold 0.28 and every result are from extension-impact@1 (decisions.impact.measured_on); the rail runs in shadow at 0.28 until the council_queue run and re-score",
+    "dev held-out at the tuned threshold 0.47 is P 0.731 R 0.831 over 25 folds (11 below), under the 0.8/0.9 minimums, so tune_threshold gives no decision; shadow until 10 labelled flags, then enforce when precision meets the target",
     "the config state drops the profile's languages and test adapters; 9 labels decided from them await evidence review (council_queue.evidence_review)",
     "test recall 0.8 is below the 0.9 minimum at the tuned threshold 0.47; the rail therefore notifies the owner on every no and stores the revision instead of skipping silently",
     "the dev-chosen escalation band misses 1 of 10 test positives",
@@ -174,7 +178,7 @@
     "owner review covers the T2 ruling only; no per-case owner review of the other labels",
     "the minimal stratum was dropped: about 20 dev cases per label remain; grow to 50+ per label at the next retune",
     "band removed: no fallback judge; threshold is the former no_at_most pending retune",
-    "safe side: yes keeps the review task; retune pending"
+    "shadow: every verdict is logged for review and the review task stays; retune pending"
   ],
   "label_guide": {
     "labelled_version": "b38b04aab5d74a264cd52a0fc59770953f3df57a951170a5dfbd7bc5eed58352",
