@@ -8,22 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from guardrails.commands.structure_naming import importers, scan_scope
 from guardrails.commands.structure_naming.name_pair.propose import (
     RESOLVER_FILES,
     NameIndex,
     Pair,
     Proposer,
 )
-from guardrails.commands.structure_naming.scan_scope import (
-    checked,
-    is_vendored_path,
-    language_list,
-)
 from guardrails.context.changes import (
     DiffError,
     TreeEntry,
     changed_paths,
-    read_blobs,
     tree_entries,
 )
 from guardrails.context.config.house_style import apply_exceptions
@@ -244,7 +239,7 @@ def owned_sources(entries: dict[str, TreeEntry], excluded: list[str]) -> list[st
         and (
             language_of(path) is not None or PurePosixPath(path).name in RESOLVER_FILES
         )
-        and not is_vendored_path(path)
+        and not scan_scope.is_vendored_path(path)
         and not bundled(path)
         and size.isdigit()
         and int(size) < MAX_SOURCE_BYTES
@@ -255,8 +250,7 @@ def owned_sources(entries: dict[str, TreeEntry], excluded: list[str]) -> list[st
 def head_tree(repo: Path, head: str, excluded: list[str]) -> dict[str, str]:
     entries = tree_entries(repo, head)
     paths = owned_sources(entries, excluded)
-    blobs = read_blobs(repo, sorted({entries[path].oid for path in paths}))
-    return {path: blobs[entries[path].oid].decode("utf-8", "replace") for path in paths}
+    return importers.head_texts(repo, entries, paths)
 
 
 def name_pair_candidates(
@@ -269,7 +263,7 @@ def name_pair_candidates(
     (both names share it): the kernel asks for the languages its question has settings for,
     a measurement for any language this proposer reads."""
     sources = Sources(tree, lambda path: is_test_source(path, config))
-    index = NameIndex(tree, sources.is_test, checked(languages, READS))
+    index = NameIndex(tree, sources.is_test, scan_scope.checked(languages, READS))
     found = []
     for pair in Proposer(index).propose():
         paths = {pair["a"].get("path"), pair["b"].get("path")}
@@ -289,7 +283,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     parser = argparse.ArgumentParser(description=SUBCOMMANDS["name-pairs"].summary)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
-    parser.add_argument("--languages", required=True, type=language_list)
+    parser.add_argument("--languages", required=True, type=scan_scope.language_list)
     args = parser.parse_args(argv)
     excluded = as_list(checker_settings(config, "check").get("exclude")) + as_list(
         checker_settings(config, "python").get("excluded_paths")

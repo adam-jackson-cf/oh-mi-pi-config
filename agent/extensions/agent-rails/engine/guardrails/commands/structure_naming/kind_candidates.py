@@ -17,7 +17,6 @@ from guardrails.commands.structure_naming.scan_scope import (
 from guardrails.context.changes import (
     DiffError,
     changed_paths,
-    read_blobs,
     tree_entries,
 )
 from guardrails.context.config.house_style import apply_exceptions
@@ -185,15 +184,12 @@ def head_tree(
     paths = owned(sorted(entries))
     resolving = importers.manifests(languages)
     want = [
-        (path, entries[path].oid)
+        path
         for path in paths
-        if (runs(path, languages) or os.path.basename(path) in resolving)
-        and entries[path].kind == "blob"
+        if runs(path, languages) or os.path.basename(path) in resolving
     ]
     found = dict.fromkeys(paths, "")
-    blobs = read_blobs(repo, sorted({oid for _, oid in want}))
-    for path, oid in want:
-        found[path] = blobs[oid].decode("utf-8", "replace")
+    found.update(importers.head_texts(repo, entries, want))
     return found
 
 

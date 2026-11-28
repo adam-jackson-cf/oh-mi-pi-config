@@ -276,6 +276,23 @@ class ImportGraphTests(unittest.TestCase):
 
 @pytest.mark.fast
 class ScriptGroupTests(unittest.TestCase):
+    def test_script_imports_follow_extends_and_skip_invalid_escapes(self) -> None:
+        texts = {
+            "tsconfig.base.json": (
+                '{"compilerOptions": {"paths": {"@shop/*": ["web/src/shop/*"]}}}'
+            ),
+            "web/tsconfig.json": '{"extends": "../tsconfig.base.json"}',
+            "web/src/shop/line.ts": "export type Line = 1;\n",
+            "web/src/shop/view.ts": "import type { Line } from '@shop/line';\n",
+            "web/src/shop/bad.ts": "const x = require('./\\u{110000}');\n",
+        }
+        evidence = prefix_folder.evidence_of("typescript", texts, [])
+        assert {
+            path: sorted(found) for path, found in evidence.graph.edges.items() if found
+        } == {"web/src/shop/view.ts": ["web/src/shop/line.ts"]}
+        assert evidence.graph.edges["web/src/shop/bad.ts"] == set()
+        assert "tsconfig.base.json" not in evidence.words
+
     def test_script_stems_split_at_separators_and_case_boundaries(self) -> None:
         assert prefix_folder.script_name_tokens("userProfile-store.service") == [
             "user",
@@ -446,6 +463,19 @@ class PrefixFolderCommandTests(unittest.TestCase):
         assert prefix_folder.cluster_candidates(repo, head, "go", {}) == []
         with pytest.raises(ValueError, match="no definition for shell"):
             prefix_folder.cluster_candidates(repo, head, "shell", {})
+
+    def test_script_candidates_read_aliases_inherited_through_extends(self) -> None:
+        head_files = {
+            "tsconfig.base.json": (
+                '{"compilerOptions": {"paths": {"@rec/*": ["web/src/records/*"]}}}'
+            ),
+            "web/tsconfig.json": '{"extends": "../tsconfig.base.json"}',
+            "web/src/records/auditLog.ts": "export const log = 1;\n",
+            "web/src/records/audit-view.ts": "import { log } from '@rec/auditLog';\n",
+        }
+        repo, _, head = self.repository({"head": head_files})
+        (candidate,) = prefix_folder.cluster_candidates(repo, head, "typescript", {})
+        assert candidate["pairs"][0]["features"]["import_edge"] == 1.0
 
     def test_unreadable_commits_are_a_finding(self) -> None:
         repo, base, _ = self.repository(FIXTURE["cases"][0])

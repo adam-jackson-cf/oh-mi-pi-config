@@ -458,14 +458,79 @@ def jsonc(text: str) -> Any:
     return json.loads(JSONC_TRAILING_COMMA.sub(kept_string, without_comments))
 
 
-def compiler_options(path: str, text: str) -> dict[str, Any]:
+def config_data(path: str, text: str) -> dict[str, Any]:
     try:
         data = jsonc(text)
     except ValueError as error:
         raise SourceError(f"{path}: {error}") from error
-    options = data.get("compilerOptions", {}) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise SourceError(f"{path}: compilerOptions must be an object")
+    return data
+
+
+def compiler_options(path: str, data: dict[str, Any]) -> dict[str, Any]:
+    options = data.get("compilerOptions", {})
     if not isinstance(options, dict):
         raise SourceError(f"{path}: compilerOptions must be an object")
+    return options
+
+
+def extended(path: str, data: dict[str, Any], exists: Container[str]) -> list[str]:
+    bases = data.get("extends", [])
+    bases = [bases] if isinstance(bases, str) else bases
+    if not isinstance(bases, list) or not all(isinstance(base, str) for base in bases):
+        raise SourceError(f"{path}: extends must be a string or a list of strings")
+    found = []
+    for base in bases:
+        if not base.startswith(("./", "../")):
+            continue
+        target = joined(folder_of(path), base)
+        candidates = [] if target is None else [target, f"{target}.json"]
+        match = next((item for item in candidates if item in exists), None)
+        if match is None:
+            raise SourceError(
+                f"{path}: extends {base!r} is not a file in the repository"
+            )
+        found.append(match)
+    return found
+
+
+def load_extended(
+    configs: Iterable[str],
+    text: Callable[[str], str],
+    tracked: Container[str],
+    load: Callable[[list[str]], None],
+) -> None:
+    done: set[str] = set()
+    pending = set(configs)
+    while pending:
+        done |= pending
+        bases: set[str] = set()
+        for path in sorted(pending):
+            try:
+                bases.update(extended(path, config_data(path, text(path)), tracked))
+            except SourceError:
+                continue
+        pending = bases - done
+        load(sorted(pending))
+
+
+def inherited(
+    path: str,
+    read: Callable[[str], str],
+    exists: Container[str],
+    seen: tuple[str, ...] = (),
+) -> dict[str, tuple[str, Any]]:
+    if path in seen:
+        raise SourceError(f"{seen[0]}: extends cycle at {path}")
+    data = config_data(path, read(path))
+    options: dict[str, tuple[str, Any]] = {}
+    for base in extended(path, data, exists):
+        options.update(inherited(base, read, exists, (*seen, path)))
+    own = compiler_options(path, data)
+    options.update({
+        key: (folder_of(path), own[key]) for key in ("baseUrl", "paths") if key in own
+    })
     return options
 
 
@@ -489,16 +554,24 @@ def package_manifest(path: str, text: str) -> dict[str, Any]:
     return data
 
 
-def package_entry(manifest: dict[str, Any]) -> str | None:
-    """The file a bare import of a package names, relative to its folder: package.json
-    exports when it is a string or has a string "." entry, or else main."""
+def export_targets(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    if not isinstance(value, list):
+        return []
+    return [target for item in value for target in export_targets(item)]
+
+
+def package_entries(manifest: dict[str, Any]) -> tuple[str, ...]:
+    """The files a bare import of a package may name, relative to its folder: the "."
+    export's targets under every condition in order, or else main."""
     exports = manifest.get("exports")
-    if isinstance(exports, dict):
+    if isinstance(exports, dict) and any(key.startswith(".") for key in exports):
         exports = exports.get(".")
-    return next(
-        (value for value in (exports, manifest.get("main")) if isinstance(value, str)),
-        None,
-    )
+    main = manifest.get("main")
+    return tuple(export_targets(exports)) or ((main,) if isinstance(main, str) else ())
 
 
 def pyproject(path: str, text: str) -> dict[str, Any]:
@@ -533,17 +606,16 @@ def project_scripts(path: str, text: str) -> list[tuple[str, str]]:
     return found
 
 
-def tsconfig(path: str, text: str) -> TsConfig:
-    options = compiler_options(path, text)
-    folder = folder_of(path)
-    base_url = options.get("baseUrl")
-    if base_url is not None and not isinstance(base_url, str):
-        raise SourceError(f"{path}: compilerOptions.baseUrl must be a string")
-    return TsConfig(
-        folder,
-        None if base_url is None else joined(folder, base_url),
-        path_mappings(path, options.get("paths", {})),
-    )
+def tsconfig(path: str, read: Callable[[str], str], exists: Container[str]) -> TsConfig:
+    options = inherited(path, read, exists)
+    base_url = None
+    if "baseUrl" in options:
+        base_folder, value = options["baseUrl"]
+        if not isinstance(value, str):
+            raise SourceError(f"{path}: compilerOptions.baseUrl must be a string")
+        base_url = joined(base_folder, value)
+    paths_folder, paths = options.get("paths", (folder_of(path), {}))
+    return TsConfig(paths_folder, base_url, path_mappings(path, paths))
 
 
 def script_file(base: str, tracked: Container[str]) -> str | None:
@@ -623,7 +695,7 @@ class ScriptResolver:
 
     def config(self, path: str) -> TsConfig:
         if path not in self.configs:
-            self.configs[path] = tsconfig(path, self.read(path))
+            self.configs[path] = tsconfig(path, self.read, self.tracked)
         return self.configs[path]
 
     def config_path(self, importer: str) -> str | None:

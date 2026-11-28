@@ -33,7 +33,7 @@ from guardrails.foundation.source.modules import (
     SymbolUse,
     folder_of,
     joined,
-    package_entry,
+    package_entries,
     package_manifest,
     script_file,
 )
@@ -109,10 +109,10 @@ def is_test(path: str, config: dict[str, Any], adapter: str) -> bool:
 
 @dataclass(frozen=True)
 class Package:
-    """A package.json package: its folder and the file a bare import of it names."""
+    """A package.json package: its folder and the files a bare import of it may name."""
 
     folder: str
-    entry: str | None
+    entries: tuple[str, ...]
 
 
 def package_manifests(
@@ -132,7 +132,7 @@ def package_manifests(
             problems.append(owned_source.manifest_finding(manifest, error))
             continue
         if isinstance(data.get("name"), str):
-            found[data["name"]] = Package(folder_of(manifest), package_entry(data))
+            found[data["name"]] = Package(folder_of(manifest), package_entries(data))
     return found, problems
 
 
@@ -171,15 +171,24 @@ def package_location(specifier: str, owned: Owned) -> tuple[Package, str] | None
 
 
 def package_target(specifier: str, owned: Owned) -> str | None:
-    """The script a bare specifier names in an owned package: the package's exports or
-    main entry for its name, a file or folder index under it for a subpath."""
+    """The script a bare specifier names in an owned package: the first of the package's
+    entries that is a repository script for its name, a file or folder index under it
+    for a subpath."""
     found = package_location(specifier, owned)
     if found is None:
         return None
     package, subpath = found
-    relative = subpath or package.entry
-    base = None if relative is None else joined(package.folder, relative)
-    return None if base is None else script_file(base, owned.scripts.tracked)
+    relatives = (subpath,) if subpath else package.entries
+    bases = (joined(package.folder, item) for item in relatives)
+    return next(
+        (
+            path
+            for base in bases
+            if base is not None
+            and (path := script_file(base, owned.scripts.tracked)) is not None
+        ),
+        None,
+    )
 
 
 def owned_target(path: str, specifier: str, owned: Owned) -> str | None:

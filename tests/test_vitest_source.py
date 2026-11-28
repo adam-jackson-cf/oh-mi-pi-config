@@ -21,7 +21,7 @@ from guardrails.commands.adapters.vitest.lint import VITEST
 from guardrails.context.config.entry_points import entry_points
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.source import tree
-from guardrails.foundation.source.modules import ScriptResolver, package_entry
+from guardrails.foundation.source.modules import ScriptResolver, package_entries
 
 pytestmark = pytest.mark.fast
 
@@ -603,7 +603,7 @@ class ImportFormTests(unittest.TestCase):
         }
         owned = lint.Owned(
             ("packages/shop",),
-            {"@shop/core": lint.Package("packages/shop", None)},
+            {"@shop/core": lint.Package("packages/shop", ())},
             ScriptResolver(set(files), files.__getitem__),
         )
         rules = [rule for rule in lint.load_patterns() if rule.scope == "tests"]
@@ -625,6 +625,20 @@ class ImportFormTests(unittest.TestCase):
             ({"exports": "./src/index.js"}, "src/index.ts"),
             ({"exports": {".": "./src/main.ts"}}, "src/main.ts"),
             ({"main": "./lib/index.js"}, "lib/index.ts"),
+            ({"exports": {".": {"import": "./src/index.js"}}}, "src/index.ts"),
+            (
+                {"exports": {"import": "./src/esm.js", "require": "./x.cjs"}},
+                "src/esm.ts",
+            ),
+            (
+                {
+                    "exports": {
+                        ".": {"types": "./dist/index.d.ts", "default": ["./src/a.js"]}
+                    },
+                    "main": "./lib/index.js",
+                },
+                "src/a.ts",
+            ),
         ]
         for manifest, entry in manifests:
             with self.subTest(manifest=manifest):
@@ -633,7 +647,7 @@ class ImportFormTests(unittest.TestCase):
                     path: "export function checkout() {} export function inspect() {}",
                     "tests/case.test.ts": "import { inspect } from '@shop/core'; inspect();",
                 }
-                package = lint.Package("packages/shop", package_entry(manifest))
+                package = lint.Package("packages/shop", package_entries(manifest))
                 owned = lint.Owned(
                     ("packages/shop",),
                     {"@shop/core": package},
@@ -650,7 +664,7 @@ class ImportFormTests(unittest.TestCase):
         }
         owned = lint.Owned(
             ("packages/shop",),
-            {"@shop/core": lint.Package("packages/shop", None)},
+            {"@shop/core": lint.Package("packages/shop", ())},
             ScriptResolver(set(files), files.__getitem__),
         )
         assert used_by_tests_only(files, {"packages/shop/index.ts"}, owned) == []

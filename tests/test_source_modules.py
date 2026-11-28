@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
@@ -251,10 +252,12 @@ class TypeScriptResolutionTests(unittest.TestCase):
     "outDir": "dist//keep",
   },
 }"""
-        assert modules.tsconfig("web/tsconfig.json", text) == TsConfig(
+        assert chained("web/tsconfig.json", {"web/tsconfig.json": text}) == TsConfig(
             "web", "web/src", (("@/*", ("./*", "gen/*")),)
         )
-        assert modules.tsconfig("tsconfig.json", "{}") == TsConfig(".", None, ())
+        assert chained("tsconfig.json", {"tsconfig.json": "{}"}) == TsConfig(
+            ".", None, ()
+        )
 
     def test_invalid_tsconfig_files_are_errors(self) -> None:
         cases = {
@@ -265,7 +268,74 @@ class TypeScriptResolutionTests(unittest.TestCase):
         }
         for text, message in cases.items():
             with self.subTest(text=text), pytest.raises(SourceError, match=message):
-                modules.tsconfig("tsconfig.json", text)
+                chained("tsconfig.json", {"tsconfig.json": text})
+
+
+def chained(path: str, files: dict[str, str]) -> TsConfig:
+    return modules.tsconfig(path, files.__getitem__, files)
+
+
+class TsConfigExtendsTests(unittest.TestCase):
+    BASE = '{"compilerOptions": {"baseUrl": "./src", "paths": {"@/*": ["*"]}}}'
+
+    def test_base_url_and_paths_are_inherited_from_their_defining_config(
+        self,
+    ) -> None:
+        files = {
+            "tsconfig.base.json": self.BASE,
+            "web/tsconfig.json": '{"extends": "../tsconfig.base", "compilerOptions": {}}',
+        }
+        assert chained("web/tsconfig.json", files) == TsConfig(
+            ".", "src", (("@/*", ("*",)),)
+        )
+
+    def test_later_configs_override_earlier_ones_option_by_option(self) -> None:
+        files = {
+            "tsconfig.base.json": self.BASE,
+            "web/paths.json": '{"compilerOptions": {"paths": {"~/*": ["lib/*"]}}}',
+            "web/tsconfig.json": (
+                '{"extends": ["../tsconfig.base.json", "./paths.json"],'
+                ' "compilerOptions": {"baseUrl": "."}}'
+            ),
+        }
+        assert chained("web/tsconfig.json", files) == TsConfig(
+            "web", "web", (("~/*", ("lib/*",)),)
+        )
+
+    def test_a_package_base_maps_only_into_third_party_code(self) -> None:
+        files = {"web/tsconfig.json": '{"extends": "@tsconfig/node20/tsconfig.json"}'}
+        assert chained("web/tsconfig.json", files) == TsConfig("web", None, ())
+
+    def test_broken_extends_chains_are_errors(self) -> None:
+        cases = {
+            '{"extends": "./missing"}': "extends './missing' is not a file",
+            '{"extends": "./tsconfig.json"}': "extends cycle",
+            '{"extends": 1}': "extends must be a string or a list of strings",
+        }
+        for text, message in cases.items():
+            with self.subTest(text=text), pytest.raises(SourceError, match=message):
+                chained("tsconfig.json", {"tsconfig.json": text})
+
+
+class LoadExtendedTests(unittest.TestCase):
+    def test_every_repository_base_of_the_configs_is_loaded_once(self) -> None:
+        stored = {
+            "web/tsconfig.json": '{"extends": ["./a.json", "@pkg/base"]}',
+            "web/broken/tsconfig.json": "{",
+            "web/a.json": '{"extends": "../shared/b"}',
+            "shared/b.json": '{"extends": "../web/a.json"}',
+        }
+        configs = ["web/tsconfig.json", "web/broken/tsconfig.json"]
+        texts = {path: stored[path] for path in configs}
+        loads: list[list[str]] = []
+
+        def load(paths: list[str]) -> None:
+            loads.append(paths)
+            texts.update({path: stored[path] for path in paths})
+
+        modules.load_extended(configs, texts.__getitem__, stored, load)
+        assert loads == [["web/a.json"], ["shared/b.json"], []]
+        assert texts == stored
 
 
 class ScriptResolverTests(unittest.TestCase):
@@ -404,15 +474,32 @@ class PythonReferenceTests(unittest.TestCase):
 
 class ManifestTests(unittest.TestCase):
     def test_package_entries_read_exports_then_main(self) -> None:
-        assert (
-            modules.package_entry({"exports": "./a.js", "main": "./b.js"}) == "./a.js"
-        )
-        assert modules.package_entry({"exports": {".": "./c.js"}}) == "./c.js"
-        assert modules.package_entry({
-            "exports": {"./x": "./x.js"},
-            "main": "m.js",
-        }) == ("m.js")
-        assert modules.package_entry({"name": "x"}) is None
+        cases: list[tuple[dict[str, Any], tuple[str, ...]]] = [
+            ({"exports": "./a.js", "main": "./b.js"}, ("./a.js",)),
+            ({"exports": {".": "./c.js"}}, ("./c.js",)),
+            ({"exports": {"./x": "./x.js"}, "main": "m.js"}, ("m.js",)),
+            ({"name": "x"}, ()),
+            (
+                {
+                    "exports": {
+                        ".": {
+                            "types": "./d.d.ts",
+                            "node": {"import": "./e.js", "require": None},
+                            "default": ["./f.js", {"browser": "./g.js"}],
+                        }
+                    },
+                    "main": "m.js",
+                },
+                ("./d.d.ts", "./e.js", "./f.js", "./g.js"),
+            ),
+            (
+                {"exports": {"import": "./h.js", "require": "./i.cjs"}},
+                ("./h.js", "./i.cjs"),
+            ),
+        ]
+        for manifest, entries in cases:
+            with self.subTest(manifest=manifest):
+                assert modules.package_entries(manifest) == entries
 
     def test_manifests_that_do_not_read_are_source_errors(self) -> None:
         with pytest.raises(SourceError, match="package.json"):
