@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -28,6 +27,21 @@ GO_STRING = re.compile(
     r'"(?:[^"\\\n]|\\(?:[abfnrtv\\"]|[0-7]{3}|x[0-9A-Fa-f]{2}'
     r'|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}))*"'
 )
+GO_ESCAPE = re.compile(
+    r'\\(?:([abfnrtv\\"])|([0-7]{3})|x([0-9A-Fa-f]{2})'
+    r"|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))"
+)
+GO_SINGLE_ESCAPES = {
+    "a": b"\a",
+    "b": b"\b",
+    "f": b"\f",
+    "n": b"\n",
+    "r": b"\r",
+    "t": b"\t",
+    "v": b"\v",
+    "\\": b"\\",
+    '"': b'"',
+}
 EMBED_PATTERN = re.compile(r'"(?:[^"\\]|\\.)*"|`[^`]*`|\S+')
 RECEIVER_WRAPPERS = frozenset({"pointer_type", "generic_type", "parenthesized_type"})
 STRING_KINDS = frozenset({"interpreted_string_literal", "raw_string_literal"})
@@ -45,12 +59,41 @@ class GoImport:
     line: int
 
 
+def escaped(match: re.Match[str]) -> bytes:
+    single, octal, byte, unit, code = match.groups()
+    if single is not None:
+        return GO_SINGLE_ESCAPES[single]
+    if octal is not None or byte is not None:
+        return bytes([int(octal, 8) if octal is not None else int(byte, 16)])
+    return chr(int(unit or code, 16)).encode()
+
+
+def go_string(token: str) -> str:
+    if token.startswith("`"):
+        return token[1:-1].replace("\r", "")
+    try:
+        if GO_STRING.fullmatch(token) is None:
+            raise ValueError(token)
+        data, end = bytearray(), 1
+        for match in GO_ESCAPE.finditer(token, 1, len(token) - 1):
+            data += token[end : match.start()].encode() + escaped(match)
+            end = match.end()
+        return (data + token[end:-1].encode()).decode()
+    except ValueError as error:
+        raise SourceError(f"invalid Go string {token}") from error
+
+
 def imports(root: SgNode) -> list[GoImport]:
-    return [
-        GoImport(path.text()[1:-1], line(node))
-        for node in root.find_all(kind="import_spec")
-        if (path := node.field("path")) is not None and path.kind() in STRING_KINDS
-    ]
+    found = []
+    for node in root.find_all(kind="import_spec"):
+        path = node.field("path")
+        if path is None or path.kind() not in STRING_KINDS:
+            continue
+        try:
+            found.append(GoImport(go_string(path.text()), line(node)))
+        except SourceError as error:
+            raise SourceError(f"line {line(node)}: {error}") from error
+    return found
 
 
 def package_clause(root: SgNode) -> SgNode:
@@ -101,13 +144,12 @@ def identifiers(root: SgNode) -> list[str]:
 
 
 def embed_value(token: str) -> str:
-    if token.startswith("`"):
-        return token[1:-1]
-    if token.startswith('"'):
-        if GO_STRING.fullmatch(token) is None:
-            raise SourceError(f"invalid //go:embed pattern {token}")
-        return str(ast.literal_eval(token))
-    return token
+    if not token.startswith(('"', "`")):
+        return token
+    try:
+        return go_string(token)
+    except SourceError as error:
+        raise SourceError(f"invalid //go:embed pattern {token}") from error
 
 
 def embed_patterns(root: SgNode) -> list[str]:

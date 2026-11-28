@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from guardrails.foundation.source.tree import (
     Definition,
     Offsets,
+    SourceError,
     Span,
     definition,
     line,
@@ -18,6 +20,12 @@ from guardrails.foundation.source.tree import (
 if TYPE_CHECKING:
     from ast_grep_py import SgNode
 
+ESCAPE = re.compile(
+    r"\\(?:u\{([0-9A-Fa-f]+)\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})"
+    r"|(\r\n|[\n\r\u2028\u2029])|([0-3][0-7]{0,2}|[4-7][0-7]?)|(.))",
+    re.DOTALL,
+)
+SINGLE_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 IMPORT_KINDS = frozenset({"import_statement", "export_statement", "call_expression"})
 FUNCTION_KINDS = frozenset({"function_declaration", "generator_function_declaration"})
 CLASS_KINDS = frozenset({"class_declaration", "abstract_class_declaration"})
@@ -44,8 +52,31 @@ class ScriptImport:
     type_only: bool
 
 
+def unescaped(match: re.Match[str]) -> str:
+    code, unit, byte, newline, octal, char = match.groups()
+    if newline is not None:
+        return ""
+    if octal is not None:
+        return chr(int(octal, 8))
+    if char is not None:
+        return SINGLE_ESCAPES.get(char, char)
+    value = int(code or unit or byte, 16)
+    if value > 0x10FFFF:
+        raise SourceError(f"invalid escape {match.group(0)} in a string literal")
+    return chr(value)
+
+
+def string_value(text: str) -> str:
+    cooked = ESCAPE.sub(unescaped, text)
+    return cooked.encode("utf-16-le", "surrogatepass").decode(
+        "utf-16-le", "surrogatepass"
+    )
+
+
 def literal(node: SgNode | None) -> str | None:
-    return node.text()[1:-1] if node is not None and node.kind() == "string" else None
+    if node is None or node.kind() != "string":
+        return None
+    return string_value(node.text()[1:-1])
 
 
 def statement_source(node: SgNode) -> SgNode | None:

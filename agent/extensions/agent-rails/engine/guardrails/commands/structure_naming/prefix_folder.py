@@ -344,9 +344,13 @@ def script_links(
             continue
         found = modules.nearest(path, modules.TSCONFIG, configs)
         config = configs[found] if found is not None else None
+        try:
+            specifiers = typescript.imports(root)
+        except tree.SourceError:
+            continue
         edges[path] = {
             target
-            for item in typescript.imports(root)
+            for item in specifiers
             if (
                 target := modules.resolve_specifier(path, item.specifier, trees, config)
             )
@@ -415,6 +419,22 @@ def head_paths(
     return sorted(path for path in entries if not matches_any(path, excluded)), entries
 
 
+def blob_texts(repo: Path, entries: dict[str, Any], paths: list[str]) -> dict[str, str]:
+    files = [
+        path
+        for path in paths
+        if entries[path].kind == "blob" and entries[path].mode != "120000"
+    ]
+    blobs = read_blobs(repo, sorted({entries[path].oid for path in files}))
+    texts = {}
+    for path in files:
+        data = blobs.get(entries[path].oid, b"")
+        texts[path] = (
+            data.decode("utf-8", "replace") if len(data) < MAX_SOURCE_BYTES else ""
+        )
+    return texts
+
+
 def sources(
     repo: Path, paths: list[str], entries: dict[str, Any], language: str
 ) -> dict[str, str]:
@@ -426,18 +446,15 @@ def sources(
         if language != "python"
         and (found := modules.nearest(path, modules.TSCONFIG, tracked)) is not None
     }
-    files = [
-        path
-        for path in [*members, *sorted(configs)]
-        if entries[path].kind == "blob" and entries[path].mode != "120000"
-    ]
-    blobs = read_blobs(repo, sorted({entries[path].oid for path in files}))
-    texts = {}
-    for path in files:
-        data = blobs.get(entries[path].oid, b"")
-        texts[path] = (
-            data.decode("utf-8", "replace") if len(data) < MAX_SOURCE_BYTES else ""
-        )
+    texts = blob_texts(repo, entries, [*members, *sorted(configs)])
+    pending = sorted(configs)
+    while pending:
+        bases: set[str] = set()
+        for path in pending:
+            data = modules.config_data(path, texts.get(path, ""))
+            bases.update(modules.extended(path, data, tracked))
+        pending = sorted(bases - texts.keys())
+        texts.update(blob_texts(repo, entries, pending))
     return texts
 
 
@@ -463,12 +480,14 @@ def evidence_of(
     language: str, texts: dict[str, str], commits: list[set[str]]
 ) -> Evidence:
     configs = {
-        path: modules.tsconfig(path, text)
-        for path, text in texts.items()
+        path: modules.tsconfig(path, texts.__getitem__, texts)
+        for path in texts
         if PurePosixPath(path).name == modules.TSCONFIG
     }
     trees = {
-        path: parsed(path, text) for path, text in texts.items() if path not in configs
+        path: parsed(path, text)
+        for path, text in texts.items()
+        if PurePosixPath(path).suffix != ".json"
     }
     graph = (
         ImportGraph({

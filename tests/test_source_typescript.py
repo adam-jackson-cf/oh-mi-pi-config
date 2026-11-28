@@ -13,7 +13,7 @@ import pytest
 
 from guardrails.commands.structure_naming import typescript
 from guardrails.commands.structure_naming.typescript import ScriptImport
-from guardrails.foundation.source.tree import parse
+from guardrails.foundation.source.tree import SourceError, parse
 
 if TYPE_CHECKING:
     from ast_grep_py import SgNode
@@ -59,6 +59,29 @@ class ImportTests(unittest.TestCase):
             ScriptImport("./dyn", 10, False),
             ScriptImport("./req", 11, False),
         ]
+
+    def test_specifiers_are_decoded_by_javascript_string_rules(self) -> None:
+        cases = {
+            '"./\\u0063lock"': "./clock",
+            "'./\\x63lock'": "./clock",
+            '"./\\u{63}lock"': "./clock",
+            '"./\\uD83D\\uDE00"': "./\U0001f600",
+            '"./a\\\nb"': "./ab",
+            '"./\\q\\"\\\\"': './q"\\',
+            '"./\\141\\08"': "./a\x008",
+            '"./\\n\\t"': "./\n\t",
+        }
+        for literal, specifier in cases.items():
+            with self.subTest(literal=literal):
+                source = f"const m = require({literal});\n"
+                assert typescript.imports(parse("m.cjs", source)) == [
+                    ScriptImport(specifier, 1, False)
+                ]
+
+    def test_a_code_point_beyond_unicode_is_an_error(self) -> None:
+        source = 'import "./\\u{110000}";\n'
+        with pytest.raises(SourceError, match="invalid escape"):
+            typescript.imports(parse("m.ts", source))
 
     def test_javascript_and_tsx_imports(self) -> None:
         source = "import React from 'react'\nconst x = require('./x')\n"

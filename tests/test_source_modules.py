@@ -119,10 +119,12 @@ class TypeScriptResolutionTests(unittest.TestCase):
     "outDir": "dist//keep",
   },
 }"""
-        assert modules.tsconfig("web/tsconfig.json", text) == TsConfig(
+        assert chained("web/tsconfig.json", {"web/tsconfig.json": text}) == TsConfig(
             "web", "web/src", (("@/*", ("./*", "gen/*")),)
         )
-        assert modules.tsconfig("tsconfig.json", "{}") == TsConfig(".", None, ())
+        assert chained("tsconfig.json", {"tsconfig.json": "{}"}) == TsConfig(
+            ".", None, ()
+        )
 
     def test_invalid_tsconfig_files_are_errors(self) -> None:
         cases = {
@@ -133,7 +135,53 @@ class TypeScriptResolutionTests(unittest.TestCase):
         }
         for text, message in cases.items():
             with self.subTest(text=text), pytest.raises(SourceError, match=message):
-                modules.tsconfig("tsconfig.json", text)
+                chained("tsconfig.json", {"tsconfig.json": text})
+
+
+def chained(path: str, files: dict[str, str]) -> TsConfig:
+    return modules.tsconfig(path, files.__getitem__, files)
+
+
+class TsConfigExtendsTests(unittest.TestCase):
+    BASE = '{"compilerOptions": {"baseUrl": "./src", "paths": {"@/*": ["*"]}}}'
+
+    def test_base_url_and_paths_are_inherited_from_their_defining_config(
+        self,
+    ) -> None:
+        files = {
+            "tsconfig.base.json": self.BASE,
+            "web/tsconfig.json": '{"extends": "../tsconfig.base", "compilerOptions": {}}',
+        }
+        assert chained("web/tsconfig.json", files) == TsConfig(
+            ".", "src", (("@/*", ("*",)),)
+        )
+
+    def test_later_configs_override_earlier_ones_option_by_option(self) -> None:
+        files = {
+            "tsconfig.base.json": self.BASE,
+            "web/paths.json": '{"compilerOptions": {"paths": {"~/*": ["lib/*"]}}}',
+            "web/tsconfig.json": (
+                '{"extends": ["../tsconfig.base.json", "./paths.json"],'
+                ' "compilerOptions": {"baseUrl": "."}}'
+            ),
+        }
+        assert chained("web/tsconfig.json", files) == TsConfig(
+            "web", "web", (("~/*", ("lib/*",)),)
+        )
+
+    def test_a_package_base_maps_only_into_third_party_code(self) -> None:
+        files = {"web/tsconfig.json": '{"extends": "@tsconfig/node20/tsconfig.json"}'}
+        assert chained("web/tsconfig.json", files) == TsConfig("web", None, ())
+
+    def test_broken_extends_chains_are_errors(self) -> None:
+        cases = {
+            '{"extends": "./missing"}': "extends './missing' is not a file",
+            '{"extends": "./tsconfig.json"}': "extends cycle",
+            '{"extends": 1}': "extends must be a string or a list of strings",
+        }
+        for text, message in cases.items():
+            with self.subTest(text=text), pytest.raises(SourceError, match=message):
+                chained("tsconfig.json", {"tsconfig.json": text})
 
 
 class ScriptResolverTests(unittest.TestCase):

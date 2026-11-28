@@ -60,6 +60,24 @@ class ImportTests(unittest.TestCase):
         ]
         assert go.package_name(root) == "server"
 
+    def test_interpreted_import_paths_are_unquoted_and_raw_paths_kept(self) -> None:
+        source = (
+            "package a\n\nimport (\n"
+            '\t"example.com/app/\\u0063lock"\n'
+            '\t"example.com/app/\\xc3\\xa9t\\303\\251"\n'
+            "\t`example.com/app/raw`\n)\n"
+        )
+        assert [item.path for item in go.imports(parse("a.go", source))] == [
+            "example.com/app/clock",
+            "example.com/app/été",
+            "example.com/app/raw",
+        ]
+
+    def test_an_import_path_that_is_not_valid_utf8_is_an_error(self) -> None:
+        source = 'package a\n\nimport "example.com/\\xff"\n'
+        with pytest.raises(SourceError, match="line 3: invalid Go string"):
+            go.imports(parse("a.go", source))
+
     def test_a_file_without_a_package_clause_is_an_error(self) -> None:
         with pytest.raises(SourceError, match="no package clause"):
             go.package_name(parse("a.go", "func F() {}\n"))

@@ -20,6 +20,9 @@ What the rails do not catch or measure today.
   as unreadable. tree-sitter also accepts a few Python errors CPython rejects (a repeated keyword
   argument); the parser adds CPython's argument-order check, which keeps the measured Python results
   identical on 57,016 definitions in 8 repositories.
+- TypeScript import resolution follows `extends` only through repository files (`./` or `../`); a
+  package base is not read, so a `${configDir}` alias it defines is not resolved and imports
+  through it are treated as third-party. `${configDir}` in a repository config is not expanded.
 - The structure-naming candidate proposers (`kind-candidates`, `consumer-candidates`, `name-pairs`)
   propose Python only: their judgments were measured on Python cases.
 - `structure-naming/same_thing` judges only the name pairs `name-pairs` proposes (alias, head noun,
