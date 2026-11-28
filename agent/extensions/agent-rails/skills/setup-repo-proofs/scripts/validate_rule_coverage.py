@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from datetime import date
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -394,12 +395,28 @@ def _exclusion(root: Path, value: object, index: int, *, live: bool) -> dict[str
 def _exceptions(value: object) -> None:
     for index, item in enumerate(value if isinstance(value, list) else [value]):
         owner = f"exception[{index}]"
-        allowed = {"rule", "path", "reason", "approved_by", "check"}
+        allowed = {"rule", "path", "reason", "approved_by", "check", "expires"}
         entry = _table(item, owner, "exception", allowed)
         for field in ("rule", "path", "reason", "approved_by"):
             _text(entry.get(field), owner, field)
         if "check" in entry:
             _text(entry["check"], owner, "check")
+        _expiry(entry.get("expires"), owner)
+
+
+def _expiry(value: object, owner: str) -> None:
+    text = _text(value, owner, "expires")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        raise CoverageError(f"{owner}: expires must be YYYY-MM-DD: {text}")
+    try:
+        expires = date.fromisoformat(text)
+    except ValueError as exc:
+        raise CoverageError(f"{owner}: expires is not a date: {text}") from exc
+    if expires < date.today():
+        raise CoverageError(
+            f"{owner}: expired on {text}; renew the approval with a new expires "
+            "date or remove the exception"
+        )
 
 
 def _shape(proofs: dict[str, Any]) -> list[str]:
@@ -686,6 +703,7 @@ def _fixture(root: Path) -> dict[str, Any]:
                 "path": "legacy/**",
                 "reason": "owner choice",
                 "approved_by": "owner",
+                "expires": "2999-01-01",
             }
         ],
         "layout": {"support_dir": "tests/support"},
@@ -934,6 +952,21 @@ def _cases(
             _edit(base, ("exception", 0, "approved_by"), None),
             {},
             ["exception[0]: missing approved_by"],
+        ),
+        (
+            "exception expiry",
+            _edit(base, ("exception", 0, "expires"), None),
+            {},
+            ["exception[0]: missing expires"],
+        ),
+        (
+            "expired exception",
+            _edit(base, ("exception", 0, "expires"), "2000-01-01"),
+            {},
+            [
+                "exception[0]: expired on 2000-01-01; renew the approval with a new "
+                "expires date or remove the exception"
+            ],
         ),
         (
             "missing rule",

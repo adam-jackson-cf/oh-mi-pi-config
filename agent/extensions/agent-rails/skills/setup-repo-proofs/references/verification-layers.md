@@ -56,7 +56,7 @@ that the construct is absent: `{absent = [globs]}` that `git ls-files` must not 
 probe run on every validation (for example `git grep -L` for a construct no glob names). Add `host = true` to a probe that queries the
 host (for example HTTP 403 where protection is unavailable on a free private repository); it then runs only with `--live-host-query`.
 An unsupported host setting is an approved exclusion, not a claim that protection exists.
-`[[exception]]` holds owner-approved exceptions for repo checkers (`rule`, `path`, `reason`, `approved_by`, optional `check`);
+`[[exception]]` holds owner-approved exceptions for repo checkers (`rule`, `path`, `reason`, `approved_by`, `expires` as an owner-approved `YYYY-MM-DD` the validator rejects once past, optional `check`);
 third-party tool suppressions stay in the tool's config.
 Settings with no native home live in `[structure]`, `[layout]`, `[test_budget]`, `[python_quality]`, `[surface]` and
 `[identity_artefacts]`, read by the repo checker that needs them.

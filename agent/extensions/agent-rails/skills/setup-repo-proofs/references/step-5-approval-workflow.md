@@ -40,7 +40,7 @@ Make the owner's scope, tier, path and ownership decisions the boundary before a
    containing "verification setup" and options "Minimal" and "Full". When both tiers hold the same paths and settings, say so and offer
    "Approve" and "Revise" for that one draft. **STOP** until the owner replies; elapsed time or a default option is not approval.
 8. Record approvals only as the owner stated them, in `state.json` `decisions`: budget limits, coverage floors, exclusions,
-   exceptions (each with a reason), conditional-rule exclusions (`approved_by` in `proofs.toml` `[[not_applicable]]`), the owner
+   exceptions (each with a reason and an expiry date), conditional-rule exclusions (`approved_by` in `proofs.toml` `[[not_applicable]]`), the owner
    identity and entries for owner review, and the exact rule IDs the chosen tier leaves unenforced (Step 7 checks against them).
 9. If the owner chooses a narrower scope or rule set, recompute the candidate diff, findings, `proofs.toml` and proposal while keeping
    the complete applicable rule set inside that scope, and show the whole-repository total again.
