@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
@@ -404,15 +405,32 @@ class PythonReferenceTests(unittest.TestCase):
 
 class ManifestTests(unittest.TestCase):
     def test_package_entries_read_exports_then_main(self) -> None:
-        assert (
-            modules.package_entry({"exports": "./a.js", "main": "./b.js"}) == "./a.js"
-        )
-        assert modules.package_entry({"exports": {".": "./c.js"}}) == "./c.js"
-        assert modules.package_entry({
-            "exports": {"./x": "./x.js"},
-            "main": "m.js",
-        }) == ("m.js")
-        assert modules.package_entry({"name": "x"}) is None
+        cases: list[tuple[dict[str, Any], tuple[str, ...]]] = [
+            ({"exports": "./a.js", "main": "./b.js"}, ("./a.js",)),
+            ({"exports": {".": "./c.js"}}, ("./c.js",)),
+            ({"exports": {"./x": "./x.js"}, "main": "m.js"}, ("m.js",)),
+            ({"name": "x"}, ()),
+            (
+                {
+                    "exports": {
+                        ".": {
+                            "types": "./d.d.ts",
+                            "node": {"import": "./e.js", "require": None},
+                            "default": ["./f.js", {"browser": "./g.js"}],
+                        }
+                    },
+                    "main": "m.js",
+                },
+                ("./d.d.ts", "./e.js", "./f.js", "./g.js"),
+            ),
+            (
+                {"exports": {"import": "./h.js", "require": "./i.cjs"}},
+                ("./h.js", "./i.cjs"),
+            ),
+        ]
+        for manifest, entries in cases:
+            with self.subTest(manifest=manifest):
+                assert modules.package_entries(manifest) == entries
 
     def test_manifests_that_do_not_read_are_source_errors(self) -> None:
         with pytest.raises(SourceError, match="package.json"):

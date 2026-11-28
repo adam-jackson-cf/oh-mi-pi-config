@@ -489,16 +489,24 @@ def package_manifest(path: str, text: str) -> dict[str, Any]:
     return data
 
 
-def package_entry(manifest: dict[str, Any]) -> str | None:
-    """The file a bare import of a package names, relative to its folder: package.json
-    exports when it is a string or has a string "." entry, or else main."""
+def export_targets(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    if not isinstance(value, list):
+        return []
+    return [target for item in value for target in export_targets(item)]
+
+
+def package_entries(manifest: dict[str, Any]) -> tuple[str, ...]:
+    """The files a bare import of a package may name, relative to its folder: the "."
+    export's targets under every condition in order, or else main."""
     exports = manifest.get("exports")
-    if isinstance(exports, dict):
+    if isinstance(exports, dict) and any(key.startswith(".") for key in exports):
         exports = exports.get(".")
-    return next(
-        (value for value in (exports, manifest.get("main")) if isinstance(value, str)),
-        None,
-    )
+    main = manifest.get("main")
+    return tuple(export_targets(exports)) or ((main,) if isinstance(main, str) else ())
 
 
 def pyproject(path: str, text: str) -> dict[str, Any]:

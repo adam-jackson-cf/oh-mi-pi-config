@@ -41,6 +41,9 @@ What the rails do not catch or measure today.
   names by a literal dotted string (importlib dispatch) count as production uses; a module named
   by a computed string, a function fetched from a dictionary of helpers, or code held in a string
   does not, so such a function is reported unless it is the package's public entry point.
+  A bare import of an owned package resolves to the first target of its `exports` "." entry, in
+  key order across every condition, that is a repository script, whatever conditions the
+  importer runs under.
 - The structure-naming candidate proposers (`kind-candidates`, `consumer-candidates`, `name-pairs`)
   propose for the languages their question has settings for in thresholds.json. Every Go setting and
   TypeScript's kind and consumer settings run in shadow: those judgments rest on few labelled
