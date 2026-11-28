@@ -8,9 +8,10 @@ installation guide or an exhaustive reference.
 ## Design
 
 [`agent/extensions/agent-rails/AGENTS.md`](agent/extensions/agent-rails/AGENTS.md) holds the
-agent-rails design rules; `agent/AGENTS.md` holds the response rules and `agent/RULES.md` the session
-rules. The agent-rails package owns its judged rules (`agent/extensions/agent-rails/rules/`), two
-references
+agent-rails design rules; `agent/AGENTS.md` holds the global behaviour rules, `agent/RULES.md` the
+session rules, and the response-shaping extension listed in `agent/config.yml`
+(`~/.agents/response-shaping`, from the skills-directory repo) the completion-message rules. The
+agent-rails package owns its judged rules (`agent/extensions/agent-rails/rules/`), two references
 ([structure and naming](agent/extensions/agent-rails/references/structure-and-naming.md) and
 [proofs](agent/extensions/agent-rails/references/proofs.md)), and bundles the skills it
 calls: `test-guidance`, `setup-repo-proofs`, `git-tool` and `jev-actions`. `git-tool` owns Git,
@@ -375,7 +376,8 @@ CI-tier container installs uv by hash and syncs the locked environment in its `p
 ## Repository map
 
 - `agent/config.yml` — model-role routing and OMP runtime defaults.
-- `agent/AGENTS.md` — response rules and device notes.
+- `agent/AGENTS.md` — global behaviour rules and device notes; completion-message rules come from
+  the response-shaping extension in `~/.agents/response-shaping`.
 - `agent/agents/` — the repository's custom evaluation and advisory roles.
 - `agent/skills/omp-config-optimise/` — model-routing preferences and the
   evidence-driven process for re-tuning `agent/config.yml`.
