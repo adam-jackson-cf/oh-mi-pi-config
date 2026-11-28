@@ -269,7 +269,8 @@ class Constants(unittest.TestCase):
         assert offered["structure-naming/consumer_placement"] == OfferedQuestion(
             "shadow", True
         )
-        assert offered["extension-impact/impact"].mode == "enforced"
+        assert offered["extension-impact/impact"] == OfferedQuestion("shadow", True)
+        assert offered["structure-naming/same_thing"].mode == "enforced"
 
     def test_shadow_capability_is_the_store_s_shared_rule(self) -> None:
         assert decision_store.shadow_capable("bool", {})

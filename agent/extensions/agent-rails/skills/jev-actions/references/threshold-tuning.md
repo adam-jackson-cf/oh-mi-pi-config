@@ -67,7 +67,8 @@ Set each decision threshold from saved scores so that it meets the agreed minimu
   - `insufficient units`: a label has dev cases from fewer than 2 units; add units.
   - `fails`: a measured interval includes 0.5, or AUC is below `--min-auc` (0.7); take the
     question to [error analysis](error-analysis.md).
-  - `passes`: `decision` holds the tuned single threshold.
+  - `passes`: `decision` holds the tuned single threshold when its dev held-out result also meets
+    the minimums.
 
   Unless ranking passes, `decision` is null: set no tuned threshold or band, set the cost-rule
   default, and record the ranking status in `shortfalls`.
@@ -81,7 +82,8 @@ Set each decision threshold from saved scores so that it meets the agreed minimu
 - Under about 50 dev cases per label, add `--conservative --repeats 5` and report the result as
   noisy; add `--conservative` alone when the Action answer says the action cannot be undone.
 - `--errors` lists errors for [error analysis](error-analysis.md); `--json` gives machine output.
-- If no threshold meets the minimums, `decision` is null: keep the cost-rule default and record
+- If no threshold meets the minimums, or the dev held-out result at the tuned threshold misses them,
+  `decision` is null: keep the cost-rule default and record
   the unmet minimums in `shortfalls`; for information only, rerun with
   `--min-precision 0 --min-recall 0` and report the precision and recall at each cutoff, and never
   relax a minimum silently.
@@ -89,7 +91,7 @@ Set each decision threshold from saved scores so that it meets the agreed minimu
   ranking near or below chance (AUC about 0.5 or less) is a question-shape problem no cutoff fixes.
 - Ship one threshold chosen on all `dev` cases with the same rule, and report the cross-validated
   numbers as its expected performance.
-- Score `test` once at the shipped threshold; when it misses the minimums, record why in
+- Score `test` once at the shipped threshold, only when `decision` holds it; when it misses the minimums, record why in
   `shortfalls` and grow the label set or narrow the question, keeping the threshold enforced.
   Report the fold range and per-stratum results without gating on them.
 - End states: when held-out precision stays below 0.75 at every cutoff, or ranking still fails

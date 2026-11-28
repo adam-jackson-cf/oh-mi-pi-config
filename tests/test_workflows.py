@@ -1345,7 +1345,7 @@ class ShippedJudgmentTests(unittest.TestCase):
         assert judgment.model == CONFIGURED_JUDGE
         assert set(judgment.state) == {"config", "change"}
         decision = judgment.decisions["impact"]
-        assert decision["mode"] == "enforced"
+        assert decision["mode"] == "shadow"
         directory = workflow._harness_root() / workflow.JUDGMENTS / judgment.name
         scores = (directory / "scores.csv").read_text()
         measured = decision["measured_on"]["question_version"]
