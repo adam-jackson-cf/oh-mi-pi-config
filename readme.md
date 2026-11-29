@@ -24,11 +24,11 @@ locations.
 
 Routing follows the owner's standing preferences, recorded with the process
 for revisiting them in `agent/skills/omp-config-optimise/`: Claude Opus 5.5
-orchestrates and plans at medium reasoning or below; Gemini 4 Carbon, through
-Google's Antigravity CLI (`agy`), implements fixed-plan work; Claude Sonnet 5.5
-designs; GPT-6 Luna handles simple actions. Reasoning above medium on Opus or
-Astra is reserved for the `innovation-council` (Opus-led, with Astra and Gemini 4
-Neon challengers) and `experiment-design` (Fable-led, Astra and Opus peers).
+orchestrates and plans at medium reasoning or below; Claude Haiku 5.5 implements
+delegated work; Claude Sonnet 5.5 designs; GPT-6.1 Sol reviews; GPT-6 Luna
+handles simple actions. High reasoning is reserved for the `innovation-council`
+(Fable-led, with GPT-6 Astra and Gemini 4 Neon challengers) and
+`experiment-design` (Fable-led, Astra and Opus peers).
 
 The `agy-cli.ts` extension registers the `agy` provider. It runs `agy -p` under the
 user's own `agy` sign-in, so each device needs `agy` installed

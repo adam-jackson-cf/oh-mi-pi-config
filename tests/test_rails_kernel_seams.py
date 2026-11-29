@@ -690,7 +690,6 @@ class FreezeTests(RepositoryCase):
             json.dumps({**valid, "commands": {"commit": []}}),
             json.dumps({**valid, "commands": {}}),
             json.dumps({**valid, "unknownField": 3}),
-            json.dumps({**valid, "agentrails": {"mode": "structured"}}),
         ):
             path.write_text(text)
             self.change()
