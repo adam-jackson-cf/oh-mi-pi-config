@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import os
 import subprocess
 import sys
 import tempfile
@@ -33,9 +34,14 @@ class ScopeError(ValueError):
     """Invalid repository, ref or path."""
 
 
+def child_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
 def git(repo: Path, *args: str) -> list[str]:
     result = subprocess.run(
         ["git", "-C", str(repo), *args],
+        env=child_environment(),
         capture_output=True,
         text=True,
         check=False,
@@ -95,6 +101,19 @@ def select(repo: Path, mode: str, *, base: str | None, paths: list[str], new_pat
 
 
 def _self_test() -> int:
+    with tempfile.TemporaryDirectory() as scratch:
+        leaks = {"GIT_DIR": Path(scratch) / "leak.git", "GIT_INDEX_FILE": Path(scratch) / "leak.index"}
+        os.environ.update({key: str(path) for key, path in leaks.items()})
+        try:
+            result = _self_test_cases()
+        finally:
+            for key in leaks:
+                del os.environ[key]
+        assert not any(path.exists() for path in leaks.values()), "a Git command used the caller's GIT_* variables"
+    return result
+
+
+def _self_test_cases() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
         repo.mkdir()
@@ -160,8 +179,6 @@ def main(argv: list[str] | None = None) -> int:
         return _self_test()
     parser = argparse.ArgumentParser(description="List the files one rollout scope covers.")
     parser.add_argument("--repo", type=Path, required=True)
-    parser.add_argument("--self-test", action="store_true",
-                        help="run built-in fixture tests (use alone) and exit")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--exclude", action="append", default=[])
     sub = parser.add_subparsers(dest="mode", required=True)

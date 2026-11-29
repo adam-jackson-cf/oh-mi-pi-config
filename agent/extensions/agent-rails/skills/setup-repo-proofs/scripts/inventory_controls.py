@@ -2,10 +2,19 @@
 """Inventory existing repository verification controls without changing the checkout.
 
 Usage:
-    python3 scripts/inventory_controls.py --repo <dir> [--offline]
+    python3 scripts/inventory_controls.py --repo <dir> [--offline] [--exclude <glob> ...]
     python3 scripts/inventory_controls.py --self-test
 
-Exit codes: 0 success, 1 findings or self-test failure, 2 usage error/non-Git work tree.
+Lists files with 'git ls-files --cached' (the index): untracked files never count, since commit-time checks judge the
+index and untracked files never reach CI. --exclude drops matching files (fnmatch, repeatable; `dir/**` also drops the
+entry `dir` itself, such as a submodule), as list_scope.py does: excluded files are not counted or inspected, and
+"excluded" reports each glob's matching file count. "invoked_configs" lists each tool config a hook or CI command passes
+by flag (ruff --config, mypy --config-file, golangci-lint -c/--config, prettier --config, eslint -c/--config,
+oxlint -c/--config, biome --config-path, shellcheck --rcfile, tsc -p/--project), read from pre-commit entries and args,
+.githooks/*, .husky/*, lefthook run lines, CI workflow run lines, the root Makefile targets those call and the scripts
+they call by plain path; tool_configs marks such configs with "invoked_by".
+
+Exit codes: 0 success, 1 command or self-test failure, 2 usage error/non-Git work tree.
 Reads Git metadata, working-tree files, adjacent convention assets, and GitHub APIs
 unless --offline is set. Writes one JSON object to stdout, or self-test status.
 Only --self-test writes files, in disposable repositories under tempfile.mkdtemp().
@@ -18,13 +27,16 @@ import argparse
 import fnmatch
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
+from typing import Any
 from urllib.parse import quote, urlparse
 
 
@@ -71,18 +83,14 @@ MANIFESTS = {
     "cpanfile": ("perl", ("cpanfile.snapshot",)),
 }
 LOCKS = {lock: ecosystem for ecosystem, locks in MANIFESTS.values() for lock in locks}
-LOCKS.update({
-    "requirements.lock": "python", "requirements-dev.lock": "python",
-    "renv.lock": "r", "packages.lock.json": "dotnet", "yarn.lock": "javascript",
-    "npm-shrinkwrap.json": "javascript", ".terraform.lock.hcl": "terraform",
-})
+LOCKS[".terraform.lock.hcl"] = "terraform"
 TOOL_CONFIGS = (
     "ruff.toml", ".ruff.toml", "pyproject.toml", "setup.cfg", "tox.ini", "mypy.ini", ".mypy.ini",
     "pytest.ini", ".coveragerc", ".importlinter", "tsconfig.json", "tsconfig.*.json", "jsconfig.json",
     "eslint.config.*", ".eslintrc*", "biome.json", "biome.jsonc", ".oxlintrc.json", "oxlint.config.*",
     "vitest.config.*", "jest.config.*", ".prettierrc*", "prettier.config.*", ".prettierignore",
     ".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json", ".shellcheckrc",
-    "shellcheckrc", ".editorconfig", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml",
+    "shellcheckrc", ".editorconfig", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml",
     ".gitleaks.toml", ".gitleaksignore", ".markdownlint*", "CODEOWNERS", "renovate.json",
     "dependabot.yml",
 )
@@ -202,9 +210,9 @@ def dependency_files(files: list[str]) -> list[dict]:
     return found
 
 
-def make_targets(repo: Path) -> list[str]:
+def make_targets(repo: Path, files: list[str]) -> list[str]:
     for name in MAKEFILES:
-        if (repo / name).is_file():
+        if name in files:
             targets = set()
             for line in read_text(repo / name).splitlines():
                 match = re.match(r"^([^\s:#=]+(?:[ \t]+[^\s:#=]+)*)\s*:(?!=)", line)
@@ -238,7 +246,7 @@ def hooks(repo: Path, tracked: list[str]) -> dict:
     active = Path(git(repo, "rev-parse", "--git-path", "hooks").strip())
     if not active.is_absolute():
         active = repo / active
-    candidates = [active / "pre-push", repo / ".husky/pre-push", repo / ".githooks/pre-push"]
+    candidates = [active / "pre-push"]
     candidates.extend(repo / item for item in tracked if Path(item).name == "pre-push")
     ids = []
     for filename in configs:
@@ -283,7 +291,210 @@ def workflow_jobs(workflow: str, text: str) -> list[dict]:
     return jobs
 
 
-def pack_inventory(repo: Path, files: list[str], tracked: list[str]) -> tuple[dict, list]:
+CONFIG_FLAGS = {
+    "ruff": ("--config",), "mypy": ("--config-file",), "golangci-lint": ("-c", "--config"),
+    "prettier": ("--config",), "eslint": ("-c", "--config"), "oxlint": ("-c", "--config"),
+    "biome": ("--config-path",), "shellcheck": ("--rcfile",), "tsc": ("-p", "--project"),
+}
+LAUNCHERS = {"bash", "sh", "zsh", "exec", "source", ".", "python", "python3", "env", "uv", "run", "command"}
+SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", ";;"}
+MAKE_RULE = re.compile(r"^([^\s:#=]+(?:[ \t]+[^\s:#=]+)*)\s*::?(?!=)\s*([^;#]*)")
+
+
+def excluded(name: str, globs: list[str]) -> list[str]:
+    return [glob for glob in globs if fnmatch.fnmatchcase(name, glob) or fnmatch.fnmatchcase(name + "/", glob)]
+
+
+def maintained(files: list[str], globs: list[str]) -> tuple[list[str], dict[str, int]]:
+    counts = dict.fromkeys(globs, 0)
+    kept = []
+    for name in files:
+        matched = excluded(name, globs)
+        for glob in matched:
+            counts[glob] += 1
+        if not matched:
+            kept.append(name)
+    return kept, counts
+
+
+def unquote(value: str) -> str:
+    value = value.strip()
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"" else value
+
+
+def logical_lines(text: str, first: int = 1) -> list[tuple[int, str]]:
+    found, buffer, start = [], "", first
+    for number, line in enumerate(text.splitlines(), first):
+        if not buffer:
+            start = number
+        if line.rstrip().endswith("\\"):
+            buffer += line.rstrip()[:-1] + " "
+            continue
+        found.append((start, buffer + line))
+        buffer = ""
+    if buffer:
+        found.append((start, buffer))
+    return [(number, line) for number, line in found if line.strip() and not line.lstrip().startswith("#")]
+
+
+def yaml_runs(text: str) -> list[tuple[int, str]]:
+    lines, found, index = text.splitlines(), [], 0
+    while index < len(lines):
+        match = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*?)\s*$", lines[index])
+        index += 1
+        if not match:
+            continue
+        if match[2][:1] in ("|", ">"):
+            start = index
+            while index < len(lines) and (not lines[index].strip()
+                                          or len(lines[index]) - len(lines[index].lstrip()) > len(match[1])):
+                index += 1
+            found += logical_lines("\n".join(lines[start:index]), start + 1)
+        elif match[2] and not match[2].startswith("#"):
+            found.append((index, unquote(match[2])))
+    return found
+
+
+def tool_of(name: str) -> str:
+    return next((tool for tool in sorted(CONFIG_FLAGS, key=len, reverse=True)
+                 if name == tool or name.startswith(f"{tool}-")), name)
+
+
+def precommit_commands(text: str) -> list[tuple[int, str]]:
+    hooks: list[dict[str, Any]] = []
+    in_args = False
+    for number, line in enumerate(text.splitlines(), 1):
+        start = re.match(r"^(\s*)-\s+id:\s*['\"]?([^'\"\s#]+)", line)
+        if start:
+            hooks.append({"line": number, "id": start[2], "entry": "", "args": [], "indent": len(start[1])})
+            in_args = False
+            continue
+        if re.match(r"^\s*-\s+repo:", line) or not hooks:
+            in_args = False
+            continue
+        hook = hooks[-1]
+        entry = re.match(r"^\s+entry:\s*(.+?)\s*$", line)
+        args = re.match(r"^\s+args:\s*(.*?)\s*$", line)
+        item = re.match(r"^(\s+)-\s+(.+?)\s*$", line)
+        if entry:
+            hook["entry"], in_args = unquote(entry[1]), False
+        elif args:
+            in_args = not args[1]
+            inline = args[1].strip()
+            if inline.startswith("[") and inline.endswith("]"):
+                hook["args"] += [unquote(part) for part in inline[1:-1].split(",") if part.strip()]
+        elif in_args and item and len(item[1]) > hook["indent"]:
+            hook["args"].append(unquote(item[2]))
+        elif re.match(r"^\s+[A-Za-z_]+:", line):
+            in_args = False
+    return [(hook["line"], " ".join([hook["entry"] or tool_of(hook["id"]), *map(shlex.quote, hook["args"])]))
+            for hook in hooks]
+
+
+def make_rules(text: str) -> dict[str, tuple[list[str], list[tuple[int, str]]]]:
+    rules: dict[str, tuple[list[str], list[tuple[int, str]]]] = {}
+    current: list[str] = []
+    for number, line in logical_lines(text):
+        if line.startswith("\t"):
+            for target in current:
+                rules[target][1].append((number, line.strip().lstrip("@-+")))
+            continue
+        match = MAKE_RULE.match(line)
+        current = match[1].split() if match else []
+        prerequisites = [item for item in match[2].split() if item != "|"] if match else []
+        for target in current:
+            rules.setdefault(target, ([], []))[0].extend(prerequisites)
+    return rules
+
+
+def words(command: str) -> tuple[list[list[str]], list[str]]:
+    command = command.replace("$(MAKE)", "make").replace("${MAKE}", "make")
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        tokens = command.split()
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if token in SEPARATORS:
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    literals = [first or second for first, second in re.findall(r"\"([^\"\\]*)\"|'([^'\\]*)'", command)]
+    return [segment for segment in segments if segment], literals
+
+
+def repo_path(token: str, kept: set[str]) -> str | None:
+    value = posixpath.normpath(re.sub(r"^(?:\$\{?\w+\}?/)+", "", token))
+    return value if value in kept else None
+
+
+def flag_configs(segment: list[str], kept: set[str]) -> list[tuple[str, str]]:
+    found = []
+    for index, token in enumerate(segment):
+        tool = PurePosixPath(token).name.split("@")[0]
+        if tool not in CONFIG_FLAGS:
+            continue
+        for position, flag in enumerate(segment[index + 1:], index + 1):
+            value = next((flag.split("=", 1)[1] for name in CONFIG_FLAGS[tool] if flag.startswith(f"{name}=")), None)
+            if flag in CONFIG_FLAGS[tool] and position + 1 < len(segment):
+                value = segment[position + 1]
+            target = None if value is None else repo_path(value, kept)
+            if tool == "tsc" and value is not None and target is None:
+                target = repo_path(f"{value}/tsconfig.json", kept)
+            if target is not None:
+                found.append((tool, target))
+    return found
+
+
+def command_sources(repo: Path, files: list[str]) -> list[tuple[str, int, str]]:
+    queue: list[tuple[str, int, str]] = []
+    for name in files:
+        path = PurePosixPath(name)
+        text = read_text(repo / name)
+        if path.name in (".pre-commit-config.yaml", ".pre-commit-config.yml"):
+            queue += [(name, number, line) for number, line in precommit_commands(text)]
+        elif (re.fullmatch(r"\.?lefthook(?:-local)?\.(yml|yaml)", path.name)
+              or path.parent.as_posix() == ".github/workflows" and path.suffix in (".yml", ".yaml")):
+            queue += [(name, number, line) for number, line in yaml_runs(text)]
+        elif path.parts[0] in (".githooks", ".husky") and "_" not in path.parts[1:-1]:
+            queue += [(name, number, line) for number, line in logical_lines(text)]
+    return queue
+
+
+def invoked_configs(repo: Path, files: list[str]) -> list[dict[str, Any]]:
+    kept = set(files)
+    queue = command_sources(repo, files)
+    makefile = next((name for name in MAKEFILES if name in kept), None)
+    rules = make_rules(read_text(repo / makefile)) if makefile else {}
+    seen: set[str] = set()
+    found: dict[tuple[str, str], list[str]] = {}
+    while queue:
+        source, number, command = queue.pop(0)
+        segments, literals = words(command)
+        for key in {item for segment in [*segments, literals] for item in flag_configs(segment, kept)}:
+            found.setdefault(key, []).append(f"{source}:{number}")
+        for segment in segments:
+            called = [token for token in segment if not token.startswith("-") and "=" not in token]
+            while called and PurePosixPath(called[0]).name in LAUNCHERS:
+                called.pop(0)
+            if called and called[0] == "make":
+                pending = [item for item in called[1:] if item in rules]
+                while pending:
+                    target = pending.pop()
+                    if f"make:{target}" not in seen:
+                        seen.add(f"make:{target}")
+                        pending += [item for item in rules[target][0] if item in rules]
+                        queue += [(str(makefile), line_number, line) for line_number, line in rules[target][1]]
+            elif called and (script := repo_path(called[0], kept)) is not None and script not in seen:
+                seen.add(script)
+                queue += [(script, line_number, line) for line_number, line in logical_lines(read_text(repo / script))]
+    return [{"tool": tool, "path": path, "sources": sorted(set(sources))}
+            for (tool, path), sources in sorted(found.items())]
+
+
+def pack_inventory(repo: Path, files: list[str], invoked: list[dict[str, Any]]) -> tuple[dict, list]:
     languages = {}
     for path in sorted(ASSETS.glob("*.json")):
         extensions = json.loads(path.read_text(encoding="utf-8")).get("extensions")
@@ -296,10 +507,16 @@ def pack_inventory(repo: Path, files: list[str], tracked: list[str]) -> tuple[di
             languages["javascript"] = sum(Path(name).suffix in scripts for name in files)
         else:
             languages[path.stem] = sum(Path(name).suffix in extensions for name in files)
-    tooling = [
-        {"path": name} for name in tracked
-        if any(fnmatch.fnmatchcase(Path(name).name, pattern) for pattern in TOOL_CONFIGS)
+    sources: dict[str, list[str]] = {}
+    for item in invoked:
+        sources.setdefault(item["path"], []).extend(item["sources"])
+    tooling: list[dict[str, Any]] = [
+        {"path": name} for name in files
+        if name in sources or any(fnmatch.fnmatchcase(Path(name).name, pattern) for pattern in TOOL_CONFIGS)
     ]
+    for entry in tooling:
+        if entry["path"] in sources:
+            entry["invoked_by"] = sorted(set(sources[entry["path"]]))
     for entry in tooling:
         if Path(entry["path"]).name != "pyproject.toml":
             continue
@@ -371,26 +588,24 @@ def required_checks(repo: Path, offline: bool) -> dict:
         return {"status": "unknown", "error": str(error), "checks": None}
 
 
-def inventory(repo: Path, offline: bool) -> dict:
+def inventory(repo: Path, offline: bool, globs: list[str]) -> dict:
     try:
         if git(repo, "rev-parse", "--is-inside-work-tree").strip() != "true":
             raise InventoryError("not a Git work tree")
         repo = Path(git(repo, "rev-parse", "--show-toplevel").strip()).resolve()
     except InventoryError as error:
         raise ValueError(f"--repo is not a Git work tree: {error}") from error
-    files = sorted(set(filter(None, git(
-        repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z",
-    ).split("\0"))))
-    tracked = sorted(set(filter(None, git(repo, "ls-files", "--cached", "-z").split("\0"))))
-    languages, tooling = pack_inventory(repo, files, tracked)
+    files, counts = maintained(sorted(set(filter(None, git(repo, "ls-files", "--cached", "-z").split("\0")))), globs)
+    invoked = invoked_configs(repo, files)
+    languages, tooling = pack_inventory(repo, files, invoked)
     jobs = []
     for filename in files:
         path = Path(filename)
         if path.parent.as_posix() == ".github/workflows" and path.suffix in {".yml", ".yaml"}:
             jobs.extend(workflow_jobs(filename, read_text(repo / filename)))
     return {
-        "git": git_details(repo), "make_targets": make_targets(repo),
-        "hooks": hooks(repo, tracked), "ci_jobs": jobs,
+        "git": git_details(repo), "make_targets": make_targets(repo, files),
+        "hooks": hooks(repo, files), "ci_jobs": jobs, "excluded": counts, "invoked_configs": invoked,
         "required_checks": required_checks(repo, offline),
         "locks_and_manifests": dependency_files(files),
         "tool_configs": tooling, "languages": languages, "agent_skills": agent_skills(files),
@@ -426,7 +641,7 @@ def self_test() -> int:
         git(repo, "add", ".")
         git(repo, "config", "core.hooksPath", ".githooks")
         git(repo, "remote", "add", "origin", "git@github.com:example/project.git")
-        result = inventory(repo, True)
+        result = inventory(repo, True, [])
         assert "verify" in result["make_targets"]
         assert result["ci_jobs"][0]["name"] == "Quality"
         dependencies = {item["path"]: item for item in result["locks_and_manifests"]}
@@ -453,7 +668,46 @@ def self_test() -> int:
         assert github_origin("ssh://git@github.com/example/project.git") == "example/project"
         assert github_origin("https://elsewhere.test/example/project") is None
         (repo / ".githooks/pre-push").unlink()
-        assert not inventory(repo, True)["hooks"]["pre_push_exists"]
+        assert not inventory(repo, True, [])["hooks"]["pre_push_exists"]
+        invoked_fixtures = {
+            ".pre-commit-config.yaml": (
+                "repos:\n  - repo: local\n    hooks:\n      - id: gates\n        entry: bash scripts/gates.sh --fix\n"
+                "  - repo: https://github.com/astral-sh/ruff-pre-commit\n    hooks:\n      - id: ruff-format\n"
+                "        args: [--config, shared/ruff.toml]\n      - id: ruff\n        args:\n"
+                "          - --config=shared/ruff.toml\n"),
+            "scripts/gates.sh": '#!/bin/sh\n"$VENV/bin/mypy" --config-file \\\n  config/mypy.ini\nmake lint\n',
+            "Makefile": "verify lint: golint\n\t@true\ngolint:\n\tgolangci-lint run -c config/golangci.yml\n",
+            ".github/workflows/ci.yml": (
+                "jobs:\n  quality:\n    name: Quality\n    steps:\n      - run: |\n"
+                "          npx --yes prettier@3 --check \\\n"
+                "            --config config/prettier.json .\n      - run: uvx ruff check --config missing.toml\n"),
+            "shared/ruff.toml": "line-length = 100\n", "config/mypy.ini": "[mypy]\n",
+            "config/golangci.yml": "version: \"2\"\n", "config/prettier.json": "{}\n",
+            "frozen/a.py": "pass\n", "frozen/b.js": "export {};\n", "frozen/.pre-commit-config.yaml": "repos: []\n",
+        }
+        for filename, text in invoked_fixtures.items():
+            path = repo / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        git(repo, "add", ".")
+        (repo / "untracked.py").write_text("pass\n", encoding="utf-8")
+        (repo / "untracked").mkdir()
+        (repo / "untracked/ruff.toml").write_text("line-length = 100\n", encoding="utf-8")
+        result = inventory(repo, True, ["frozen/**", "absent/**"])
+        assert result["excluded"] == {"frozen/**": 3, "absent/**": 0}, result["excluded"]
+        assert result["languages"]["python"] == 1 and result["languages"]["javascript"] == 1, result["languages"]
+        invoked = {(item["tool"], item["path"]): item["sources"] for item in result["invoked_configs"]}
+        assert invoked == {
+            ("ruff", "shared/ruff.toml"): [".pre-commit-config.yaml:10", ".pre-commit-config.yaml:8"],
+            ("mypy", "config/mypy.ini"): ["scripts/gates.sh:2"],
+            ("golangci-lint", "config/golangci.yml"): ["Makefile:4"],
+            ("prettier", "config/prettier.json"): [".github/workflows/ci.yml:6"],
+        }, invoked
+        entries = {item["path"]: item for item in result["tool_configs"]}
+        assert entries["shared/ruff.toml"]["invoked_by"] == [".pre-commit-config.yaml:10", ".pre-commit-config.yaml:8"]
+        assert "config/mypy.ini" in entries and "untracked/ruff.toml" not in entries, entries
+        assert "frozen/.pre-commit-config.yaml" not in result["hooks"]["configs"]
+        assert maintained(["gitlink", "gitlink/x", "src/a.py"], ["gitlink/**"]) == (["src/a.py"], {"gitlink/**": 2})
 
         def failed_query(target: Path, args: list[str]) -> object:
             if args[0] == "repo":
@@ -485,6 +739,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -492,7 +747,7 @@ def main() -> int:
     if args.repo is None:
         parser.error("--repo is required unless --self-test is used")
     try:
-        result = inventory(args.repo.resolve(), args.offline)
+        result = inventory(args.repo.resolve(), args.offline, args.exclude)
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2

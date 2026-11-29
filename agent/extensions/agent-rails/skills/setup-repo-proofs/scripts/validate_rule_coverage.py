@@ -6,8 +6,8 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 import tomllib
+from datetime import UTC, date, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -17,18 +17,18 @@ USAGE = """Fail when a repository's proofs.toml claims are not enforced and prov
 Usage:
   python3 validate_rule_coverage.py --root <repo> [--proofs <file>] [--catalog <catalogue.json>] \\
       [--structure-only] [--live-host-query]
-  python3 validate_rule_coverage.py --self-test
 
 Reads proofs.toml (default <root>/proofs.toml) and the repo files it names. For every claim it checks
-that each enforcement point's file invokes the control and runs every canary through the enforcement
-entrypoint; it runs the hook installation check once. A [validator] CI job is required when any claim
-names a ci point. A later point (a scheduled or manual job) names no status, so it never sets a
+that each enforcement point's file invokes the control and runs every canary through the check
+entrypoint; it runs the hook installation check once. When any claim names a ci point, a claim covering
+GATE.self-check must name one too. A later point (a scheduled or manual job) names no status, so it never sets a
 required merge status. Command-evidence exclusions run every time, except `host = true` ones, which run
 with host claims only under --live-host-query. With --catalog it also proves that every catalogue rule
 is covered by exactly one claim, with the enforcement point its evidence kind needs and, for a
 bespoke rule, a canary naming it, or by one approved exclusion of a conditional rule.
 --structure-only checks every field and path without running canaries or the hook check: planning
-evidence, never proof. Writes nothing.
+evidence, never proof. Writes nothing. Its behaviour is the shipped-validator contract; a conformance runner
+proves it and any native port.
 Exit 0: prints `proofs PASS`, `proofs PASS_WITH_APPROVED_EXCLUSIONS` or `proofs STRUCTURE_ONLY`,
 preceded by `proofs HOST_NOT_QUERIED: <claim ids>` when host checks were not queried.
 Exit 1: prints every error as `proofs FAIL: <error>`. Exit 2: the root is missing.
@@ -42,6 +42,8 @@ CONFIG_TABLES = frozenset(
         "python_quality",
         "surface",
         "identity_artefacts",
+        "golden",
+        "dependency_audit",
     }
 )
 TOP_LEVEL = (
@@ -49,7 +51,6 @@ TOP_LEVEL = (
         {
             "schema",
             "scope",
-            "validator",
             "hooks",
             "claim",
             "not_applicable",
@@ -59,6 +60,13 @@ TOP_LEVEL = (
     | CONFIG_TABLES
 )
 SCOPE_MODES = frozenset({"whole", "changed", "paths"})
+SCOPE_FIELDS = frozenset({"mode", "base_ref", "paths", "claims"})
+AUDIT_SHAPE = (
+    "invalid dependency_audit: excluded must be an array of {path, origin} tables"
+)
+REF_SPACE = " \t\n\r\v\f"
+REF_TAIL = r"(?![A-Za-z0-9_-]|[./][A-Za-z0-9_])"
+SELF_CHECK = "GATE.self-check"
 EVIDENCE_POINTS = {"local_ci": "ci", "git_hook": "hook", "later_job": "later"}
 GITHUB_REMOTE = re.compile(
     r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -114,6 +122,24 @@ def _contains(root: Path, path: object, text: object, owner: str, label: str) ->
         raise CoverageError(f"{owner}: {path} lacks {label}: {needle}")
 
 
+def _has_ref(root: Path, path: object, ref: object, owner: str) -> None:
+    needle = _text(ref, owner, "ref")
+    if "\n" in needle or "\r" in needle or needle != needle.strip(REF_SPACE):
+        shown = needle.replace("\n", "\\n").replace("\r", "\\r")
+        raise CoverageError(
+            f"{owner}: ref must be one line without surrounding whitespace: {shown}"
+        )
+    text = _repo_path(root, path, owner).read_text(encoding="utf-8")
+    pattern = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(needle) + REF_TAIL)
+    lines = (
+        line
+        for line in text.split("\n")
+        if not line.lstrip(" \t").startswith(("#", "//"))
+    )
+    if not any(pattern.search(line) for line in lines):
+        raise CoverageError(f"{owner}: {path} lacks ref: {needle}")
+
+
 def _run(
     argv: list[str], root: Path, owner: str, timeout: int
 ) -> subprocess.CompletedProcess[str]:
@@ -129,6 +155,9 @@ def _scope(proofs: dict[str, Any]) -> list[str]:
     scope = proofs.get("scope")
     if not isinstance(scope, dict) or scope.get("mode") not in SCOPE_MODES:
         return ["invalid scope: mode must be whole, changed or paths"]
+    unknown = sorted(scope.keys() - SCOPE_FIELDS)
+    if unknown:
+        return [f"invalid scope: unknown scope field: {', '.join(unknown)}"]
     mode, base, paths = scope["mode"], scope.get("base_ref"), scope.get("paths")
     if mode == "changed" and (not isinstance(base, str) or not base.strip()):
         return ["invalid scope: changed mode needs base_ref"]
@@ -144,15 +173,61 @@ def _scope(proofs: dict[str, Any]) -> list[str]:
         )
     ):
         return ["invalid scope: paths mode needs repo-relative paths without '..'"]
-    return []
+    return _scope_claims(mode, scope, proofs.get("claim"))
 
 
-def _validator(root: Path, proofs: dict[str, Any]) -> str:
-    table = _table(
-        proofs.get("validator"), "validator", "validator", {"status", "file", "ref"}
+def _scope_claims(mode: str, scope: dict[str, Any], claims: object) -> list[str]:
+    if mode == "whole":
+        return (
+            ["invalid scope: whole mode takes no claims"] if "claims" in scope else []
+        )
+    named = scope.get("claims")
+    if (
+        not isinstance(named, list)
+        or not named
+        or not all(isinstance(item, str) and item.strip() for item in named)
+    ):
+        return [f"invalid scope: {mode} mode needs claims"]
+    entries = claims if isinstance(claims, list) else []
+    known = {entry.get("id") for entry in entries if isinstance(entry, dict)}
+    return [
+        f"invalid scope: claims names unknown claim: {item}"
+        for item in named
+        if item not in known
+    ]
+
+
+def _exact_path(value: str) -> bool:
+    return (
+        bool(value)
+        and not value.startswith("/")
+        and not set("*?[") & set(value)
+        and ".." not in value.split("/")
     )
-    _contains(root, table.get("file"), table.get("ref"), "validator", "ref")
-    return _text(table.get("status"), "validator", "status")
+
+
+def _dependency_audit(proofs: dict[str, Any]) -> list[str]:
+    audit = proofs.get("dependency_audit")
+    if not isinstance(audit, dict):
+        return []
+    excluded = audit.get("excluded")
+    if audit.keys() != {"excluded"} or not isinstance(excluded, list):
+        return [AUDIT_SHAPE]
+    for entry in excluded:
+        origin = entry.get("origin") if isinstance(entry, dict) else None
+        if (
+            not isinstance(entry, dict)
+            or entry.keys() != {"path", "origin"}
+            or not isinstance(entry["path"], str)
+            or not isinstance(origin, str)
+            or not origin.strip()
+        ):
+            return [AUDIT_SHAPE]
+    return [
+        f"invalid dependency_audit: excluded path must be an exact repo-relative path: {entry['path']}"
+        for entry in excluded
+        if not _exact_path(entry["path"])
+    ]
 
 
 def _points(root: Path, claim_id: str, value: object) -> list[dict[str, Any]]:
@@ -165,12 +240,14 @@ def _points(root: Path, claim_id: str, value: object) -> list[dict[str, Any]]:
         )
         kind = point.get("point")
         if kind not in {"hook", "ci", "later"}:
-            raise CoverageError(f"{claim_id}: enforcement point must be hook, ci or later")
+            raise CoverageError(
+                f"{claim_id}: enforcement point must be hook, ci or later"
+            )
         if kind == "ci":
             _text(point.get("status"), claim_id, "ci status")
         elif "status" in point:
             raise CoverageError(f"{claim_id}: only a ci point names a status")
-        _contains(root, point.get("file"), point.get("ref"), claim_id, "ref")
+        _has_ref(root, point.get("file"), point.get("ref"), claim_id)
         points.append(point)
     return points
 
@@ -184,8 +261,12 @@ def _canary(root: Path, claim_id: str, value: object, *, run: bool) -> None:
     if not any("{fixture}" in part for part in command):
         raise CoverageError(f"{claim_id}: canary command must use {{fixture}}")
     problems: list[str] = []
-    passing = _guard(problems, _repo_path, root, canary.get("passing"), claim_id, directory_ok=True)
-    violating = _guard(problems, _repo_path, root, canary.get("violating"), claim_id, directory_ok=True)
+    passing = _guard(
+        problems, _repo_path, root, canary.get("passing"), claim_id, directory_ok=True
+    )
+    violating = _guard(
+        problems, _repo_path, root, canary.get("violating"), claim_id, directory_ok=True
+    )
     if problems:
         raise CoverageError("; ".join(problems))
     expect = _text(canary.get("expect"), claim_id, "canary expect")
@@ -273,7 +354,6 @@ def _host_shape(claim: dict[str, Any], claim_id: str) -> None:
 def _claim_parts(
     root: Path, claim: dict[str, Any], claim_id: str, rules: list[str], *, run: bool
 ) -> list[str]:
-    """Collect control, point and canary problems so the claim's rules still count as claimed."""
     problems: list[str] = []
     controls = claim.get("control")
     if not isinstance(controls, list) or not controls:
@@ -284,7 +364,9 @@ def _claim_parts(
     claim["enforced_by"] = points if points is not None else []
     canaries = claim.get("canary")
     if not isinstance(canaries, list) or not canaries:
-        problems.append(f"{claim_id}: canary must be one or more [[claim.canary]] tables")
+        problems.append(
+            f"{claim_id}: canary must be one or more [[claim.canary]] tables"
+        )
     for canary in canaries if isinstance(canaries, list) else []:
         _guard(problems, _canary, root, claim_id, canary, run=run)
         named = canary.get("rule") if isinstance(canary, dict) else None
@@ -365,7 +447,6 @@ def _exclusion(root: Path, value: object, index: int, *, live: bool) -> dict[str
                 "git",
                 "ls-files",
                 "--cached",
-                "--others",
                 "--exclude-standard",
                 "--",
                 *patterns,
@@ -376,7 +457,7 @@ def _exclusion(root: Path, value: object, index: int, *, live: bool) -> dict[str
         )
         if found.returncode != 0 or found.stdout.strip():
             raise CoverageError(
-                f"{owner}: construct present: {found.stdout.split()[:3]}"
+                f"{owner}: construct present: {', '.join(found.stdout.split()[:3])}"
             )
         return entry
     evidence = _table(evidence, owner, "evidence", {"command", "expect", "host"})
@@ -392,14 +473,34 @@ def _exclusion(root: Path, value: object, index: int, *, live: bool) -> dict[str
 
 
 def _exceptions(value: object) -> None:
-    for index, item in enumerate(value if isinstance(value, list) else [value]):
+    if not isinstance(value, list):
+        raise CoverageError("exception must be an array of tables ([[exception]])")
+    for index, item in enumerate(value):
         owner = f"exception[{index}]"
-        allowed = {"rule", "path", "reason", "approved_by", "check"}
+        allowed = {"rule", "path", "reason", "approved_by", "expires", "check"}
         entry = _table(item, owner, "exception", allowed)
         for field in ("rule", "path", "reason", "approved_by"):
             _text(entry.get(field), owner, field)
         if "check" in entry:
             _text(entry["check"], owner, "check")
+        _expiry(_text(entry.get("expires"), owner, "expires"), owner)
+
+
+def _expiry(expires: str, owner: str) -> None:
+    try:
+        day = (
+            date.fromisoformat(expires)
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires)
+            else None
+        )
+    except ValueError:
+        day = None
+    if day is None:
+        raise CoverageError(f"{owner}: expires must be a YYYY-MM-DD date")
+    if day < datetime.now(UTC).date():
+        raise CoverageError(
+            f"{owner}: expired on {expires}; fix the finding or renew it with the owner"
+        )
 
 
 def _shape(proofs: dict[str, Any]) -> list[str]:
@@ -413,7 +514,7 @@ def _shape(proofs: dict[str, Any]) -> list[str]:
         for key in sorted(CONFIG_TABLES & proofs.keys())
         if not isinstance(proofs[key], dict)
     ]
-    return errors + _scope(proofs)
+    return errors + _scope(proofs) + _dependency_audit(proofs)
 
 
 def _guard(errors: list[str], check: Any, *args: Any, **kwargs: Any) -> Any:
@@ -464,7 +565,7 @@ def _fit(rule_id: str, row: dict[str, Any], owner: dict[str, Any]) -> list[str]:
         if row.get("applicability") != "conditional":
             return [f"{rule_id}: always-applicable rule cannot be excluded"]
         return []
-    kind = row.get("evidence_kind", "local_ci")
+    kind = row["evidence_kind"]
     if kind == "host_query":
         return (
             []
@@ -486,7 +587,7 @@ def _rows(catalog: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raise CoverageError("invalid catalog rule")
         if row["id"] in rows:
             raise CoverageError(f"duplicate catalog rule: {row['id']}")
-        if row.get("evidence_kind", "local_ci") not in {*EVIDENCE_POINTS, "host_query"}:
+        if row.get("evidence_kind") not in {*EVIDENCE_POINTS, "host_query"}:
             raise CoverageError(f"{row['id']}: unknown evidence kind")
         rows[row["id"]] = row
     if not rows:
@@ -511,19 +612,22 @@ def validate(
     if any(point["point"] == "hook" for point in points):
         _guard(errors, _hooks, root, proofs, run=run)
     statuses = {point["status"] for point in points if point["point"] == "ci"}
-    if "validator" in proofs:
-        validator_status = _guard(errors, _validator, root, proofs)
-        statuses |= {validator_status} if validator_status else set()
-    elif statuses:
-        errors.append("validator: required when a claim names a ci point")
+    if statuses and not any(
+        point["point"] == "ci"
+        for claim in claims
+        if any(fnmatchcase(SELF_CHECK, rule) for rule in claim["rules"])
+        for point in claim.get("enforced_by", [])
+    ):
+        errors.append(f"validator: no claim with a ci point covers {SELF_CHECK}")
     for claim in hosts:
         _guard(errors, _host, root, claim, statuses, live=live_host_query)
     entries = proofs.get("not_applicable", [])
+    if not isinstance(entries, list):
+        errors.append("not_applicable must be an array of tables ([[not_applicable]])")
+        entries = []
     exclusions = [
         entry
-        for index, item in enumerate(
-            entries if isinstance(entries, list) else [entries]
-        )
+        for index, item in enumerate(entries)
         if (
             entry := _guard(errors, _exclusion, root, item, index, live=live_host_query)
         )
@@ -560,499 +664,7 @@ def _catalog(path: Path) -> dict[str, Any]:
     return data
 
 
-def _toml(data: dict[str, Any], prefix: tuple[str, ...] = ()) -> list[str]:
-    lines, nested = [], []
-    for key, value in data.items():
-        if isinstance(value, dict):
-            nested.append(
-                (f"[{'.'.join(map(json.dumps, (*prefix, key)))}]", value, key)
-            )
-        elif (
-            isinstance(value, list)
-            and value
-            and all(isinstance(item, dict) for item in value)
-        ):
-            nested += [
-                (f"[[{'.'.join(map(json.dumps, (*prefix, key)))}]]", item, key)
-                for item in value
-            ]
-        else:
-            lines.append(f"{json.dumps(key)} = {json.dumps(value)}")
-    for header, table, key in nested:
-        lines += ["", header, *_toml(table, (*prefix, key))]
-    return lines
-
-
-def _fixture(root: Path) -> dict[str, Any]:
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=30)
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "remote",
-            "add",
-            "origin",
-            "https://github.com/Acme/widgets.git",
-        ],
-        check=True,
-        timeout=30,
-    )
-    (root / "check.py").write_text(
-        "import sys, pathlib\npath = pathlib.Path(sys.argv[1])\n"
-        "path = path / 'input.txt' if path.is_dir() else path\n"
-        "if 'bad' in path.read_text():\n    print('A.rule: violation')\n    sys.exit(1)\n",
-        encoding="utf-8",
-    )
-    (root / "host.py").write_text(
-        "import sys\nprint('{\"contexts\": [' + ', '.join('\"%s\"' % s for s in sys.argv[2:]) + ']}')\n",
-        encoding="utf-8",
-    )
-    for name, text in {
-        "good.txt": "good\n",
-        "bad.txt": "bad\n",
-        "gooddir/input.txt": "good\n",
-        "baddir/input.txt": "bad\n",
-        "hook.sh": "python3 check.py\n",
-        "ci.yml": "run: python3 check.py\nrun: validate_rule_coverage.py --root .\n",
-        "README.md": "no B construct here\n",
-    }.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text, encoding="utf-8")
-    canary = [
-        {
-            "command": [sys.executable, "check.py", "{fixture}"],
-            "passing": "good.txt",
-            "violating": "bad.txt",
-            "expect": "A.rule: violation",
-            "rule": rule,
-        }
-        for rule in ("A.rule", "A.hook")
-    ]
-    return {
-        "schema": 1,
-        "scope": {"mode": "whole"},
-        "validator": {
-            "status": "proofs",
-            "file": "ci.yml",
-            "ref": "validate_rule_coverage.py",
-        },
-        "hooks": {
-            "check": [sys.executable, "-c", "print('hooks installed')"],
-            "expect": "hooks installed",
-        },
-        "claim": [
-            {
-                "id": "check",
-                "rules": ["A.*"],
-                "control": ["check.py"],
-                "canary": canary,
-                "enforced_by": [
-                    {"point": "hook", "file": "hook.sh", "ref": "check.py"},
-                    {
-                        "point": "ci",
-                        "file": "ci.yml",
-                        "ref": "check.py",
-                        "status": "gate",
-                    },
-                ],
-            },
-            {
-                "id": "host",
-                "rules": ["GIT.required-checks"],
-                "host": {
-                    "command": [
-                        sys.executable,
-                        "host.py",
-                        "repos/acme/widgets/branches/main",
-                        "gate",
-                        "proofs",
-                    ],
-                    "expect": ["contexts"],
-                },
-            },
-        ],
-        "not_applicable": [
-            {
-                "rule": "B.cond",
-                "reason": "no B construct",
-                "approved_by": "owner",
-                "evidence": {"path": "README.md", "contains": "no B construct"},
-            }
-        ],
-        "exception": [
-            {
-                "rule": "A.rule",
-                "path": "legacy/**",
-                "reason": "owner choice",
-                "approved_by": "owner",
-            }
-        ],
-        "layout": {"support_dir": "tests/support"},
-    }
-
-
-def _edit(base: dict[str, Any], path: tuple[Any, ...], value: Any) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads(json.dumps(base))
-    target = data
-    for key in path[:-1]:
-        target = target[key]
-    if value is None:
-        del target[path[-1]]
-    else:
-        target[path[-1]] = value
-    return data
-
-
-def _cases(
-    base: dict[str, Any],
-) -> list[tuple[str, dict[str, Any], dict[str, Any], list[str]]]:
-    catalog = {
-        "schema_version": 1,
-        "rules": [
-            {"id": "A.rule", "kind": "bespoke", "applicability": "always"},
-            {
-                "id": "A.hook",
-                "kind": "bespoke",
-                "applicability": "always",
-                "evidence_kind": "git_hook",
-            },
-            {"id": "B.cond", "kind": "bespoke", "applicability": "conditional"},
-            {
-                "id": "GIT.required-checks",
-                "kind": "process",
-                "applicability": "conditional",
-                "evidence_kind": "host_query",
-            },
-        ],
-    }
-    host = ("claim", 1, "host", "command")
-    host_command = base["claim"][1]["host"]["command"]
-    canary = ("claim", 0, "canary", 0)
-    later_catalog = json.loads(json.dumps(catalog))
-    later_catalog["rules"][1]["evidence_kind"] = "later_job"
-    points = ("claim", 0, "enforced_by")
-    skill = {"catalog": catalog}
-    live = {"live": True}
-    return [
-        ("pass", base, {}, []),
-        ("skill pass", base, skill, []),
-        ("live pass", base, live, []),
-        (
-            "directory fixtures",
-            _edit(
-                _edit(base, (*canary, "passing"), "gooddir"),
-                (*canary, "violating"),
-                "baddir",
-            ),
-            {},
-            [],
-        ),
-        (
-            "missing fixtures keep rules claimed",
-            _edit(
-                _edit(base, (*canary, "passing"), "absent-good.txt"),
-                (*canary, "violating"),
-                "absent-bad.txt",
-            ),
-            {**skill, "structure_only": True},
-            [
-                "check: missing or outside target path: absent-good.txt; "
-                "check: missing or outside target path: absent-bad.txt"
-            ],
-        ),
-        (
-            "unknown key",
-            _edit(base, ("extra",), 1),
-            {},
-            ["unknown top-level key: extra"],
-        ),
-        (
-            "validator ref",
-            _edit(base, ("validator", "ref"), "absent"),
-            {},
-            ["validator: ci.yml lacks ref: absent"],
-        ),
-        (
-            "validator required",
-            _edit(base, ("validator",), None),
-            {},
-            ["validator: required when a claim names a ci point"],
-        ),
-        (
-            "hook-only without validator",
-            _edit(
-                _edit(base, ("validator",), None),
-                points,
-                [base["claim"][0]["enforced_by"][0]],
-            ),
-            {},
-            [],
-        ),
-        (
-            "rule canary missing",
-            _edit(base, ("claim", 0, "canary", 1), None),
-            skill,
-            ["A.hook: claim check has no canary for this rule"],
-        ),
-        (
-            "canary rule outside claim",
-            _edit(base, (*canary, "rule"), "B.cond"),
-            {},
-            ["check: canary rule not in claim rules: B.cond"],
-        ),
-        (
-            "duplicate id",
-            _edit(base, ("claim", 1, "id"), "check"),
-            {},
-            ["check: duplicate claim id"],
-        ),
-        (
-            "point ref",
-            _edit(base, (*points, 0, "ref"), "absent"),
-            {},
-            ["check: hook.sh lacks ref: absent"],
-        ),
-        (
-            "ci status",
-            _edit(base, (*points, 1, "status"), None),
-            {},
-            ["check: missing ci status"],
-        ),
-        (
-            "violating passes",
-            _edit(base, (*canary, "violating"), "good.txt"),
-            {},
-            ["check: violating canary passed"],
-        ),
-        (
-            "compliant fails",
-            _edit(base, (*canary, "passing"), "bad.txt"),
-            {},
-            ["check: compliant canary failed"],
-        ),
-        (
-            "second canary fails",
-            _edit(
-                base,
-                ("claim", 0, "canary"),
-                [
-                    base["claim"][0]["canary"][0],
-                    dict(base["claim"][0]["canary"][0], passing="bad.txt"),
-                ],
-            ),
-            {},
-            ["check: compliant canary failed"],
-        ),
-        (
-            "canary table",
-            _edit(base, ("claim", 0, "canary"), base["claim"][0]["canary"][0]),
-            {},
-            ["check: canary must be one or more [[claim.canary]] tables"],
-        ),
-        ("no hooks", _edit(base, ("hooks",), None), {}, ["hooks: missing hooks table"]),
-        (
-            "hooks fail",
-            _edit(
-                base, ("hooks", "check"), [sys.executable, "-c", "raise SystemExit(1)"]
-            ),
-            {},
-            ["hooks: installation check failed"],
-        ),
-        (
-            "host shape",
-            _edit(base, ("claim", 1, "host", "expect"), []),
-            {},
-            ["host: host expect must be a nonempty list"],
-        ),
-        (
-            "host status",
-            _edit(base, host, host_command[:-1]),
-            live,
-            ["host: host does not require status: proofs"],
-        ),
-        (
-            "host origin",
-            _edit(base, host, [sys.executable, "host.py", "repos/other/repo/x"]),
-            {},
-            ["host: host command does not query origin acme/widgets"],
-        ),
-        (
-            "approval",
-            _edit(base, ("not_applicable", 0, "approved_by"), None),
-            {},
-            ["B.cond: missing not-applicable approval"],
-        ),
-        (
-            "absent evidence",
-            _edit(base, ("not_applicable", 0, "evidence"), {"absent": ["*.ts"]}),
-            {},
-            [],
-        ),
-        (
-            "local command evidence",
-            _edit(
-                base,
-                ("not_applicable", 0, "evidence"),
-                {"command": [sys.executable, "-c", "print('none')"], "expect": "none"},
-            ),
-            {},
-            [],
-        ),
-        (
-            "local command evidence fails",
-            _edit(
-                base,
-                ("not_applicable", 0, "evidence"),
-                {"command": [sys.executable, "-c", "print('x')"], "expect": "none"},
-            ),
-            {},
-            ["B.cond: evidence lacks: none"],
-        ),
-        (
-            "host evidence deferred",
-            _edit(
-                base,
-                ("not_applicable", 0, "evidence"),
-                {
-                    "command": [sys.executable, "-c", "print('x')"],
-                    "expect": "none",
-                    "host": True,
-                },
-            ),
-            {},
-            [],
-        ),
-        (
-            "present construct",
-            _edit(base, ("not_applicable", 0, "evidence"), {"absent": ["*.txt"]}),
-            {},
-            ["B.cond: construct present: ['bad.txt', 'baddir/input.txt', 'good.txt']"],
-        ),
-        (
-            "exception approval",
-            _edit(base, ("exception", 0, "approved_by"), None),
-            {},
-            ["exception[0]: missing approved_by"],
-        ),
-        (
-            "missing rule",
-            _edit(base, ("not_applicable",), None),
-            skill,
-            ["missing rule: B.cond"],
-        ),
-        (
-            "double",
-            _edit(base, ("claim", 0, "rules"), ["A.*", "B.cond"]),
-            skill,
-            ["rule covered more than once: B.cond"],
-        ),
-        (
-            "always excluded",
-            _edit(
-                _edit(
-                    _edit(base, ("not_applicable", 0, "rule"), "A.rule"),
-                    ("claim", 0, "rules"),
-                    ["A.hook"],
-                ),
-                ("claim", 0, "canary", 0),
-                None,
-            ),
-            skill,
-            [
-                "A.rule: always-applicable rule cannot be excluded",
-                "missing rule: B.cond",
-            ],
-        ),
-        (
-            "evidence kind",
-            _edit(base, points, [base["claim"][0]["enforced_by"][1]]),
-            skill,
-            ["A.hook: claim check lacks a hook enforcement point"],
-        ),
-        (
-            "later evidence kind",
-            base,
-            {"catalog": later_catalog},
-            ["A.hook: claim check lacks a later enforcement point"],
-        ),
-        (
-            "later point",
-            _edit(
-                base,
-                points,
-                [
-                    *base["claim"][0]["enforced_by"],
-                    {"point": "later", "file": "ci.yml", "ref": "check.py"},
-                ],
-            ),
-            {"catalog": later_catalog},
-            [],
-        ),
-        (
-            "later status",
-            _edit(
-                base,
-                points,
-                [{"point": "later", "file": "ci.yml", "ref": "check.py", "status": "gate"}],
-            ),
-            {},
-            ["check: only a ci point names a status"],
-        ),
-        (
-            "unknown pattern",
-            _edit(base, ("claim", 0, "rules"), ["A.*", "Z.*"]),
-            skill,
-            ["unknown rule pattern: Z.*"],
-        ),
-        (
-            "scope",
-            _edit(base, ("scope",), {"mode": "changed"}),
-            {},
-            ["invalid scope: changed mode needs base_ref"],
-        ),
-        (
-            "traversal",
-            _edit(base, ("scope",), {"mode": "paths", "paths": ["src/../../x"]}),
-            {},
-            ["invalid scope: paths mode needs repo-relative paths without '..'"],
-        ),
-        (
-            "structure only",
-            _edit(base, (*canary, "violating"), "good.txt"),
-            {"structure_only": True},
-            [],
-        ),
-    ]
-
-
-def _self_test() -> int:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp).resolve()
-        base = _fixture(root)
-        for name, proofs, options, expected in _cases(base):
-            path = root / "proofs.toml"
-            path.write_text("\n".join(_toml(proofs)) + "\n", encoding="utf-8")
-            errors, _ = validate(
-                root,
-                _load(path),
-                options.get("catalog"),
-                structure_only=options.get("structure_only", False),
-                live_host_query=options.get("live", False),
-            )
-            if errors != sorted(expected):
-                print(
-                    f"self-test {name}: expected {sorted(expected)}, got {errors}",
-                    file=sys.stderr,
-                )
-                return 1
-    print("self-test ok")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
-    if (argv if argv is not None else sys.argv[1:]) == ["--self-test"]:
-        return _self_test()
     parser = argparse.ArgumentParser(description=USAGE)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--proofs", type=Path, help="default: <root>/proofs.toml")
@@ -1064,11 +676,6 @@ def main(argv: list[str] | None = None) -> int:
         "--live-host-query",
         action="store_true",
         help="run host claims and host command-evidence exclusions live",
-    )
-    parser.add_argument(
-        "--self-test",
-        action="store_true",
-        help="run built-in fixture tests (use alone) and exit",
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()

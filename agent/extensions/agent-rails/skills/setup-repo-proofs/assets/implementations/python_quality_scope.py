@@ -1,75 +1,85 @@
-"""Shared maintained-Python scope rules for repository quality gates."""
-
 from __future__ import annotations
 
+import ast
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeGuard
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    code: str
+    relpath: str
+    line: int
+    message: str
+
+    def render(self) -> str:
+        return f"{self.relpath}:{self.line}: {self.code} {self.message}"
+
+
+def is_importlib_import_module_call(node: ast.AST) -> TypeGuard[ast.Call]:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "import_module"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "importlib"
+    )
 
 
 @dataclass(frozen=True)
 class ExclusionRule:
-    """One deterministic non-maintained path exclusion."""
-
     pattern: str
-    rationale: str
 
 
 EXCLUSION_RULES: tuple[ExclusionRule, ...] = (
-    ExclusionRule(".build/", "rendered generated output"),
-    ExclusionRule(".git/", "git metadata"),
-    ExclusionRule(".mypy_cache/", "tool cache"),
-    ExclusionRule(".pytest_cache/", "tool cache"),
-    ExclusionRule(".ruff_cache/", "tool cache"),
-    ExclusionRule(".tox/", "tool environment"),
-    ExclusionRule(".venv/", "virtual environment"),
-    ExclusionRule("__pycache__/", "Python bytecode cache"),
-    ExclusionRule("build/", "build output"),
-    ExclusionRule("dist/", "distribution output"),
-    ExclusionRule("node_modules/", "vendored dependency tree"),
-    ExclusionRule("venv/", "virtual environment"),
+    ExclusionRule(".build/"),
+    ExclusionRule(".git/"),
+    ExclusionRule(".mypy_cache/"),
+    ExclusionRule(".pytest_cache/"),
+    ExclusionRule(".ruff_cache/"),
+    ExclusionRule(".tox/"),
+    ExclusionRule(".venv/"),
+    ExclusionRule("__pycache__/"),
+    ExclusionRule("build/"),
+    ExclusionRule("dist/"),
+    ExclusionRule("node_modules/"),
+    ExclusionRule("venv/"),
 )
 
-# Per-target configuration: enumerate every maintained Python source root.
-# Empty roots deliberately classify discovered Python files as unmapped (PYQ100).
 MAINTAINED_ROOTS: tuple[str, ...] = ()
-# Per-target skill directory roots, used only where the target maintains skills.
 SKILL_ROOTS: tuple[str, ...] = ()
 
 
 def repo_relative_path(repo_root: Path, path: Path) -> str:
-    """Return a normalized repository-relative path."""
     resolved_root = repo_root.resolve()
     resolved_path = path.resolve()
     return resolved_path.relative_to(resolved_root).as_posix()
 
 
 def path_matches_prefix(relpath: str, prefix: str) -> bool:
-    """Return whether relpath is the prefix itself or sits below it."""
     normalized_prefix = prefix.rstrip("/")
     return relpath == normalized_prefix or relpath.startswith(f"{normalized_prefix}/")
 
 
 def exclusion_for_relpath(relpath: str) -> ExclusionRule | None:
-    """Return the deterministic exclusion rule for a repository-relative path."""
     normalized = relpath.removeprefix("./")
     for rule in EXCLUSION_RULES:
         pattern = rule.pattern.rstrip("/")
         if path_matches_prefix(normalized, pattern):
             return rule
     if "/__pycache__/" in f"/{normalized}/":
-        return ExclusionRule("__pycache__/", "Python bytecode cache")
+        return next(rule for rule in EXCLUSION_RULES if rule.pattern == "__pycache__/")
     return None
 
 
 def is_excluded_relpath(relpath: str) -> bool:
-    """Return whether a repository-relative path is excluded from quality gates."""
     return exclusion_for_relpath(relpath) is not None
 
 
 def is_maintained_python_relpath(relpath: str) -> bool:
-    """Return whether a repository-relative Python path is maintained source."""
     normalized = relpath.removeprefix("./")
     if not normalized.endswith(".py"):
         return False
@@ -87,7 +97,6 @@ def is_maintained_python_relpath(relpath: str) -> bool:
 def discover_unexcluded_python_files(
     repo_root: Path, search_roots: Sequence[Path] | None = None
 ) -> list[Path]:
-    """Discover in-repository Python files without traversing excluded trees."""
     lexical_root = repo_root.absolute()
     resolved_root = repo_root.resolve()
     roots = search_roots if search_roots is not None else (repo_root,)
@@ -107,7 +116,8 @@ def discover_unexcluded_python_files(
         files.update(
             candidate
             for candidate in candidates
-            if _is_unexcluded_path(lexical_root, resolved_root, candidate)
+            if not candidate.is_symlink()
+            and _is_unexcluded_path(lexical_root, resolved_root, candidate)
         )
     return sorted(files)
 
@@ -130,9 +140,19 @@ def _walk_unexcluded_python_files(
     lexical_root: Path, resolved_root: Path, search_root: Path
 ) -> list[Path]:
     result = subprocess.run(
-        ["git", "-C", str(lexical_root), "ls-files", "-z", "--cached", "--others",
-         "--exclude-standard", "--", str(search_root.absolute())],
-        capture_output=True, check=True, timeout=60,
+        [
+            "git",
+            "-C",
+            str(lexical_root),
+            "ls-files",
+            "-z",
+            "--cached",
+            "--",
+            str(search_root.absolute()),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=60,
     )
     return [
         lexical_root / name
@@ -141,10 +161,16 @@ def _walk_unexcluded_python_files(
     ]
 
 
-def discover_maintained_python_files(repo_root: Path) -> list[Path]:
-    """Discover maintained Python files under the repository root."""
+def discover_maintained_python_files(
+    repo_root: Path, search_roots: Sequence[Path] | None = None
+) -> list[Path]:
+    if not MAINTAINED_ROOTS and not SKILL_ROOTS:
+        raise SystemExit(
+            "[python-quality-scope] no maintained roots configured: set"
+            " MAINTAINED_ROOTS (or SKILL_ROOTS) to the target's Python source roots"
+        )
     return [
         path
-        for path in discover_unexcluded_python_files(repo_root)
+        for path in discover_unexcluded_python_files(repo_root, search_roots)
         if is_maintained_python_relpath(repo_relative_path(repo_root, path))
     ]

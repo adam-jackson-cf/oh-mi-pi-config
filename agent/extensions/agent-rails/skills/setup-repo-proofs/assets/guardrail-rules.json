@@ -16,20 +16,6 @@
       "summary": "Reject retired path and defined names left in a renamed folder or file."
     },
     {
-      "id": "PREFIX.candidates",
-      "kind": "bespoke",
-      "applicability": "always",
-      "evidence_kind": "local_ci",
-      "contract": {
-        "base_and_head_required": true,
-        "added_or_moved_member_required": true,
-        "candidate_only_owner_judgment_required": true,
-        "unresolved_cluster_is_failure": true,
-        "owner_resolution": "extract the concept folder, or a proofs.toml exception naming the cluster"
-      },
-      "summary": "Block an added or moved member of a sibling prefix cluster until the owner extracts the concept or records an exception."
-    },
-    {
       "id": "STRUCT.dependency-direction",
       "kind": "bespoke",
       "applicability": "always",
@@ -57,28 +43,26 @@
       "summary": "Require files to live under their declared capability owner."
     },
     {
-      "id": "STRUCT.tier-readership",
-      "kind": "bespoke",
-      "applicability": "always",
-      "evidence_kind": "local_ci",
-      "contract": {
-        "configured_python_import_graph_required": true,
-        "event_scope": "added and renamed paths only; import graph context may span the repository; content edits do not trigger structure; explicit CLI paths or no-path full scans remain available",
-        "shared_tier_minimum_distinct_readers": 2,
-        "diagnostic_names_tier_and_fix": true
-      },
-      "summary": "Require at least two distinct parts to read each populated shared tier."
-    },
-    {
       "id": "STRUCT.single-owner-placement",
       "kind": "bespoke",
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "configured_python_import_graph_required": true,
+        "configured_import_graph_required": true,
         "event_scope": "added and renamed paths only; import graph context may span the repository; content edits do not trigger structure; explicit CLI paths or no-path full scans remain available",
         "reject_shared_module_with_one_owner": true,
-        "diagnostic_names_file_and_destination": true
+        "diagnostic_names_file_and_destination": true,
+        "languages": {
+          "python": {
+            "import_graph": "static imports resolved from the configured source roots"
+          },
+          "typescript": {
+            "import_graph": "static imports and requires resolved through the tsconfig module settings"
+          },
+          "go": {
+            "import_graph": "package imports from go list over the module's packages"
+          }
+        }
       },
       "summary": "Move a shared-tier module read by exactly one part under that owner."
     },
@@ -88,10 +72,21 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "configured_python_import_graph_required": true,
+        "configured_import_graph_required": true,
         "event_scope": "added and renamed paths only; import graph context may span the repository; content edits do not trigger structure; explicit CLI paths or no-path full scans remain available",
         "reject_same_tier_cross_part_imports": true,
-        "diagnostic_names_file_edge_and_fix": true
+        "diagnostic_names_file_edge_and_fix": true,
+        "languages": {
+          "python": {
+            "import_graph": "static imports resolved from the configured source roots"
+          },
+          "typescript": {
+            "import_graph": "static imports and requires resolved through the tsconfig module settings"
+          },
+          "go": {
+            "import_graph": "package imports from go list over the module's packages"
+          }
+        }
       },
       "summary": "Reject imports between distinct parts on the same tier."
     },
@@ -110,9 +105,8 @@
           "match": "the whole nonempty parent token sequence occurs contiguously and in order anywhere in the child directory name or file stem token sequence",
           "tokens": "split on underscores, hyphens, dots, ASCII lowercase-or-digit to uppercase boundaries, and acronym-to-capitalized-word boundaries; discard empty tokens and compare case-insensitively",
           "files": "the final path segment uses its house-style stem (before the first dot, except dotfiles)",
-          "conventions": "language convention packs exempt Python __init__.py and __main__.py and Go package filenames from parent repetition, supported by ecosystem references; other exceptions require an owner-approved reason in proofs.toml exceptions",
+          "conventions": "language convention packs exempt Python __init__.py and __main__.py and Go package filenames from parent repetition; other exceptions require an owner-approved reason in proofs.toml exceptions",
           "check": "child-repeats-parent",
-          "exceptions": "proofs.toml exception entries require rule, path and nonempty reason; path uses fnmatchcase for globs and path or descendants for plain paths; optional check restricts suppression to that finding sub-check, omitted check covers the whole rule; unknown fields are rejected",
           "whole_words_only": "a single-token parent counts as a whole word in a longer child (audit/log_audit), never as a substring (rail/railways); partial or reordered multi-token parents do not count"
         }
       },
@@ -153,27 +147,6 @@
       "summary": "Block a local commit when the T1 tier exceeds the machine's approved wall-clock limit."
     },
     {
-      "id": "TEST.budget.per-test-time",
-      "kind": "bespoke",
-      "applicability": "always",
-      "evidence_kind": "git_hook",
-      "contract": {
-        "input": "normalised_junit_run_report",
-        "limit_source": "owner_approved_machine_limits",
-        "machine_id": "deterministic_local_probe_of_platform_cpu_model_and_runtime_version",
-        "baseline_runs_min": 5,
-        "limit_increase_requires_owner_approval": true,
-        "local_commit_blocks_over_approved_limit": true,
-        "gate": "local_commit_only",
-        "ci_never_measures_or_reports_timing": true,
-        "missing_invalid_or_stale_report_is_failure": true,
-        "scope": "t1_test_cases",
-        "diagnostic_names_test_and_speedup_fix_never_tier_move": true,
-        "unknown_machine_report_only_with_baseline_prompt": true
-      },
-      "summary": "Block a local commit when a T1 test exceeds the machine's approved per-test limit."
-    },
-    {
       "id": "TEST.growth.justified",
       "kind": "bespoke",
       "applicability": "always",
@@ -181,7 +154,17 @@
       "contract": {
         "scope": "new_test_functions_relative_to_base_ref",
         "descriptive_behavior_name_required": true,
-        "input": "Python test function name without test_ and underscores; JS/TS test title; Go top-level test function name without Test, split at underscores and lower-to-upper case boundaries (subtest names are parameter rows)",
+        "languages": {
+          "python": {
+            "behavior_name": "test function name without test_ and underscores"
+          },
+          "typescript": {
+            "behavior_name": "test title"
+          },
+          "go": {
+            "behavior_name": "top-level test function name without Test, split at underscores and lower-to-upper case boundaries; subtest names are parameter rows"
+          }
+        },
         "one_name_per_function_covers_parameter_rows": true,
         "presence_only_requires_two_words_other_than_test_case_todo_tbd_placeholder_example": true,
         "uncollectable_changed_test_file_is_failure": true,
@@ -222,7 +205,7 @@
         ],
         "instructions_documentation_and_agent_rules_never_count": true,
         "point_reference_present_in_the_point_file": true,
-        "canary_runs_through_the_enforcement_entrypoint": true,
+        "canary_runs_through_the_check_entrypoint": true,
         "hook_points_need_installation_check_in_every_clone": true,
         "nonzero_exit_blocks": true,
         "check_only": true
@@ -236,16 +219,18 @@
       "evidence_kind": "local_ci",
       "contract": {
         "configuration": "proofs.toml claim enforced_by",
-        "points_enforcing_one_claim_invoke_the_same_entrypoint": true,
+        "points_enforcing_one_claim_invoke_the_same_command": true,
         "ci_runs_every_check_the_local_point_runs": "except git_hook-only rules (TEST.budget.*), which CI never runs",
         "parallel_jobs_use_one_runner_with_tier_selectors_only": true,
         "parallel_aggregate_depends_on_every_tier_job": true,
         "parallel_aggregate_always_runs": true,
         "parallel_aggregate_fails_on_failed_cancelled_or_skipped_tiers": true,
         "scope": "full_t1_and_t2_suite_on_every_push_and_pull_request",
-        "nonzero_exit_propagates": true
+        "nonzero_exit_propagates": true,
+        "every_ci_runner_calls_the_check_entrypoint": true,
+        "runner_holds_registration_and_the_entrypoint_call_only": true
       },
-      "summary": "Make every point that enforces a claim run the same entrypoint, with CI running the full set."
+      "summary": "Make every point that enforces a claim run the same command, with CI running the full set."
     },
     {
       "id": "GATE.self-check",
@@ -253,15 +238,10 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "configuration": "proofs.toml validator",
+        "configuration": "the proofs.toml claim covering GATE.self-check, with a ci point",
         "validator_runs_in_its_own_ci_job": true,
-        "job_posts_the_validator_status": true,
-        "validator_status_required_by_host_protection": "GIT.required-checks",
-        "owner_review_protects": [
-          "proofs.toml",
-          "validator",
-          "ci_workflow_files"
-        ],
+        "job_status_is_its_claims_ci_status": true,
+        "status_required_by_host_protection": "GIT.required-checks",
         "validator_runs_from_the_repo_without_the_skill": true
       },
       "summary": "Run the repo's proofs validator as its own required CI status so removing it blocks merges."
@@ -273,18 +253,19 @@
       "evidence_kind": "host_query",
       "contract": {
         "protected_branch": "resolved_default_branch",
-        "required_status_checks": "every_ci_status_named_by_a_proofs_claim_and_the_validator_status",
+        "required_status_checks": "every_ci_status_named_by_a_proofs_claim",
         "merge_blocked_until_required_checks_pass": true,
         "proof": "live_host_query_naming_every_required_status",
         "auto_merge_enabled_where_supported": true,
         "rebase_merge_enabled_where_supported": true
       },
-      "summary": "Require every claim's CI status and the validator status before merging into the protected branch."
+      "summary": "Require every claim's CI status, the validator's included, before merging into the protected branch."
     },
     {
       "id": "FANOUT.general",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "count": "distinct_non_stdlib_architectural_imports",
         "max_non_stdlib_dependencies": 10
@@ -292,7 +273,7 @@
       "summary": "Bound non-stdlib architectural imports.",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-fanout.py"
+          "script": "assets/implementations/check-python-fanout.py"
         }
       ]
     },
@@ -300,6 +281,7 @@
       "id": "FANOUT.large-module",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "nloc_over": 800,
         "count": "distinct_non_stdlib_architectural_imports",
@@ -308,7 +290,7 @@
       "summary": "Use a tighter fan-out limit for large modules.",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-fanout.py"
+          "script": "assets/implementations/check-python-fanout.py"
         }
       ]
     },
@@ -316,6 +298,7 @@
       "id": "MYPY.SETTING.exclude",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_exclusions_with_non_maintained_path_rationales_required": true,
         "maintained_source_must_not_be_excluded": true
@@ -326,6 +309,7 @@
       "id": "MYPY.SETTING.mypy_path",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_maintained_source_roots_required": true,
         "all_maintained_import_roots_must_be_covered": true
@@ -336,6 +320,7 @@
       "id": "MYPY.SETTING.python_version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_supported_python_version_required": true
       },
@@ -345,6 +330,7 @@
       "id": "MYPY.SETTING.show_error_codes",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "True"
       },
@@ -354,6 +340,7 @@
       "id": "MYPY.follow_imports",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "normal",
         "third_party": "silent",
@@ -368,6 +355,7 @@
       "id": "MYPY.module-overrides",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_named_module_overrides_required": true,
         "each_override_requires_missing_stub_or_decorator_evidence": true,
@@ -380,6 +368,7 @@
       "id": "MYPY.package-coverage",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_maintained_package_inventory_required": true,
         "all_maintained_packages_must_be_checked": true,
@@ -391,6 +380,7 @@
       "id": "MYPY.strict",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "True"
       },
@@ -400,31 +390,17 @@
       "id": "MYPY.warn_unused_ignores",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "True"
       },
       "summary": "Enforce warn_unused_ignores typing behavior or target-language equivalent."
     },
     {
-      "id": "PARITY.dependency-inventory",
-      "kind": "process",
-      "applicability": "conditional",
-      "contract": {
-        "declared_analyzer_dependencies_match_install": true
-      },
-      "summary": "Fail when declared optional analyzer dependencies and installation behavior drift."
-    },
-    {
-      "id": "PARITY.install-guidance",
-      "kind": "process",
-      "applicability": "conditional",
-      "contract": {},
-      "summary": "Keep documented install commands aligned with the actual installer."
-    },
-    {
       "id": "PARITY.lock-version",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "tracked_lockfile": true,
         "version_sync": true
@@ -435,6 +411,7 @@
       "id": "PRETTIER.version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "applies_when": "the repo has a JavaScript or TypeScript toolchain (a tracked package.json)",
         "single_exact_repository_pin": true,
@@ -443,156 +420,17 @@
       "summary": "In a repo with a JavaScript or TypeScript toolchain, pin and invoke Prettier for maintained Markdown and YAML."
     },
     {
-      "id": "PYQ100",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "target_maintained_roots_required": true
-      },
-      "summary": "Maintained Python source roots",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ101",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "target_script_name_allowlist_required": true,
-        "kebab_case_for_command_scripts": true
-      },
-      "summary": "Approved script file naming and allowlist",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ102",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "target_canonical_test_groups_required": true,
-        "target_must_map_groups": true
-      },
-      "summary": "Canonical test directory groups",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ103",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "restricted_name_parts": "assets/conventions/house-style.json banned_words",
-        "target_allowlist_required": true
-      },
-      "summary": "No unapproved generic directory names",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ104",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "restricted_name_parts": "assets/conventions/house-style.json banned_words",
-        "target_allowlist_required": true
-      },
-      "summary": "No unapproved generic module names",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ105",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "style": "snake_case"
-      },
-      "summary": "Python package directories use snake_case",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ106",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "style": "kebab-case"
-      },
-      "summary": "Skill directories use kebab-case",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ107",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "style": "snake_case"
-      },
-      "summary": "Python module names use snake_case",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
       "id": "PYQ200",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "max_lines": 700
       },
       "summary": "Class length at most 700 lines",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ201",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "max_public_methods": "owner-approved limit recorded at Step 5; unset blocks until approved",
-        "not_applicable_when": "RUFF.LIMIT.max-public-methods (PLR0904) is enforced: the same check under the tool's own rule"
-      },
-      "summary": "Public methods per class at most the owner-approved limit"
-    },
-    {
-      "id": "PYQ202",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "max_parameters": 8
-      },
-      "summary": "Constructor parameters at most 8",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
+          "script": "assets/implementations/check-python-quality.py"
         }
       ]
     },
@@ -600,41 +438,14 @@
       "id": "PYQ203",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "max_attributes": 12
       },
       "summary": "Instance attributes at most 12",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ210",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "approved_base_or_mixin_required": true
-      },
-      "summary": "Analyzer classes inherit an approved analyzer base or mixin",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
-        }
-      ]
-    },
-    {
-      "id": "PYQ211",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "project_entrypoint_required": true
-      },
-      "summary": "Project analyzers implement the project entrypoint",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-quality.py"
+          "script": "assets/implementations/check-python-quality.py"
         }
       ]
     },
@@ -642,13 +453,14 @@
       "id": "PYQ220",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "approved_subprocess_wrapper_map_required": true
       },
       "summary": "Subprocess calls stay in approved seam wrappers",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-quality.py"
+          "script": "assets/implementations/check-python-quality.py"
         }
       ]
     },
@@ -656,13 +468,14 @@
       "id": "PYQ221",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "dynamic_import_adapter_allowlist_required": true
       },
       "summary": "Dynamic imports stay in adapter modules",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-quality.py"
+          "script": "assets/implementations/check-python-quality.py"
         }
       ]
     },
@@ -670,13 +483,14 @@
       "id": "PYQ230",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "named_callable_aliases_required": true
       },
       "summary": "Contract callables use named aliases",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-quality.py"
+          "script": "assets/implementations/check-python-quality.py"
         }
       ]
     },
@@ -684,13 +498,14 @@
       "id": "PYQ231",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "prohibit_any_collaborator_boundary": true
       },
       "summary": "Collaborator contracts do not use Any",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-quality.py"
+          "script": "assets/implementations/check-python-quality.py"
         }
       ]
     },
@@ -698,13 +513,14 @@
       "id": "PYQ299",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "parse_error_is_failure": true
       },
       "summary": "Undecodable source fails closed",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-quality.py"
+          "script": "assets/implementations/check-python-quality.py"
         }
       ]
     },
@@ -712,13 +528,14 @@
       "id": "PYS000",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "parse_error_is_failure": true
       },
       "summary": "Unparsable source fails closed",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-scalability.py"
+          "script": "assets/implementations/check-python-scalability.py"
         }
       ]
     },
@@ -726,58 +543,14 @@
       "id": "PYS250",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "max_loop_depth": 2
       },
       "summary": "Nested loop and comprehension depth at most 2",
       "reference": [
         {
-          "script": "assets/python-reference/check-python-scalability.py"
-        }
-      ]
-    },
-    {
-      "id": "PYS251",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "scope": "analyzer_like_code",
-        "approved_seam_required": true
-      },
-      "summary": "No synchronous filesystem I/O in analyzer-like code",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-scalability.py"
-        }
-      ]
-    },
-    {
-      "id": "PYS252",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "scope": "analyzer_like_code",
-        "approved_seam_required": true
-      },
-      "summary": "No direct subprocess or environment access in analyzer-like code",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-scalability.py"
-        }
-      ]
-    },
-    {
-      "id": "PYS253",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "scope": "analyzer_like_code",
-        "ownership_marker_required": true
-      },
-      "summary": "Analyzer-like subsystem has an ownership marker",
-      "reference": [
-        {
-          "script": "assets/python-reference/check-python-scalability.py"
+          "script": "assets/implementations/check-python-scalability.py"
         }
       ]
     },
@@ -785,6 +558,7 @@
       "id": "RUFF.FORMAT.indent-style",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "space"
       },
@@ -794,6 +568,7 @@
       "id": "RUFF.FORMAT.line-ending",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "auto"
       },
@@ -803,6 +578,7 @@
       "id": "RUFF.FORMAT.quote-style",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "double"
       },
@@ -812,6 +588,7 @@
       "id": "RUFF.IGNORES",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "ignore": [
           "E501",
@@ -840,6 +617,7 @@
       "id": "RUFF.ISORT.combine-as-imports",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -849,6 +627,7 @@
       "id": "RUFF.ISORT.force-single-line",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": false
       },
@@ -858,8 +637,10 @@
       "id": "RUFF.ISORT.known-first-party",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "target_maintained_first_party_package_names_required": true
+        "target_maintained_first_party_package_names_required": true,
+        "equivalent": "Ruff src lists every maintained import root, so its packages are first-party by default; known-first-party names only import roots src cannot list, read from the kept config or the owner, never guessed"
       },
       "summary": "Enforce the known-first-party import-order behavior or equivalent."
     },
@@ -867,6 +648,7 @@
       "id": "RUFF.ISORT.split-on-trailing-comma",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -876,6 +658,7 @@
       "id": "RUFF.LIMIT.max-args",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0913",
         "value": 5
@@ -886,6 +669,7 @@
       "id": "RUFF.LIMIT.max-branches",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0912",
         "value": 12
@@ -896,6 +680,7 @@
       "id": "RUFF.LIMIT.max-locals",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0914",
         "value": 15
@@ -906,6 +691,7 @@
       "id": "RUFF.LIMIT.max-positional-args",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0917",
         "value": 5
@@ -916,6 +702,7 @@
       "id": "RUFF.LIMIT.max-public-methods",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0904",
         "value": 20
@@ -926,6 +713,7 @@
       "id": "RUFF.LIMIT.max-returns",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0911",
         "value": 6
@@ -936,6 +724,7 @@
       "id": "RUFF.LIMIT.max-statements",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0915",
         "value": 50
@@ -946,6 +735,7 @@
       "id": "RUFF.ROOT.exclude",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": [
           ".build",
@@ -971,6 +761,7 @@
       "id": "RUFF.ROOT.fix",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": false,
         "check_only_gate": "verification invocations never fix; fixing is a separate explicit command such as ruff check --fix"
@@ -981,6 +772,7 @@
       "id": "RUFF.ROOT.output-format",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "full"
       },
@@ -990,6 +782,7 @@
       "id": "RUFF.ROOT.preview",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -999,6 +792,7 @@
       "id": "RUFF.ROOT.respect-gitignore",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1008,6 +802,7 @@
       "id": "RUFF.SELECT.A",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "A"
       },
@@ -1017,6 +812,7 @@
       "id": "RUFF.SELECT.B",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "B"
       },
@@ -1026,6 +822,7 @@
       "id": "RUFF.SELECT.C4",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "C4"
       },
@@ -1035,12 +832,13 @@
       "id": "CODE.no-comments",
       "kind": "bespoke",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
-        "scope": "added diff lines, including touched comment lines; existing unchanged comments remain",
+        "scope": "added diff lines; a comment is added only when its text is not among the comments the same diff removes from that file, so moved or reindented comments are not added; existing unchanged comments remain",
         "python": "tokenize comments and AST module/class/function docstrings",
         "other_languages": "quote-aware lexer: hash, slash/block, SQL/Lua double-dash, Haskell/Elm block, HTML/XML/Markdown block, TeX/Erlang percent, Lisp semicolon and INI/properties comments; common extensions and Dockerfile/Makefile/CMakeLists/dotfiles",
         "limits": "lexical, not a full non-Python parser; embedded languages, heredocs, regex literals and language-specific raw strings are not interpreted",
-        "exemptions": "shebang; noqa; type: ignore; pyright; fmt; ruff; isort; pylint; eslint-*; @ts-expect-error/ignore/nocheck; prettier-ignore; biome-ignore; go:build; nolint; SPDX-License-Identifier; markdownlint-*; vim/emacs modelines; encoding cookies; Rust #[allow] is syntax, not a comment; docstrings a repository-enforced lint rule requires (Ruff D, pydocstyle), whose owning tool stays the authority"
+        "exemptions": "shebang; noqa; type: ignore; pyright; fmt; ruff; isort; pylint; eslint-*; @ts-expect-error/ignore/nocheck; prettier-ignore; biome-ignore; //go: directives; nolint; SPDX-License-Identifier; markdownlint-*; vim/emacs modelines; encoding cookies; Rust #[allow] is syntax, not a comment; docstrings a repository-enforced lint rule requires (Ruff D, pydocstyle, revive exported and package-comments), whose owning tool stays the authority; the version comment after a commit-SHA action pin (uses: <action>@<sha> # <version>)"
       },
       "summary": "Block added comments of every supported syntax, including Python docstrings; preserve tool directives."
     },
@@ -1048,20 +846,33 @@
       "id": "CODE.no-placeholder-bodies",
       "kind": "bespoke",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
-        "scope": "added Python function-body lines",
-        "bodies": [
-          "pass",
-          "...",
-          "raise NotImplementedError"
-        ],
-        "exemptions": [
-          "Protocol methods",
-          "abstract methods",
-          "@overload",
-          ".pyi"
-        ],
-        "limits": "Python AST only; non-Python placeholder bodies are not checked"
+        "scope": "added function-body lines",
+        "languages": {
+          "python": {
+            "mechanism": "AST",
+            "bodies": [
+              "pass",
+              "...",
+              "raise NotImplementedError"
+            ],
+            "exemptions": [
+              "Protocol methods",
+              "abstract methods",
+              "@overload",
+              ".pyi"
+            ]
+          },
+          "go": {
+            "mechanism": "go/analysis",
+            "bodies": "a function or function literal whose whole body is one panic call with a string literal naming a placeholder (todo, tbd, not implemented, not yet implemented, unimplemented, implement me)",
+            "exemptions": [
+              "_test.go files",
+              "declarations without a body"
+            ]
+          }
+        }
       },
       "summary": "Block whole-function placeholder bodies, excluding declarations."
     },
@@ -1069,27 +880,48 @@
       "id": "CODE.no-product-mocks",
       "kind": "bespoke",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
         "scope": "added import/call lines outside declared test, support and fixture paths, using TEST.placement path matching",
-        "libraries": [
-          "unittest.mock",
-          "mock",
-          "pytest_mock",
-          "sinon",
-          "jest-mock",
-          "ts-mockito",
-          "testdouble",
-          "mock-require",
-          "proxyquire"
-        ],
-        "calls": [
-          "jest.mock",
-          "jest.doMock",
-          "jest.unstable_mockModule",
-          "vi.mock",
-          "vi.doMock"
-        ],
-        "limits": "Python static imports and JS/TS static imports/requires plus jest/vi calls; dynamic computed names and aliases are not resolved"
+        "languages": {
+          "python": {
+            "libraries": [
+              "unittest.mock",
+              "mock",
+              "pytest_mock"
+            ],
+            "limits": "static imports; dynamic computed names and aliases are not resolved"
+          },
+          "typescript": {
+            "libraries": [
+              "sinon",
+              "jest-mock",
+              "ts-mockito",
+              "testdouble",
+              "mock-require",
+              "proxyquire"
+            ],
+            "calls": [
+              "jest.mock",
+              "jest.doMock",
+              "jest.unstable_mockModule",
+              "vi.mock",
+              "vi.doMock"
+            ],
+            "limits": "static imports and requires plus jest/vi calls; dynamic computed names and aliases are not resolved"
+          },
+          "go": {
+            "libraries": [
+              "github.com/golang/mock",
+              "go.uber.org/mock",
+              "github.com/stretchr/testify/mock",
+              "github.com/vektra/mockery",
+              "github.com/gojuno/minimock",
+              "github.com/maxbrunsfeld/counterfeiter"
+            ],
+            "product_code": "files not ending in _test.go, outside the declared support packages"
+          }
+        }
       },
       "summary": "Keep mock libraries and mock calls out of product code."
     },
@@ -1097,6 +929,7 @@
       "id": "RUFF.SELECT.S110",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "S110"
       },
@@ -1106,6 +939,7 @@
       "id": "RUFF.SELECT.BLE001",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "BLE001"
       },
@@ -1115,6 +949,7 @@
       "id": "RUFF.SELECT.SIM105",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "SIM105"
       },
@@ -1124,6 +959,7 @@
       "id": "RUFF.SELECT.E",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "E"
       },
@@ -1133,6 +969,7 @@
       "id": "RUFF.SELECT.F",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "F"
       },
@@ -1142,6 +979,7 @@
       "id": "RUFF.SELECT.I",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "I"
       },
@@ -1151,6 +989,7 @@
       "id": "RUFF.SELECT.N",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "N"
       },
@@ -1160,6 +999,7 @@
       "id": "RUFF.SELECT.PGH",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PGH"
       },
@@ -1169,6 +1009,7 @@
       "id": "RUFF.SELECT.PT",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PT"
       },
@@ -1178,6 +1019,7 @@
       "id": "RUFF.SELECT.SIM",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "SIM"
       },
@@ -1187,6 +1029,7 @@
       "id": "RUFF.SELECT.UP",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "UP"
       },
@@ -1196,6 +1039,7 @@
       "id": "RUFF.SELECT.W",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "W"
       },
@@ -1205,6 +1049,7 @@
       "id": "RUFF.SETTING.mccabe.max-complexity",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "C901",
         "value": 10
@@ -1215,6 +1060,7 @@
       "id": "RUFF.SETTING.target-version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_supported_python_version_required": true
       },
@@ -1231,11 +1077,12 @@
           "keep",
           "grow"
         ],
-        "scope_source": "git ls-files --cached --others --exclude-standard",
+        "scope_source": "git ls-files --cached",
         "scope": "every_lock_file_and_dependency_manifest_in_every_ecosystem",
         "unknown_lock_format_is_failure": true,
         "manifest_with_dependencies_and_no_lock_is_failure": true,
-        "exclusions": "fixture_or_vendored_paths_named_one_by_one_with_origin_evidence",
+        "exclusions": "fixture, vendored or frozen digest-pinned record paths named one by one with origin evidence",
+        "exclusions_home": "proofs.toml [dependency_audit] excluded: an array of {path, origin} tables, one exact repo path each",
         "exclusion_by_glob_ecosystem_or_package_forbidden": true,
         "runs": "whole_repo_at_every_commit_and_every_ci_run",
         "staged_file_trigger_forbidden": true,
@@ -1290,13 +1137,13 @@
           "constraint_format": "exact upstream dependency declaration including the blocking package and version, requires, and the advisory package's constraint; for example semgrep==1.185.0 requires opentelemetry-api~=1.37.0",
           "constraint_source_format": "absolute HTTPS URL naming the upstream package metadata or source that publishes the exact constraint for that blocker version",
           "blocked_fix_validation": "the named blocker must be present at exactly that version in the same lock; constraint must parse, target the advisory package and exclude every reported fixed version under the ecosystem's version semantics; constraint_source must be an absolute HTTPS URL; missing blocking fields, a missing or changed blocker, an unparsable constraint, or any compatible fixed version is failure",
-          "upstream_evidence_attestation": "the owner attests that constraint is the exact upstream declaration at constraint_source when writing the entry; checkers are deterministic and never fetch constraint_source at commit or CI",
+          "upstream_evidence_attestation": "the owner attests that constraint is the exact upstream declaration at constraint_source when approving the drafted entry; checkers are deterministic and never fetch constraint_source at commit or CI",
           "suppresses_only_the_exact_advisory_package_version_and_lock": true,
           "expired_entry_reports_the_advisory_again_and_a_failure": true,
           "entry_matching_no_reported_advisory_is_failure": true,
           "entry_for_an_advisory_with_an_unblocked_fix_is_failure": true,
           "malformed_entry_is_failure": true,
-          "agents_never_add_or_edit": true
+          "agents_draft_entries_owner_approves_exact_text": true
         },
         "duplicate_checker_forbidden": true
       },
@@ -1306,6 +1153,7 @@
       "id": "SKILL.metadata",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "name_matches_directory": true,
         "use_when_prefix_case_insensitive": true,
@@ -1318,6 +1166,7 @@
       "id": "TEST.failure-propagation",
       "kind": "process",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
         "negative_case_required": true,
         "missing_skipped_timed_out_or_infrastructure_failed_required_check_is_failure": true,
@@ -1329,6 +1178,7 @@
       "id": "TEST.subprocess-timeouts",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "scope": "test_files_and_shared_fixtures",
         "synchronous_process_call_requires_positive_timeout": true,
@@ -1359,7 +1209,32 @@
       "evidence_kind": "local_ci",
       "contract": {
         "reject_production_symbols_referenced_only_from_tests": true,
-        "reject_test_marker_env_or_flag_names_in_production_code": true,
+        "reject_test_hook_names_in_production_declarations": true,
+        "reject_production_reads_of_test_markers": {
+          "environment": [
+            "getenv",
+            "environ.get",
+            "environ.pop",
+            "environ.setdefault",
+            "environ[...]",
+            "in environ",
+            "process.env",
+            "Bun.env",
+            "import.meta.env",
+            "os.Getenv",
+            "os.LookupEnv"
+          ],
+          "loaded_modules": [
+            "sys.modules.get",
+            "sys.modules[...]",
+            "in sys.modules",
+            "require.cache",
+            "import.meta.vitest",
+            "testing.Testing",
+            "flag.Lookup"
+          ]
+        },
+        "marker_shaped_data_outside_reads_is_clean": true,
         "mechanism": "adapter_source_patterns",
         "diagnostic_names_symbol_and_production_input_fix": true
       },
@@ -1378,7 +1253,8 @@
           "adapter_source_patterns",
           "normalised_junit_run_report",
           "git_diff"
-        ]
+        ],
+        "approval_names_the_test_id": true
       },
       "summary": "Reject skips, focused-only runs, retries to green and longer timeouts."
     },
@@ -1391,8 +1267,7 @@
         "scope": "t1_setup_call_and_teardown",
         "subprocess_creation_is_failure": true,
         "network_connection_is_failure": true,
-        "ci_mechanism": "network_denied_test_container",
-        "local_mechanism": "adapter_guard_hook",
+        "mechanism": "adapter_guard_hook",
         "proof": "canary_test_that_starts_a_process_or_opens_a_connection_fails"
       },
       "summary": "Fail any T1 test that starts a process or opens a network connection."
@@ -1418,7 +1293,7 @@
       "contract": {
         "input": "collect_only_test_ids_per_tier",
         "selector_source": "test_runner_configuration",
-        "one_tier_per_file": true,
+        "one_tier_per_file": "added and renamed test files; an existing mixed-tier file is reported as open work and never split by setup",
         "overlapping_selection_is_failure": true,
         "unselected_test_file_is_failure": true
       },
@@ -1444,7 +1319,9 @@
       "evidence_kind": "local_ci",
       "contract": {
         "input": "git_diff_against_base_ref",
-        "changed_golden_requires_change_record_entry_naming_it": true
+        "changed_golden_requires_change_record_entry_naming_it": true,
+        "golden_files_matched_by_declared_globs": true,
+        "change_record_is_one_declared_file": true
       },
       "summary": "Require a change-record entry naming every changed golden file."
     },
@@ -1546,7 +1423,8 @@
         "kills_only_own_process_group": true,
         "per_instance_ports_and_data": true,
         "no_leftover_processes_or_ports": true,
-        "evidence_directory_survives_cleanup": true
+        "evidence_directory_survives_cleanup": true,
+        "data_and_evidence_directories_passed_by_declared_arguments": true
       },
       "summary": "Self-test the lever: visible doctor failure, own-process cleanup and surviving evidence."
     },
@@ -1554,6 +1432,7 @@
       "id": "TSC.strict",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1563,6 +1442,7 @@
       "id": "TSC.noUncheckedIndexedAccess",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1572,6 +1452,7 @@
       "id": "TSC.exactOptionalPropertyTypes",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1581,6 +1462,7 @@
       "id": "TSC.noImplicitOverride",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1590,6 +1472,7 @@
       "id": "TSC.noImplicitReturns",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1599,6 +1482,7 @@
       "id": "TSC.noFallthroughCasesInSwitch",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1608,6 +1492,7 @@
       "id": "TSC.noPropertyAccessFromIndexSignature",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1617,6 +1502,7 @@
       "id": "TSC.noUnusedLocals",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1626,6 +1512,7 @@
       "id": "TSC.noUnusedParameters",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1635,6 +1522,7 @@
       "id": "TSC.allowUnreachableCode",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": false
       },
@@ -1644,6 +1532,7 @@
       "id": "TSC.allowUnusedLabels",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": false
       },
@@ -1653,6 +1542,7 @@
       "id": "TSC.forceConsistentCasingInFileNames",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1662,6 +1552,7 @@
       "id": "TSC.project-coverage",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_maintained_source_roots_required": true,
         "all_maintained_typescript_files_must_be_checked": true,
@@ -1674,6 +1565,7 @@
       "id": "OXLINT.plugins",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": [
           "eslint",
@@ -1689,6 +1581,7 @@
       "id": "OXLINT.CATEGORY.correctness",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "error"
       },
@@ -1698,6 +1591,7 @@
       "id": "OXLINT.CATEGORY.suspicious",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "error"
       },
@@ -1707,6 +1601,7 @@
       "id": "OXLINT.LIMIT.complexity",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/complexity",
         "value": [
@@ -1723,6 +1618,7 @@
       "id": "OXLINT.LIMIT.max-params",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/max-params",
         "value": [
@@ -1739,6 +1635,7 @@
       "id": "OXLINT.LIMIT.max-statements",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/max-statements",
         "value": [
@@ -1755,6 +1652,7 @@
       "id": "OXLINT.LIMIT.max-dependencies",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "import/max-dependencies",
         "value": [
@@ -1771,6 +1669,7 @@
       "id": "OXLINT.RULE.no-empty",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/no-empty",
         "value": [
@@ -1787,6 +1686,7 @@
       "id": "OXLINT.RULE.ban-ts-comment",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "typescript/ban-ts-comment",
         "value": "error",
@@ -1798,6 +1698,7 @@
       "id": "OXLINT.RULE.no-explicit-any",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "typescript/no-explicit-any",
         "value": "error",
@@ -1809,6 +1710,7 @@
       "id": "GOLANGCI.version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "2"
       },
@@ -1818,6 +1720,7 @@
       "id": "GOLANGCI.run.tests",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1827,6 +1730,7 @@
       "id": "GOLANGCI.linters.default",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "standard",
         "includes": [
@@ -1843,6 +1747,7 @@
       "id": "GOLANGCI.ENABLE.gocyclo",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "gocyclo"
       },
@@ -1852,6 +1757,7 @@
       "id": "GOLANGCI.ENABLE.funlen",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "funlen"
       },
@@ -1861,6 +1767,7 @@
       "id": "GOLANGCI.ENABLE.revive",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "revive"
       },
@@ -1870,6 +1777,7 @@
       "id": "GOLANGCI.ENABLE.forbidigo",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "forbidigo"
       },
@@ -1879,6 +1787,7 @@
       "id": "GOLANGCI.ENABLE.nolintlint",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "nolintlint"
       },
@@ -1888,6 +1797,7 @@
       "id": "GOLANGCI.LIMIT.gocyclo.min-complexity",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "gocyclo",
         "setting": "min-complexity",
@@ -1900,6 +1810,7 @@
       "id": "GOLANGCI.LIMIT.funlen.statements",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "funlen",
         "setting": "statements",
@@ -1912,6 +1823,7 @@
       "id": "GOLANGCI.LIMIT.funlen.lines",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "funlen",
         "setting": "lines",
@@ -1923,6 +1835,7 @@
       "id": "GOLANGCI.LIMIT.revive.argument-limit",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "revive",
         "setting": "argument-limit",
@@ -1935,6 +1848,7 @@
       "id": "GOLANGCI.RULE.forbidigo.exec-command",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "forbidigo",
         "value": [
@@ -1951,6 +1865,7 @@
       "id": "GOLANGCI.RULE.nolintlint",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "nolintlint",
         "value": {
@@ -1965,6 +1880,7 @@
       "id": "GOLANGCI.FORMAT.gofmt",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "formatter": "gofmt"
       },
@@ -1974,6 +1890,7 @@
       "id": "GOLANGCI.FORMAT.goimports",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "formatter": "goimports",
         "target_module_path_local_prefix_required": true,
@@ -1985,6 +1902,7 @@
       "id": "SHELLCHECK.enable",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": [
           "avoid-nullary-conditions",
@@ -2001,6 +1919,7 @@
       "id": "SHELLCHECK.external-sources",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2010,6 +1929,7 @@
       "id": "SHELLCHECK.source-path",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "SCRIPTDIR"
       },
@@ -2019,6 +1939,7 @@
       "id": "SHELLCHECK.coverage",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "all_maintained_shell_scripts_must_be_checked": true,
         "scope_source": "git ls-files",
@@ -2030,6 +1951,7 @@
       "id": "SHFMT.indent_style",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "section": "[*.{sh,bash}]",
         "value": "space"
@@ -2040,6 +1962,7 @@
       "id": "SHFMT.indent_size",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "section": "[*.{sh,bash}]",
         "value": 2
@@ -2050,6 +1973,7 @@
       "id": "SHFMT.binary_next_line",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "section": "[*.{sh,bash}]",
         "value": true
@@ -2060,6 +1984,7 @@
       "id": "SHFMT.switch_case_indent",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "section": "[*.{sh,bash}]",
         "value": true
@@ -2070,6 +1995,7 @@
       "id": "SHFMT.function_next_line",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "section": "[*.{sh,bash}]",
         "value": false
@@ -2080,6 +2006,7 @@
       "id": "PARITY.package-manager",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "exact_package_manager_pin": true,
         "lock_matches_package_manager": true,

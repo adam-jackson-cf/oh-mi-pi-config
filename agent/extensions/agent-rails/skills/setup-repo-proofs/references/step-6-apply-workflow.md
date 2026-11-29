@@ -2,55 +2,60 @@
 
 ## Objective
 
-Land only the approved controls and fixes, keeping unrelated target work intact and leaving one authority per rule.
+Land the approved skeleton and units, each with only its approved fixes, keeping unrelated target work intact and leaving one authority per rule.
 
 ## Required actions
 
 1. Recheck target Git status and the approved base ref. Use an isolated worktree or equivalent reversible checkout when unrelated
    work or overlapping edits exist. Re-run `validate_rule_coverage.py --structure-only` from the current skill on the approved
    candidate; when the skill changed since Step 5 and the candidate no longer passes, fix it and show the owner the difference.
+   Commit each change linearly (rebase, never a merge commit) through the hook the target has installed at that point, never with
+   hooks disabled ([design principles](design-principles.md), principle 4); the skeleton installs the candidate hook and is committed
+   through it. When Step 1 flagged a hook that
+   leaks `GIT_*` variables, the first change fixes it, proven from a linked worktree with refs, branches and Git config unchanged. Bring new
+   default-branch work in before each unit lands and rerun its checks; when the default branch already holds an earlier run's units,
+   rebase onto it and land only what differs. A decision found during apply (an edit to an excluded
+   or frozen path, a fix outside an approved `behaviour` class) goes to the owner in the Step 5 format with the question "Approve
+   this edit, or drop it?"; **STOP** until the owner replies; "drop" removes the edit from that unit and counts its finding in
+   the unit's `open_work`; a whole-repository rule's finding keeps its unit held.
 2. Apply only approved paths from `state.json` `proposal` for the chosen tier. Merge surgically, or replace only by the
    owner's decision. Remove approved superseded runner and hook policies instead of retaining duplicate authorities; where nothing can
    be removed, record why the added contract has no predecessor. Never remove an owning checker in favour of a duplicate.
-3. Land `grow` changes to existing checkers first, through normal PRs with green checks, each with tests for every added rule.
-   A `grow` change that needs `proofs.toml` to pass (for example a new dependency audit whose fixture exclusions live there) lands
-   in the `add` change instead, and `grow_changes` records that.
-   A target with no hosting remote takes `grow` changes as separate local commits instead. Setup is not complete until every prerequisite
-   change has landed and `proofs.toml` names every owning checker; track each in `state.json` `grow_changes`.
+3. Land the Step 5 units in order, each through the hook with green checks and tests for every added rule:
+   - the `GIT_*` fix, when Step 1 flagged one;
+   - the skeleton: `proofs.toml` with `[hooks]`, `[scope]` and the validator's own claim, the shipped validator, the hook entry and the CI
+     validator job; `[scope]` stays `whole` until the first `land narrowed` unit sets the approved mode, and each such unit adds its claim
+     to `claims`;
+   - one unit per control: its config or checker, its `grow` change, its claim and canaries, and the fixes for the approved gated files.
+     Prepare those fixes now in the clone, only in the approved classes and without weakening protection, then re-measure. A fix that would
+     edit a frozen record (Step 0) or a path it pins is never the recommendation: prepare one that leaves that path unchanged (keep the called
+     signature and handle the error inside the callee), and offer the edit only as an option the owner names in their own words. Never
+     rewrite ADRs. Removing existing comments runs the tests after removal and fixes the code a comment kept a linter quiet for.
+   A unit lands without a further question only when its re-measure shows zero findings in its gated files, no regression against the
+   Step 1 baseline and no edit outside the approved paths and classes; otherwise ask the action 1 question. A `hold` unit does not land.
+   Units that share a file land in order, each rebased on the one before. A target with a hosting remote lands each unit as its own PR,
+   else as its own local commit. Track each unit in `state.json` `units` ([run state](run-state.md)).
 4. Pin tools and install only approved dependencies through the target's package manager; the manifest and lock-file changes that
-   installation produces are part of the approved install. Put each value at its native home (tool, test-runner, coverage and hook
-   configs, CI workflow, package manifest, `CODEOWNERS`); put only values with no native home in `proofs.toml`. No enforcement
-   value lives in `.proofs/` or outside the repo.
-5. Save the approved `proofs.toml` at the repo root. Write approval fields only as the owner stated them.
-6. Wire the enforcement points per [gate wiring](gate-wiring.md):
-   - hook: an installed hook runs the check entrypoint (static checks, structure checks on added and renamed paths, every T1 test,
-     affected T2 boundary tests) through the repo's tracked hook manager, or a committed native `.githooks/pre-commit` enabled with
-     `git config core.hooksPath .githooks`; document the install command for every clone;
-   - CI: every push and pull request runs the same entrypoint plus the full T1 and T2 suite, as one job or parallel tier jobs with an
-     always-running aggregate that fails on any failed, cancelled or skipped tier; each job's status is the claim's `status`;
-   - validator: its own CI job runs `python3 <path>/validate_rule_coverage.py --root .` and posts the `[validator]` status;
-     a tier with no CI point omits `[validator]` and Step 5 records `GATE.self-check` as unenforced;
-   - later jobs: T3 and deferred T2 tests per [gate wiring](gate-wiring.md) event 4, as the owner approved at Step 5; none
-     without such tests.
+   installation produces are part of the approved install. Put each value at its native home
+   ([design principles](design-principles.md), principle 3); no enforcement value lives in `.proofs/` or outside the repo.
+5. Save the approved `proofs.toml` at the repo root in the skeleton; each unit adds its claim. Write approval fields only as the owner stated them.
+6. Wire the hook, CI, validator and later-job points the chosen tier includes per [gate wiring](gate-wiring.md).
    When a tier's selector or command changes, update every instruction file and installed agent skill that states the old
    one in the same change, as an approved Step 5 path.
-   The Full tier wires a hook and CI point even in a documentation-only repository. Budget timing blocks only the local hook;
-   CI never measures timing.
-   Keep auto-fix explicit and outside check-only points.
+   The Full tier wires a hook, and a CI point where Step 0 recorded a CI provider, even in a documentation-only repository.
 7. Ship the validator at an approved repo path and file name (the repo's own naming and wrapper rules decide the name; every
-   reference uses it); never ship the catalogue or anything from `.proofs/`. The repo's own formatter may
-   reformat the shipped copy; behaviour, not bytes, must match the skill copy, so run its `--self-test` after formatting.
-   Include budget, growth and duplicate checks in the appropriate runner tiers.
-8. Configure approved protection on the resolved default branch to require every claim's CI status and the validator status;
+   reference uses it); never ship the catalogue or anything from `.proofs/`. The repo's own formatter may reformat it; after
+   formatting, run `python3 <skill>/scripts/check_validator_conformance.py -- <shipped validator command>` (expect exit 0;
+   [validator contract](validator-contract.md)). Include budget, growth and duplicate checks in the appropriate runner tiers.
+8. In the last unit, once every claim's CI status exists, configure approved protection on the resolved default branch to require every claim's CI status
+   and, when Step 5 approved owner review with a
+   reviewing identity other than the pull request author, code-owner review;
    enable auto-merge and rebase-merge where the host supports them. Record the read-back query as the `host` claim and run it live.
-   Unsupported capability or permission is an explicit blocker or an evidence-backed approved exclusion, never a fabricated
-   successful configuration. Never change protection to make a canary pass.
-9. Draft owner review (for example CODEOWNERS entries naming the owner) for `proofs.toml`, the validator, CI workflow files and every
-   owner-only path, including the dependency-audit exception file. Write it only when the owner approved those exact entries and
-   the owner identity at Step 5; otherwise it stays a named blocker. Once protected, agents never edit owner-only paths or their
-   protection ([dependency audit](dependency-audit.md)).
+   Handle a refusal per [host protection](host-protection.md). Never change protection to make a canary pass.
+9. Write owner review only as [host protection](host-protection.md) allows; otherwise it stays a named blocker.
 10. Install positive and negative canaries and checker tests near their owner as ordinary repo code. Edit contributor and
-    application-user documentation only at the Step 5 approved paths, separately; ledgers, changelogs and decision logs
+    application-user documentation only at the Step 5 approved paths, separately; write the structure guidance skill, its pointer
+    and its link only when the chosen tier includes it ([agent guidance](agent-guidance.md)); ledgers, changelogs and decision logs
     change only where the owner approved that entry. No written file names a path outside the repository. Inspect the
     change for out-of-scope edits, secrets and generated output before publication, and follow the existing Git and PR
     authorization; do not infer merge permission from this skill.
@@ -58,4 +63,4 @@ Land only the approved controls and fixes, keeping unrelated target work intact 
 ## Done when
 
 - Changes match the approved matrix and tier, preserve unrelated work and remove superseded authorities.
-- `proofs.toml`, hooks, checkers, CI points, the validator job and host protection are installed, or each is a named blocker.
+- The skeleton and every approved unit have landed, or each held unit and unbuilt control is a named blocker.

@@ -10,7 +10,8 @@ Establish the Git target and record where the repository already keeps its testi
    Stop with the reason when it is not a Git repository.
 2. Create `<notes>`, a new temporary directory outside the target, and write `<notes>/inventory.md`. Scratch files of
    this run go only there. Change no repository content (tracked files, instruction files) before Step 5.
-3. Read every agent instruction file: `AGENTS.md` and `CLAUDE.md` at the root and in subdirectories. Record each with its
+3. Read every agent instruction file: `AGENTS.md` and `CLAUDE.md` at the root and in subdirectories, except under `.proofs/`
+   (a verification setup's run state). Record each with its
    level, how `CLAUDE.md` pairs with `AGENTS.md` (symlink, `@AGENTS.md` import, or standalone), its sections whose headings
    name tests or testing, and whether `.claude/` exists. Files inside a Git submodule or vendored source are read for
    context only: they are never a home, a pointer target or a migration candidate. Follow their access restrictions;
@@ -18,7 +19,11 @@ Establish the Git target and record where the repository already keeps its testi
 4. Record the remote URL, the branch, the unrelated uncommitted work and any protected paths the instruction files name.
    Nothing in this run stages or reverts them.
 5. Record the stack from manifests and lock files: languages, package manager, test runner, and the documented or
-   lockfile dependency install command.
+   lockfile dependency install command, and each cache folder the test, lint or build commands write, with its command.
+   When the root holds a `proofs.toml` (the repository's enforced verification claims), record its tier selectors,
+   `[test_budget]`, `[[exception]]` entries and the rules its claims enforce, as enforced facts. When `.proofs/state.json` in
+   any path `git worktree list` reports holds a `pending` decision, a verification setup is still running: delete `<notes>`, end the run and say
+   this skill runs after it finishes.
 6. Record under `## Homes`, for each object kind in [placement](placement.md), its named home with the instruction-file
    `path:line`, else its observed home with example paths, else `none` with the searches run. Include every other file
    that states testing rules (a testing doc, a contributor guide section, a repository skill), with its headings,
@@ -35,5 +40,5 @@ Establish the Git target and record where the repository already keeps its testi
 ## Done when
 
 - `<notes>/inventory.md` holds `## Target` (Git root, branch, unrelated work, protected paths, instruction files, stack,
-  install command, earlier install) and `## Homes`.
+  install command, cache folders with their commands, `proofs.toml` enforced facts or `none`, earlier install) and `## Homes`.
 - `git status --porcelain=v1` in the target is unchanged.

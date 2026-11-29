@@ -2,60 +2,79 @@
 
 ## Objective
 
-Translate every catalogue rule into an exact target-stack enforcement obligation with exactly one owner.
+Translate every catalogue rule into an exact target-stack enforcement obligation with exactly one owning control, and order the build.
 
 ## Required actions
 
-1. Read every entry in [the rule catalogue](../assets/guardrail-rules.json), including the language-neutral rules.
-   It is the setup-time specification: treat each ID, semantic, threshold and target-derived requirement as binding, not a category.
+1. Read every entry in [the rule catalogue](../assets/guardrail-rules.json). It is the setup-time specification: each `contract` is
+   binding semantics, never a category. `kind` is `tool`, `bespoke` or `process`; `applicability` is `always` (every stack) or
+   `conditional` (applies when its construct exists: the language, a verification surface, property tests, golden files,
+   mutation testing as a mutation tool the target already pins or a `mutation`-tagged later job, never a tool only setup's adapter pins);
+   `evidence_kind` sets the enforcement point ([validator contract](validator-contract.md)). A contract with `languages` entries
+   holds each language's semantics: implement the entry for every language the target maintains; a maintained language with no
+   entry maps the shared semantics to its own, and that mapping is a Step 5 decision.
    Once a rule is enforced, its checker and canaries carry the contract; the catalogue is never copied into the target.
-   [Verification layers](verification-layers.md) groups the families and defines `kind`, `applicability` and `evidence_kind`.
 2. Map every ID to its target construct, checker or configuration, exact setting, scanned paths, exclusions and the deterministic
-   points that run it. Record each per-repo value at its native home (tool, test-runner, coverage or hook config, CI workflow,
-   package manifest, `CODEOWNERS`); only a value with no native home goes to a `proofs.toml` section.
-   Universal (`always`) rules stay applicable in every stack. A `conditional` exclusion needs Step 1 evidence that the construct
-   is absent and explicit owner approval.
+   points that run it, with each value at its native home ([design principles](design-principles.md), principle 3).
+   A `conditional` exclusion needs Step 1 evidence that the construct is absent and explicit owner approval; with no mutation
+   testing, `TEST.mutation-sensitivity` takes `{absent = [<the tool's config-file globs>]}`, or, for a tool configured only in a
+   manifest (a Go `tool` directive, a dev dependency), a `{command, expect}` probe showing the manifest and lock name none. Language
+   families apply per [tooling families](tooling-families.md) "Applying a family".
 3. Map `STRUCT.dependency-direction` to a layer-edge allowlist, `STRUCT.folder-placement` to path ownership,
-   `NAME.conventions` to path and symbol patterns and `TEST.placement` to owner paths, in the file the owning checker
-   already reads (for example a structure policy or tier map); only when none exists, in `proofs.toml` `[structure]` and `[layout]`.
-   Unmapped edges and files fail; unmapped boundary-test (T2) files fail; unknown changed-code ownership selects all T2.
-   Diagnostics name the file and corrective edge, name or destination. Apply [structure and naming](structure-and-naming.md).
+   `NAME.conventions` to path and symbol patterns and `TEST.placement` to owner paths, each at its principle 3 home.
+   Unmapped edges and files fail; unmapped boundary-test (T2) files fail.
+   Apply [structure and naming](structure-and-naming.md), and for a tier that installs the structure guidance skill,
+   [agent guidance](agent-guidance.md) "Checked paths".
 4. Map test-evidence rules per [test evidence](test-evidence.md): budgets to normalised run reports and approved per-machine limits,
-   `TEST.growth.justified` and `TEST.duplicate-path` to base-ref comparisons, isolation, evasion, mocking and seed rules to
-   adapter source patterns. A slow test gets a speed-up fix, never a tier move; one still over budget is a deferral for the owner.
-5. Map `GATE.enforced`, `GATE.parity` and `GATE.self-check` to the deterministic points the repo uses: an installed hook,
-   a CI job whose status host protection requires, or a host setting ([gate wiring](gate-wiring.md)). Agent instructions,
-   contributor docs and CI jobs whose status nothing requires never enforce. Map `GIT.required-checks` to host protection
-   requiring every claim's CI status and the validator status, proven by a live host query, or an approved exclusion where
-   the host cannot support it.
-6. For tool rules, record selector, limit, exceptions and pinned version; one rule can carry both a `selector` and a `value`.
-   Use [tooling families](tooling-families.md) for the native tool and setting per language.
-7. Give every rule family exactly one outcome from Step 1's rule-ID evidence:
+   growth and duplicate rules to base-ref comparisons, isolation, evasion, mocking and seed rules to adapter source patterns.
+5. Map `GATE.enforced`, `GATE.parity` and `GATE.self-check` to the deterministic points the repo uses per [gate wiring](gate-wiring.md).
+   Map `GIT.required-checks` per [host protection](host-protection.md).
+6. For tool rules, record selector, limit, exceptions and pinned version per [tooling families](tooling-families.md).
+7. Give every owning control (a tool, a checker, the test runner) exactly one outcome from Step 1's rule-ID evidence. The rule ID is the
+   unit of coverage; its ID prefix is naming only, so a `TEST.*` rule an existing Python checker holds belongs to that checker:
    - `keep`: checkers a deterministic point runs already enforce every rule ID, list files from Git and apply no baseline.
    - `grow`: the repo can hold the rules (its own checker scripts, a configurable tool or its test runner), but a rule ID is absent,
      a checker applies a baseline, walks the disk, scans too narrowly or no deterministic point runs it.
-     The fix is a repo change in the repo's own style, with its own tests, that adds the rules, fixes every baselined finding and
-     deletes the baseline, or wires the checker in. Once it merges, the family is `keep`.
-   - `add`: the repo has no capability for the family yet. Add a native tool config or a repo checker adapted from the skill's
-     references (Python: [python reference](../assets/python-reference/README.md)), with positive and negative fixtures.
-   Never run a duplicate checker beside an owning one, even until a `grow` change lands,
-   and never offer a duplicate as the route when the owner declines a `grow` change.
+     The fix is a repo change in the repo's own style, with its own tests, that adds the rules, deletes the baseline or wires the checker
+     in; formerly baselined findings become that control's findings, fixed at Step 6 for the approved scope (principle 5).
+     A commit-time checker that judges untracked or unstaged files is a `grow` fix to read the index, and its tests that assert the
+     opposite are rewritten to prove it. Once the change merges, the control is `keep`.
+   - `add`: the repo has no capability for the rules yet. Add a native tool config or a repo checker, with positive and negative fixtures.
+   A control Step 1 marked `agent-made` is `keep` or `grow` unless the owner chooses to remove it at action 12;
+   removal deletes that control and makes its rules `add`. Recommend `grow` for an `agent-made` control an enforcement point runs
+   and that lists files from Git; recommend removal when it cannot hold its rules or exists only to serve the
+   earlier agent tool, and say which.
+   Record each `add` or `grow` control's implementation language: a runtime Step 0 found; another is a Step 5 decision with a reason
+   (principle 10). Never offer a duplicate checker as the route when the owner declines a `grow` change (principle 2).
 8. `SECURITY.dependency-audit` is always `keep` or `grow`: any repo can hold an audit. It is `keep` only when a checker run by
    the hook and CI points meets the catalogue contract for every Step 1 lock file and manifest ([dependency audit](dependency-audit.md)).
 9. A baseline of waived findings in the repo's own tools (Ruff, mypy, tsc, oxlint, golangci-lint, ShellCheck) is a `grow` fix,
-   never an accepted state. mypy follows every import (`MYPY.follow_imports`): first-party errors are reported, installed third-party
-   packages stay silent, each vendored third-party module gets a named `follow_imports = silent` override.
-   Third-party types come from upstream: the package's own annotations, a named `follow_untyped_imports = true` override for a package
-   without `py.typed`, or a published stub package such as `types-PyYAML`; use `ignore_missing_imports` only for a package with neither.
+   never an accepted state.
 10. Every Step 1 boundary finding is a `grow` fix: delete in-repo stubs, copies and shims of third-party code and any checker
     exemption for them; scope a checker that reaches third-party code to owned files; move third-party imports and upstream workarounds
     into the owned adapter, citing the upstream issue; make tests replace the owned interface.
-11. Where an applicable rule has no implementation, prepare one; keep it blocked until its checker and canaries exist.
-    Record deviations as unresolved decisions, not passes. Reuse existing ownership, naming and runner policies.
-    Write the per-family outcome, owner, evidence and value homes to `state.json` `map` ([run state](run-state.md)).
+11. Order the build list: the skeleton (`proofs.toml`, the validator, the hook entry, the CI validator job), then each `add` and `grow`
+    control in dependency order. A rule whose control this run does not build is `blocked: not built`: setup then ends `incomplete` and a
+    rerun resumes at Step 3. Record deviations as unresolved decisions, not passes. Reuse existing ownership, naming and runner policies.
+    Write the per-control outcome, rules, language, evidence, value homes and build order to `state.json` `map` and run `run_state.py check`.
+12. Before Step 3 builds anything, present the verification design in one message, each item with its recommendation:
+    1. the check entrypoint and each control's implementation language;
+    2. the CI jobs and where they run;
+    3. the tier mechanism;
+    4. each `agent-made` control: keep, grow, or remove it so its rules become `add`;
+    5. the build list in order, with each control's finding counts from a check-only run of the target's existing tools and the configs
+       `propose_tool_configs.py` proposes, in a temporary clone under the candidate root (Step 3 reuses it), and `unknown` for a control
+       that needs a new checker; counts are evidence only, and which fixes land is decided at Step 5;
+    6. each existing gate behaviour that conflicts with a skill rule (for example a commit-time check that judges untracked files),
+       with the recommended `grow` change;
+    7. every pending decision that changes what Step 3 builds (a rule scope wider than its contract, a fix class).
+
+    Ask exactly: "Accept this verification design, or revise it?" **STOP** until the owner replies. "Accept" approves every
+    recommendation shown; a revision updates `map` and the design is shown again. Record each answer in `state.json` `decisions`.
 
 ## Done when
 
 - Every catalogue ID has an implementation, an evidence-backed conditional exclusion, or a blocker.
-- Every family has exactly one outcome (`keep`, `grow` or `add`), and no family has two authorities.
+- Every control has exactly one outcome (`keep`, `grow` or `add`), every rule ID has one owning control, and the build list is ordered.
 - No applicable rule is represented solely by prose, an instruction, a tool name or an untested config.
+- The owner has accepted the verification design, or the run waits at action 12.

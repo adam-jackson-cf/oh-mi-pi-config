@@ -7,25 +7,27 @@ Let the owner choose how much of the approach the repository adopts, before any 
 ## Required actions
 
 1. Fill `assets/templates/adoption.md` from `inventory.md` using [placement](placement.md):
-   - `option_rows`: seven rows in this order, each `| <fact> | <pointer-only> | <merge> | <full> |` with that fact's own
-     value per option:
+   - `option_rows`: these rows in this order, each `| <fact> | <pointer-only> | <merge> | <full> |` with that fact's own
+     value per option, leaving out a row whose value is the same under all three; when every row is left out, one line
+     says the three options give the same result, naming the rows:
      1. paths new, by name;
      2. paths edited, by name;
-     3. rules added, as counts per runbook section;
-     4. approach rules the option would copy into a second repository file (`0` under `merge` and `full`; repetition
-        already in the repository is not counted and stays, except that `full` replaces it with route lines);
-     5. new locations (normally `none`);
-     6. production code touched (`none`; exemplar design changes are counted in the breadth table);
-     7. the task routes the index would hold;
+     3. runbooks gaining rules, by name;
+     4. approach rules the option would copy into a second repository file (`0` under `merge`; under `full`, the rules
+        human documentation states, which the runbooks copy; repetition already in the repository is not counted and
+        stays, except that `full` replaces it with route lines);
+     5. new locations, only when an option adds one;
+     6. the task routes the index would hold;
    - the recommendation and its reason from [placement](placement.md);
-   - every conflict with both defaults, every migration candidate kept in Step 1, and each optional row with its default;
+   - every conflict in plain terms (the approach rule, the repository rule, what adopting it changes) with both defaults, every
+     migration candidate kept in Step 1, and each optional row with its default;
    - each tier's budget with its source, marked `default` when the repository sets none and `enforced` when a check
      applies it (an enforced budget is a fact, not offered for change), and each existing deferral;
    - each mechanism gap as a `mechanism_gap_rows` row.
    Write it to `<notes>/adoption.md`. Show no time estimate.
-2. Present the filled table, then this notice, filling the install command and cache folders from `inventory.md`:
+2. Present the filled template with its conflicts first, then this notice, filling the install command and cache folders from `inventory.md`:
    "After your choice, this skill runs the repository's test commands and checks in place. It installs dependencies with
-   `<command>` and writes caches (`<folders>`). It changes no tracked file."
+   `<install command>` and writes caches (`<folder>` from `<cache command>`, one per cache). It changes no tracked file."
 3. Ask exactly: "Choose pointer-only, merge or full, migration breadth none or exemplars, and any conflict, optional row
    or tier budget you want to differ from its default." **STOP** until the owner replies. Silence or elapsed time is not a choice.
 4. Resume on the reply:

@@ -5,19 +5,15 @@ from __future__ import annotations
 
 import argparse
 import ast
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-# Generic generated/cache exclusions; adapt additional exclusions per target.
-DEFAULT_EXCLUDED_PREFIXES = (
-    ".build/",
-    ".git/",
-    ".pytest_cache/",
-    ".ruff_cache/",
-    ".venv/",
-    "node_modules/",
+from python_quality_scope import (
+    discover_unexcluded_python_files,
+    is_excluded_relpath,
+    is_importlib_import_module_call,
+    repo_relative_path,
 )
 
 
@@ -46,54 +42,8 @@ class FanoutLimits:
 class FanoutResult:
     relpath: str
     count: int
-    limit: int
-    nloc: int
     dependencies: tuple[str, ...]
     reasons: tuple[str, ...]
-
-
-def _run_git(
-    repo_root: Path,
-    args: list[str],
-    *,
-    input_text: str | None = None,
-    allowed_return_codes: tuple[int, ...] = (0,),
-) -> str:
-    result = subprocess.run(
-        ["git", *args],
-        cwd=repo_root,
-        input=input_text,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if result.returncode not in allowed_return_codes:
-        raise SystemExit(result.stderr.strip() or f"git {' '.join(args)} failed")
-    return result.stdout
-
-
-def _gitignored_paths(repo_root: Path, relpaths: list[str]) -> set[str]:
-    if not relpaths:
-        return set()
-    stdout = _run_git(
-        repo_root,
-        ["check-ignore", "-z", "--no-index", "--stdin"],
-        input_text="\0".join(relpaths) + "\0",
-        allowed_return_codes=(0, 1),
-    )
-    return {path for path in stdout.split("\0") if path}
-
-
-def _canonical_relpath(repo_root: Path, path: Path) -> str:
-    resolved = path.resolve()
-    try:
-        return resolved.relative_to(repo_root).as_posix()
-    except ValueError as exc:
-        raise SystemExit(f"path is outside repo root: {path}") from exc
-
-
-def _is_excluded(relpath: str) -> bool:
-    return relpath.startswith(DEFAULT_EXCLUDED_PREFIXES)
 
 
 def _normalise_source_roots(
@@ -104,47 +54,14 @@ def _normalise_source_roots(
         root_path = (repo_root / value).resolve()
         if not root_path.is_dir():
             raise SystemExit(f"source root does not exist: {value}")
-        relpath = _canonical_relpath(repo_root, root_path)
-        if _is_excluded(f"{relpath}/"):
+        try:
+            relpath = repo_relative_path(repo_root, root_path)
+        except ValueError as exc:
+            raise SystemExit(f"source root is outside repo root: {value}") from exc
+        if is_excluded_relpath(relpath):
             raise SystemExit(f"source root is excluded: {value}")
         roots.append(SourceRoot(path=root_path, relpath=relpath))
     return tuple(sorted(roots, key=lambda item: len(item.path.parts), reverse=True))
-
-
-def discover_python_files(
-    repo_root: Path,
-    *,
-    source_roots: tuple[SourceRoot, ...],
-) -> list[Path]:
-    pathspecs = [
-        ":(glob)**/*.py" if root.relpath == "." else f":(glob){root.relpath}/**/*.py"
-        for root in source_roots
-    ]
-    output = _run_git(
-        repo_root,
-        [
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            *pathspecs,
-        ],
-    )
-    relpaths = sorted(path for path in output.split("\0") if path)
-    ignored = _gitignored_paths(repo_root, relpaths)
-    discovered: list[Path] = []
-    for relpath in relpaths:
-        path = repo_root / relpath
-        if (
-            relpath not in ignored
-            and not _is_excluded(relpath)
-            and not path.is_symlink()
-            and path.is_file()
-        ):
-            discovered.append(path)
-    return discovered
 
 
 def _module_for_path(
@@ -169,12 +86,13 @@ def collect_python_files(
     source_roots: tuple[SourceRoot, ...],
 ) -> list[PythonFile]:
     files: list[PythonFile] = []
-    for path in discover_python_files(repo_root, source_roots=source_roots):
+    search_roots = [root.path for root in source_roots]
+    for path in discover_unexcluded_python_files(repo_root, search_roots):
         module, is_package = _module_for_path(path, source_roots)
         files.append(
             PythonFile(
                 path=path,
-                relpath=path.relative_to(repo_root).as_posix(),
+                relpath=repo_relative_path(repo_root, path),
                 module=module,
                 is_package=is_package,
             )
@@ -307,11 +225,7 @@ def _imports_from_import_from(
 
 
 def _literal_importlib_import_module(node: ast.AST) -> str | None:
-    if not isinstance(node, ast.Call):
-        return None
-    if not isinstance(node.func, ast.Attribute) or node.func.attr != "import_module":
-        return None
-    if not isinstance(node.func.value, ast.Name) or node.func.value.id != "importlib":
+    if not is_importlib_import_module_call(node):
         return None
     module_name = _literal_string_argument(node, position=0, keyword="name")
     if module_name is None or not module_name.startswith("."):
@@ -411,8 +325,6 @@ def analyse_fanout(
             FanoutResult(
                 relpath=python_file.relpath,
                 count=len(dependencies),
-                limit=limits.architectural_max,
-                nloc=nloc,
                 dependencies=tuple(sorted(dependencies)),
                 reasons=tuple(reasons),
             )

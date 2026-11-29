@@ -2,71 +2,59 @@
 
 ## Overview
 
-Set up enforceable verification controls in a Git repository and prove each one works.
-The workflow inventories what the repository already enforces, maps every rule in a bundled catalogue of 164 rules to the target stack,
-drafts runnable checks outside the repository, and measures their impact as a dry run.
-It changes nothing until the owner approves a rollout scope, a tier and exact paths, and it finishes by proving every applicable rule
-with the validator, positive and negative canaries, and the real enforcement points.
-A rule counts as enforced only when a deterministic point (an installed hook, a CI status host protection requires, or a host
-setting) runs it, blocks on failure, and a canary proves it; agent instructions and documentation never count.
+Sets up verification a repository enforces on its own, then proves every rule works.
+The repository ends up owning its hooks, CI jobs, tool configs, checkers, a `proofs.toml` and a validator.
+A rule counts only when a hook, a required CI status or a host setting runs it and blocks on failure, and a canary proves it.
 
-Requirements: Git; Python 3.11+ (standard library only) for the bundled scripts; the GitHub CLI (`gh`) is optional and used to read
-required checks and branch protection. Each script runs `--self-test` without network access.
-The target's own tools (Ruff, mypy, tsc, oxlint, golangci-lint, ShellCheck, shfmt, its test runner) are installed through the target's
-package manager only after approval.
+How a run goes:
 
-### How it decides
+1. Inventory what the repository already enforces, record a baseline run, and map every catalogue rule to one owning control.
+2. The owner accepts the design: check command, CI jobs, tiers and the order controls are built in.
+3. Build and prove each control outside the repository, then measure its findings on the unfixed code.
+4. The owner approves scope, tier, fix classes and exact paths.
+5. A skeleton lands first (`proofs.toml`, the validator, the hook, the CI validator job), then one unit per control with its fixes.
+6. Every rule is proven, and setup reports `complete` or `incomplete` with the reasons.
 
-- **Verification layers.** The catalogue covers gate wiring, structure, naming, code integrity, test evidence, verification surface,
-  supply chain, and the Python, TypeScript, Go and shell tool families.
-- **The repository owns every control.** Checkers, tool configs, hooks, CI jobs, `proofs.toml` and the validator live in the
-  target repository, so anyone can run them without this skill. Each value has one home: its native config, or `proofs.toml` when
-  it has none. Setup run state stays in the excluded `.proofs/` folder, which no check reads.
-- **Grow, don't duplicate.** Each rule family gets one outcome: `keep` an existing checker, `grow` it with the missing rules, or `add`
-  a new control. A second copy of a rule never runs beside the owning checker.
-- **Scope without baselines.** The owner chooses a whole-repository, changed-code (against a base ref) or selected-paths rollout.
-  Scope narrows which files are gated, never which rules apply; whole-repository findings stay visible, and waived-finding files are never accepted.
-- **Opinionated defaults.** Complexity 10, five arguments, 50 statements, fan-out 10, strict typing, no comments or placeholder bodies
-  in added code, behaviour-named tests, per-machine test budgets, and every claim's CI status required on the exact head.
+Principles:
 
-### Bundled assets and scripts
+- The repository owns every control, and each value has one home: its native config, else `proofs.toml`.
+- Existing checkers grow; a second copy of a rule never runs beside them.
+- Controls use the target's own language: a Go repository gets Go checkers and the Go validator port.
+- No baselines: scope narrows which files are gated, never which rules apply.
+- The Full tier also installs a structure guidance skill (`assets/templates/installed/SKILL.md`) for the repository's agents.
+  It enforces nothing.
+- Run it before test-guidance, which then treats `proofs.toml` as settled.
 
-| Path | Purpose |
+Requirements: Git and Python 3.11+ for the bundled scripts; `gh` (optional) for branch protection; Go 1.24+ for the Go implementations.
+
+| Path | What it holds |
 | --- | --- |
-| `assets/guardrail-rules.json` | The rule catalogue: IDs, contracts, applicability and evidence kinds |
-| `assets/templates/proofs.toml` | The target's claims: control, enforcement points, canary, approved exclusions and settings with no native home |
-| `assets/conventions/` | Language and tooling packs and house style for naming and structure |
-| `assets/python-reference/` | Adaptable Python checkers for the `PYQ`, `PYS` and `FANOUT` rules |
-| `assets/conformance-cases.json` | Framework-neutral cases a new test-framework adapter must pass |
-| `scripts/inventory_controls.py` | Read-only inventory of commands, hooks, CI jobs, required checks, tool configs, locks and manifests |
-| `scripts/propose_tool_configs.py` | Renders the catalogue's tool settings as missing native-tool configs, outside the target |
-| `scripts/list_scope.py` | Lists the files a whole, changed or selected-paths scope covers |
-| `scripts/validate_rule_coverage.py` | Fails unless every `proofs.toml` claim is enforced and proven; with `--catalog`, also every catalogue rule |
+| `assets/guardrail-rules.json` | The rule catalogue |
+| `assets/templates/` | The `proofs.toml` template, the structure guidance skill and its pointer (`agents/root-section.md`) |
+| `assets/conventions/` | Language, tooling and house-style packs |
+| `assets/implementations/` | Adaptable Python and Go checkers and the Go validator port, with a guide per language |
+| `assets/validator-conformance.json`, `assets/conformance-cases.json` | Cases every validator port and test adapter must pass |
+| `scripts/` | Inventory, rule-evidence, scope, tool-config, run-state and validator scripts |
 
 ## When to use it
 
-- A new Git repository needs a developer verification baseline.
-- An existing repository needs full rule coverage without replacing its working lint, test or CI practice.
-- A team wants to compare whole-repository adoption with a changed-code or selected-path rollout before committing to it.
-- Application-user guidance and contributor guidance need distinct owners.
+- A repository needs a verification baseline, new or alongside its existing lint, test and CI.
+- You want to see the cost of whole-repository adoption against a changed-code or selected-path rollout before committing.
 
 ## Example prompts
 
-- "Use `setup-repo-proofs` to assess this Python repository and show the complete dry run before editing."
-- "Use `setup-repo-proofs` to set up verification for this TypeScript repository, gating only new changes against `main` at first."
-- "Use `setup-repo-proofs` to merge equivalent checks into our existing CI and show which rules cannot be enforced yet."
+- "Use `setup-repo-proofs` to assess this Python repository and show the dry run before editing."
+- "Use `setup-repo-proofs` on this TypeScript repository, gating only new changes against `main` at first."
+- "Use `setup-repo-proofs` to merge equivalent checks into our CI and show which rules cannot be enforced yet."
 
 ## References
 
-- [Step 0: Target and safety boundary](references/step-0-target-and-safety-workflow.md)
-- [Step 1: Existing control inventory](references/step-1-inventory-workflow.md)
-- [Step 2: Rule contract mapping](references/step-2-rule-mapping-workflow.md)
-- [Step 3: Candidate implementation](references/step-3-candidate-implementation-workflow.md)
-- [Step 4: Dry-run impact](references/step-4-dry-run-workflow.md)
-- [Step 5: Change approval](references/step-5-approval-workflow.md)
-- [Step 6: Approved application](references/step-6-apply-workflow.md)
-- [Step 7: Rule verification](references/step-7-verify-workflow.md)
-- [Design principles](references/design-principles.md), [verification layers](references/verification-layers.md),
+- Steps: [0 target](references/step-0-target-and-safety-workflow.md), [1 inventory](references/step-1-inventory-workflow.md),
+  [2 mapping](references/step-2-rule-mapping-workflow.md), [3 candidates](references/step-3-candidate-implementation-workflow.md),
+  [4 dry run](references/step-4-dry-run-workflow.md), [5 approval](references/step-5-approval-workflow.md),
+  [6 apply](references/step-6-apply-workflow.md), [7 verify](references/step-7-verify-workflow.md)
+- Supporting: [design principles](references/design-principles.md), [validator contract](references/validator-contract.md),
   [tooling families](references/tooling-families.md), [structure and naming](references/structure-and-naming.md),
-  [test evidence](references/test-evidence.md), [dependency audit](references/dependency-audit.md), [gate wiring](references/gate-wiring.md),
-  [run state](references/run-state.md)
+  [test evidence](references/test-evidence.md), [test adapter](references/test-adapter.md), [dependency audit](references/dependency-audit.md),
+  [gate wiring](references/gate-wiring.md), [host protection](references/host-protection.md), [run state](references/run-state.md),
+  [agent guidance](references/agent-guidance.md)

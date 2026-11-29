@@ -19,11 +19,10 @@ Read this when writing, changing, moving or deleting a test.
 - Each tier has a budget for its whole run, as the skill's tier lines state. When a test would break its tier's budget,
   fix its cost first (suite-maintenance `Time`). If it still cannot fit, ask the user to defer it: it keeps its design tag,
   adds the tag `deferred` and runs on the next schedule (a deferred T1 with T2 before merge, a deferred T2 by hand or as a
-  release gate). Record the reason and the budget it breaks in the file, for example
-  `pytestmark = [pytest.mark.boundary, pytest.mark.deferred(reason="full workflow, about 6 min against the 15 min T2 budget")]`,
-  a `.boundary.deferred.test.ts` name with a first-line `// deferred: <reason>` comment, or a Go `//go:build boundary && deferred`
-  line with that comment. Never defer a test, or remove a deferral, without the user; record the approval where the skill's
-  deferral approvals line says, else as a Repository decisions bullet in the skill.
+  release gate), tagged for example `pytestmark = [pytest.mark.boundary, pytest.mark.deferred]`, a `.boundary.deferred.test.ts`
+  name or a Go `//go:build boundary && deferred` line. Never defer a test, or remove a deferral, without the user. Record the
+  approval, its reason and the budget it breaks where the skill's deferral approvals line says, else as a Repository decisions
+  bullet in the skill; never in a comment.
 - Give each assertion one owner. T1 owns the exact values of each input class; a T2 test asserts what crosses the boundary,
   with one representative value per path; a T3 test asserts trends or thresholds. A T1 and a T2 test of one value are not duplicates.
 - Add a T2 journey only when the outcome crosses a process, build or UI boundary that no existing T2 test proves.
