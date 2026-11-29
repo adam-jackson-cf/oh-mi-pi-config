@@ -23,7 +23,7 @@ const repoConfig = (() => {
 	return { ...config, repo: { ...config.repo, slug: "owner/repo" }, autonomy: { branch: "allowed", pr: "allowed", merge: "allowed" },
 		ci: { enabled: false }, commands: { commit: ["true"] } };
 })();
-// The rails ask the engine (uv run --project <extension>/engine) for the config's verdict. The test HOME
+// The rails ask the engine (lib/engine-run.ts: uv run --project <extension>/engine) for the config's verdict. The test HOME
 // moves uv's default cache and Python directories, so the real ones are passed through.
 const uvDirs = Object.fromEntries(([["UV_CACHE_DIR", "cache"], ["UV_PYTHON_INSTALL_DIR", "python"]] as const).map(([name, verb]) =>
 	[name, Bun.spawnSync({ cmd: ["uv", verb, "dir"], stdout: "pipe" }).stdout.toString().trim()]));

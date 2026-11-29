@@ -216,3 +216,50 @@ class LeverSelftestTests(LeverSelftestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommitDiffScopeTests(SurfaceRepoTestCase):
+    """A cross-file finding outside the diff is reported only when the change introduced it."""
+
+    def git(self, *args: str) -> None:
+        run_attached(
+            [
+                "git",
+                "-C",
+                str(self.repo),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                *args,
+            ],
+            check=True,
+            timeout=60,
+        )
+
+    def check(self, *argv: str) -> set[tuple[str, str]]:
+        from guardrails.commands.check import whole_repo
+
+        repo_config = {
+            **surface_repo_config(),
+            "checkers": {"check": {"run": ["surface-lint"]}},
+        }
+        found = whole_repo.run(self.repo, repo_config, list(argv))
+        return {
+            (f.rule_id, f.path) for f in found if f.rule_id == "SURFACE.feature-map"
+        }
+
+    def test_a_link_the_change_breaks_is_reported_on_the_untouched_map_and_old_breaks_are_not(
+        self,
+    ) -> None:
+        self.write(
+            "docs/features/legacy.md",
+            feature_doc("Legacy").replace("cart.md", "gone.md"),
+        )
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.git("rm", "-q", "docs/features/cart.md")
+        staged = self.check()
+        assert ("SURFACE.feature-map", "docs/features/checkout.md") in staged
+        assert ("SURFACE.feature-map", "docs/features/legacy.md") not in staged
+        assert ("SURFACE.feature-map", "docs/features/legacy.md") in self.check("--all")

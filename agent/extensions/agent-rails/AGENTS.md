@@ -17,6 +17,10 @@ schema. A change that conflicts with one needs the owner's explicit decision fir
   7, when changing scope, typing or adapter code).
 - No agent code reviews. Quality checkers run at commit, never inside `prove()`. Repo tests prove
   repo checkers; guardrails tests prove harness checkers.
+- Commit checks judge the whole staged diff, every path, segment and definition it adds or
+  modifies, without baselines; a finding on a file the change did not touch reports only what the
+  change introduced. A full-repository scan (`check --all`) runs only on the owner's request; the
+  dependency audit alone checks every lock file at each commit and CI run.
 - Checks trigger only from events (edit, commit, CI); add no proof for pulls or merges, no CI time
   budget, nothing a lone owner cannot approve.
 - Put language facts (extensions, test patterns, entry modules, adapter vocabularies) in

@@ -1,19 +1,20 @@
 // Judged rails run in governed repositories (a config the engine accepted), except in-scope, which runs
 // in every Git repository. Each runs its deterministic pre-checks first and calls decide()
 // only on what they pass. extension-impact gates the restart review,
-// implementation-integrity the commit, in-scope asks and privileged commands, completion-evidence
-// the merge and the turn end. An enforced verdict acts and a judge failure refuses; a shadow verdict is
+// implementation-integrity the commit, in-scope asks and privileged commands, completion-evidence,
+// code-duplication and library-reimplementation the PR at the merge and the turn end. An enforced verdict acts and a judge failure refuses; a shadow verdict is
 // logged and shown as "shadow, not blocking" but never acts, so the rail behaves as if it had not run.
 // A question the repo config turns off is never judged or logged and never acts.
 // An escalated enforced outcome goes to the owner, who approves with a $approve prompt line.
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { SUBPROCESS_TIMEOUT_MS, shellCommands, type GitAction, type ToolEvent } from "./rails-runtime.ts";
 import { approvalLine, clip, digest, enforced, jsonText, verdictText, type Decide, type DecisionSubject, type JudgeState, type RailJudgment, type Approvals, type Verdict } from "./judge.ts";
 import type { Obligation, ObligationStatus } from "./obligations.ts";
 import type { AgentRailsConfig } from "./repo-config.ts";
 import { parseOrigin } from "./git-paths.ts";
+import { COMMIT_CHECKS_TIMEOUT_MS } from "./trust.ts";
 
 type ExecApi = Pick<ExtensionAPI, "exec">;
 type Run = { code: number; killed: boolean; stdout: string; stderr: string };
@@ -48,6 +49,26 @@ const SCOPE_ACTION_LIMIT = 600;
 // The decision store's item text for an ask or a command: enough to find it, never the whole input.
 const SUBJECT_LIMIT = 200;
 
+// The duplication rail, at the PR: the code-index proposer's pairs for the PR's whole diff (merge base
+// to head), each judged once per head; the rubric the agent applies.
+const DUPLICATION_JUDGMENTS = ["code-duplication", "library-reimplementation"] as const;
+const DUPLICATION_RUBRIC = "For each, read both definitions and decide: " +
+	"(1) reuse: the existing one already does what your call site needs, so call it and remove the new one; " +
+	"(2) extend: the difference is a variant such as a parameter or a type, so extend the existing one with defaults " +
+	"that keep its current callers unchanged; (3) extract a shared core: extending would add a mode flag that branches " +
+	"most of the body, so move the common operation into one definition both call. For a library API, reuse: call it " +
+	"where your definition is the whole operation; extend: where your definition is a special case (some of the API's " +
+	"arguments fixed, or one of its modes), keep only a thin adapter that calls the API with those arguments.";
+// The proposer's pairs, as guardrails duplication-candidates prints them: each state is what the judge reads.
+const definitionEvidence = z.object({ path: z.string(), name: z.string(), signature: z.string(), docstring: z.string(), body: z.string() });
+const libraryEvidence = z.object({ module: z.string(), file: z.string(), name: z.string(), signature: z.string(), docstring: z.string() });
+const repoPair = z.object({ target: z.string(), existing: z.string(), state: z.object({ pair: z.object({ first: definitionEvidence, second: definitionEvidence }) }) });
+const libraryPair = z.object({ target: z.string(), library_api: z.string(), state: z.object({ pair: z.object({ definition: definitionEvidence, library_api: libraryEvidence }) }) });
+const candidatesSchema = z.object({ pairs: z.array(repoPair), library_pairs: z.array(libraryPair) });
+const thresholdsSchema = z.object({ decisions: z.record(z.string(), z.object({ mode: z.string() }).passthrough()) }).passthrough();
+type ProposedPair = z.infer<typeof repoPair> | z.infer<typeof libraryPair>;
+const pairName = (pair: ProposedPair) => `${pair.target} ~ ${"existing" in pair ? pair.existing : pair.library_api}`;
+
 const checkSchema = z.union([
 	z.object({ __typename: z.literal("CheckRun"), name: z.string(), status: z.string(), conclusion: z.union([z.string(), z.literal(null)]) })
 		.transform(check => ({ check: check.name, result: check.status === "COMPLETED" ? check.conclusion ?? "" : check.status })),
@@ -59,7 +80,7 @@ const fileSchema = z.object({ path: z.string(), additions: z.number(), deletions
 type PrFile = z.infer<typeof fileSchema>;
 const prViewSchema = z.object({
 	number: z.number(), title: z.string(), body: z.string(), state: z.string(),
-	headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
+	headRefOid: z.string().regex(/^[0-9a-f]{40}$/), baseRefOid: z.string().regex(/^[0-9a-f]{40}$/),
 	url: z.string().regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/),
 	files: z.array(fileSchema),
 	statusCheckRollup: z.array(checkSchema).optional(),
@@ -289,6 +310,10 @@ export type JudgedDeps = {
 	inGitRepo(cwd: string): Promise<boolean>;
 	/** Whether one command part needs in-scope before it runs (rails.yml askFirstCommand). */
 	askFirst(part: string): boolean;
+	/** `guardrails` with the engine's index extra, for the code-index proposers. */
+	indexCommand: string[];
+	/** The judgment registry folder: the duplication rail reads its decisions' modes. */
+	judgmentsDir: string;
 };
 export type ImpactInput = { slug: string; config: AgentRailsConfig | undefined; configRoot: string; from: string; to: string };
 // The config sections extension-impact judges a change against: what the rails run and enforce in the repository.
@@ -342,7 +367,7 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 	}
 
 	async function evidenceStatus(ctx: ExtensionContext, at: EvidenceTarget, obligation: Obligation): Promise<ObligationStatus> {
-		const view = await prView(pi, at.cwd, at.branch, "number,title,body,state,headRefOid,url,files,statusCheckRollup").catch(() => undefined);
+		const view = await prView(pi, at.cwd, at.branch, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup").catch(() => undefined);
 		if (!view) return "waiting";
 		if (view.state !== "OPEN") return "met";
 		const requiredContext = await at.requiredContext();
@@ -409,6 +434,78 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 			"Restore the skipped, loosened, suppressed or bypassed checks, or cite the owner's recorded approval in the commit message, then commit again.";
 	}
 
+	/** Whether any duplication decision is enforced: only then does a proposer failure hold the PR. */
+	async function duplicationEnforced(): Promise<boolean> {
+		for (const name of DUPLICATION_JUDGMENTS) {
+			const thresholds = thresholdsSchema.parse(JSON.parse(await readFile(join(deps.judgmentsDir, name, "thresholds.json"), "utf8")));
+			if (Object.values(thresholds.decisions).some(decision => decision.mode === "enforced")) return true;
+		}
+		return false;
+	}
+	async function duplicationCandidates(root: string, base: string, head: string): Promise<z.infer<typeof candidatesSchema> | Failure> {
+		const [command = "env", ...prefix] = deps.indexCommand;
+		const result = await pi.exec(command, [...prefix, "duplication-candidates", "--repo", root, "--base", base, "--head", head],
+			{ cwd: root, timeout: COMMIT_CHECKS_TIMEOUT_MS });
+		if (result.code !== 0 || result.killed) return { failure: `the duplication proposer failed: ${clip(`${result.stdout}\n${result.stderr}`.trim(), 600)}` };
+		const parsed = candidatesSchema.safeParse(jsonText.parse(result.stdout));
+		return parsed.success ? parsed.data : { failure: `the duplication proposer printed an unreadable result: ${parsed.error.message}` };
+	}
+	/** Each proposed pair's verdict: the flagged enforced ones, or the first judgment failure. */
+	async function judgedPairs(found: z.infer<typeof candidatesSchema>, view: PrView, ctx: ExtensionContext): Promise<string[] | Failure> {
+		const flagged: string[] = [];
+		for (const [name, pairs] of [["code-duplication", found.pairs], ["library-reimplementation", found.library_pairs]] as const) {
+			for (const pair of pairs) {
+				const subject: DecisionSubject = { ...prSubject(view), item_kind: "definition-pair", item: clip(pairName(pair), SUBJECT_LIMIT) };
+				const verdict = await decided(name, pair.state, ctx, subject);
+				if ("failure" in verdict) return verdict;
+				if (enforced(verdict) && verdict.outcome !== "no") flagged.push(`${pairName(pair)} (${verdictText(verdict)})`);
+			}
+		}
+		return flagged;
+	}
+	// One judged result per PR head: the turn-end obligation and the merge read the same flags.
+	const duplicationAtHead = new Map<string, string[]>();
+	/** The PR's enforced duplication flags over its merge base..head, or why they could not be judged. */
+	async function duplicationFlags(root: string, view: PrView, ctx: ExtensionContext): Promise<string[] | Failure> {
+		const known = duplicationAtHead.get(view.headRefOid);
+		if (known) return known;
+		const base = await run(pi, "git", ["merge-base", view.baseRefOid, view.headRefOid], root);
+		if (base.code !== 0) return { failure: `cannot find the merge base of the PR's base ${view.baseRefOid} and head ${view.headRefOid}; fetch both` };
+		const found = await duplicationCandidates(root, base.stdout.trim(), view.headRefOid);
+		const flagged = "failure" in found ? found : await judgedPairs(found, view, ctx);
+		if (!("failure" in flagged)) duplicationAtHead.set(view.headRefOid, flagged);
+		return flagged;
+	}
+	// The heads whose unjudged duplication the owner has been told about, so each turn end does not repeat it.
+	const unjudgedNoted = new Set<string>();
+	/** Why duplication holds the PR: its enforced flags with the rubric, or a failure while a decision is enforced.
+	 * In shadow mode a failure holds nothing; the owner, not the agent, is told once per head. */
+	async function duplicationHold(root: string, view: PrView, ctx: ExtensionContext): Promise<string | undefined> {
+		const flagged = await duplicationFlags(root, view, ctx);
+		if ("failure" in flagged) {
+			if (await duplicationEnforced()) return flagged.failure;
+			if (!unjudgedNoted.has(view.headRefOid)) ctx.ui.notify(`Agent rails: the PR's duplication was not judged (shadow, not blocking): ${flagged.failure}`, "info");
+			unjudgedNoted.add(view.headRefOid);
+			return undefined;
+		}
+		if (!flagged.length) return undefined;
+		return `these definitions the PR adds or changes carry out an operation the repository or a library already provides: ${flagged.join("; ")}. ${DUPLICATION_RUBRIC}`;
+	}
+	async function duplicationStatus(ctx: ExtensionContext, at: EvidenceTarget, obligation: Obligation): Promise<ObligationStatus> {
+		const view = await prView(pi, at.cwd, at.branch, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup").catch(() => undefined);
+		if (!view) return "waiting";
+		if (view.state !== "OPEN") return "met";
+		const hold = await duplicationHold(at.root, view, ctx);
+		if (!hold) return "met";
+		obligation.text = `the PR for ${at.branch}: ${hold} Push the change to the PR`;
+		return "unmet";
+	}
+	async function duplicationMergeReason(cwd: string, view: PrView, ctx: ExtensionContext): Promise<string | undefined> {
+		const root = (await run(pi, "git", ["rev-parse", "--show-toplevel"], cwd)).stdout.trim();
+		const hold = await duplicationHold(root || cwd, view, ctx);
+		return hold ? `Agent rails: ${hold} Push the change, then merge.` : undefined;
+	}
+
 	async function impactDecided(ctx: ExtensionContext, input: ImpactInput): Promise<Verdict | Failure> {
 		const [from, to] = [input.from, input.to].map(revision => revision.startsWith("git:") ? revision.slice(4) : undefined);
 		if (!from || !to) return { failure: "no Git revision pair to judge" };
@@ -426,12 +523,12 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		async commitReason(root: string, action: GitAction, ctx: ExtensionContext): Promise<string | undefined> {
 			return integrityReason(root, action, ctx);
 		},
-		/** completion-evidence at a governed merge, after method, head, proof and CI passed. */
+		/** completion-evidence, then duplication, at a governed merge, after method, head, proof and CI passed. */
 		async mergeReason(cwd: string, selector: string | undefined, head: string, ctx: ExtensionContext): Promise<string | undefined> {
-			const view = await prView(pi, cwd, selector, "number,title,body,state,headRefOid,url,files,statusCheckRollup")
+			const view = await prView(pi, cwd, selector, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup")
 				.catch((error: Error) => ({ failure: `the merge judgments could not read the PR: ${error.message}` }));
 			if ("failure" in view) return `Agent rails: ${view.failure}; retry the merge.`;
-			return evidenceMergeReason(cwd, view, head, ctx);
+			return (await evidenceMergeReason(cwd, view, head, ctx)) ?? (await duplicationMergeReason(cwd, view, ctx));
 		},
 		/** The askFirst command a bash call runs, when it runs one (rails.yml askFirstCommand). */
 		async askFirstCommand(event: ToolEvent, cwd: string): Promise<string | undefined> {
@@ -444,6 +541,14 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 			if ((!question && !command) || !await deps.inGitRepo(cwd)) return undefined;
 			if (ctx.agent.kind !== "main") return SUBAGENT_PRIVILEGED;
 			return question ? askReason(question, ctx) : commandReason(command ?? "", input, ctx);
+		},
+		/** code-duplication and library-reimplementation for the agent's PR at each governed turn end. */
+		duplicationObligation(ctx: ExtensionContext, at: EvidenceTarget): Obligation {
+			const obligation: Obligation = {
+				id: `duplication:${at.branch}`, root: at.root, text: `the PR for ${at.branch} needs its duplication judged`,
+				status: () => duplicationStatus(ctx, at, obligation),
+			};
+			return obligation;
 		},
 		/** completion-evidence for the agent's PR at each governed turn end. */
 		evidenceObligation(ctx: ExtensionContext, at: EvidenceTarget): Obligation {

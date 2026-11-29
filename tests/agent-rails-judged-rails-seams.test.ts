@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, greenCi, mockPrCi, proveResult, structureResult, prBody } from "./agent-rails-guards-seams.test";
+import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, proveResult, structureResult, prBody } from "./agent-rails-guards-seams.test";
 import { commitMessage, evidenceText, impactConfig, scopeState, sections } from "../agent/extensions/agent-rails/lib/judged-rails.ts";
 import { Approvals, clip, registryDecide } from "../agent/extensions/agent-rails/lib/judge.ts";
 import { storePath } from "../agent/extensions/agent-rails/lib/decision-store.ts";
@@ -461,6 +461,102 @@ describe("a shadow judgment is asked and logged but never acts", () => {
 			const calls = logged(h);
 			assert.deepEqual(new Set(calls.flatMap(call => Object.values(call.modes))), new Set(["shadow"]));
 			assert.deepEqual(calls.map(call => call.judgment).toSorted(), ["completion-evidence", "implementation-integrity", "in-scope", "in-scope"]);
+		} finally { h.cleanup(); }
+	});
+});
+
+// The duplication proposer's output for one definition the PR changes and an existing one it may duplicate.
+const duplicatePair = {
+	target: "lib/slug.py::to_url_name",
+	existing: "lib/text.py::slugify",
+	state: { pair: {
+		first: { path: "lib/slug.py", name: "to_url_name", signature: "def to_url_name(title):", docstring: "", body: 'return "-".join(title.lower().split())' },
+		second: { path: "lib/text.py", name: "slugify", signature: "def slugify(text):", docstring: "URL-safe name.", body: 'return re.sub("[^a-z0-9]+", "-", text.lower())' },
+	} },
+	proposer: { cosine: 0.93, body_match: false },
+};
+const mergeBase = "c".repeat(40);
+// A proposer that records the arguments it was run with (in the repository's .git, outside its tree), then prints `found`.
+const PROPOSER_LOG = ".git/proposer-args";
+function proposes(found: { pairs: unknown[]; library_pairs: unknown[] }): string[] {
+	return ["sh", "-c", `printf '%s\\n' "$@" >> ${PROPOSER_LOG}; printf '%s' '${JSON.stringify(found)}'`, "index"];
+}
+const proposerArgs = (h: Harness) => {
+	const log = join(h.root, PROPOSER_LOG);
+	return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+};
+// A harness whose duplication decisions are enforced and whose proposer proposes the duplicate pair.
+function enforcedHarness(score: number): Harness {
+	const h = harness({ registry: "enforced", extra: { guardrailsIndexCommand: proposes({ pairs: [duplicatePair], library_pairs: [] }) } });
+	h.judged.scores["same_operation"] = score;
+	return h;
+}
+// The PR's merge base, as git reports it for the mocked base and head.
+function withMergeBase(h: Harness): void {
+	const exec = h.api.exec.bind(h.api);
+	h.api.exec = async (command, args, options) => command === "git" && args[0] === "merge-base"
+		? { code: args[1] === ciBase && args[2] === ciHead ? 0 : 1, killed: false, stdout: `${mergeBase}\n`, stderr: "" }
+		: exec(command, args, options);
+}
+
+describe("code duplication at the PR", () => {
+	test("the turn end judges each pair over the PR's merge base..head; a shadow yes is logged and never unmet", async () => {
+		const h = harness({ extra: { guardrailsIndexCommand: proposes({ pairs: [duplicatePair], library_pairs: [] }) } });
+		try {
+			await prCreated(h);
+			withMergeBase(h);
+			h.judged.scores["same_operation"] = 0.95;
+			assert.equal(await h.emit("session_stop"), undefined, "a shadow duplication yes never holds the PR");
+			const args = proposerArgs(h);
+			assert.deepEqual(args.slice(args.indexOf("--base"), args.indexOf("--base") + 4), ["--base", mergeBase, "--head", ciHead]);
+			assert.deepEqual(h.judged.calls.find(call => call.question === "same_operation")?.state, duplicatePair.state);
+			assert.ok(h.notes.some(note => note.includes("code-duplication/same_operation yes, P=0.95 (shadow, not blocking)")), h.notes.join("; "));
+			const call = logged(h).find(found => found.judgment === "code-duplication");
+			assert.deepEqual([call?.outcomes["same_operation"], call?.modes["same_operation"]], ["yes", "shadow"]);
+			await h.emit("session_stop");
+			assert.equal(proposerArgs(h).filter(arg => arg === "duplication-candidates").length, 1, "one PR head is proposed once");
+		} finally { h.cleanup(); }
+	});
+
+	test("once enforced, a yes holds the turn end and the merge with the rubric, and a no merges", async () => {
+		const rubric = ["lib/slug.py::to_url_name ~ lib/text.py::slugify", "(1) reuse", "(2) extend", "(3) extract a shared core"];
+		const turn = enforcedHarness(0.95);
+		try {
+			await prCreated(turn);
+			withMergeBase(turn);
+			const held = reasonOf(await turn.emit("session_stop"));
+			for (const part of ["[duplication:agent/test]", ...rubric]) assert.ok(held.includes(part), `${part} in ${held}`);
+		} finally { turn.cleanup(); }
+		const merge = enforcedHarness(0.95);
+		try {
+			const command = await mergeable(merge);
+			withMergeBase(merge);
+			const refused = reasonOf(await merge.call("bash", { command }));
+			for (const part of rubric) assert.ok(refused.includes(part), `${part} in ${refused}`);
+		} finally { merge.cleanup(); }
+		const clean = enforcedHarness(0.1);
+		try {
+			const command = await mergeable(clean);
+			withMergeBase(clean);
+			clean.judged.scores["evidence_gap"] = 0.1;
+			assert.equal(await clean.call("bash", { command }), undefined, "an enforced no merges");
+		} finally { clean.cleanup(); }
+	});
+
+	test("commits never run the proposer, and a proposer failure never holds a PR while every decision is in shadow; the owner is told once", async () => {
+		const h = harness({ extra: { guardrailsIndexCommand: ["sh", "-c", "echo 'model not installed' >&2; exit 1", "index"] } });
+		try {
+			h.govern();
+			await staged(h, "slug.py", "def to_url_name(title):\n    return title\n");
+			assert.equal(await h.call("bash", { command: "git commit -m 'feat: url names'" }), undefined);
+			await prCreated(h);
+			withMergeBase(h);
+			assert.equal(await h.emit("session_stop"), undefined);
+			assert.equal(h.judged.calls.some(call => call.question === "same_operation"), false, "nothing was proposed, so nothing is judged");
+			await h.emit("session_stop");
+			const told = h.notes.filter(note => note.includes("the PR's duplication was not judged (shadow, not blocking)"));
+			assert.equal(told.length, 1, h.notes.join("; "));
+			assert.ok(told[0]?.includes("model not installed"), told[0]);
 		} finally { h.cleanup(); }
 	});
 });

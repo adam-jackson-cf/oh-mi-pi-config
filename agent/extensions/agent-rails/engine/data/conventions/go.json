@@ -92,5 +92,6 @@
   "comment_syntax": {
     "line": ["//"],
     "block": [["/*", "*/"]]
-  }
+  },
+  "entry_points": { "files": [], "source": "^package main\\b" }
 }

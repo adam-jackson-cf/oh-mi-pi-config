@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { z } from "@oh-my-pi/pi-coding-agent";
 import { SUBPROCESS_TIMEOUT_MS, absentFile } from "./rails-runtime.ts";
 import { mainCheckout, originSlug, OutsideRepository, type ExecApi } from "./git-paths.ts";
+import { engineRun } from "./engine-run.ts";
 
 // The Git locations the config is found through (common dir, main checkout, origin); the rails that
 // read the config use them too.
@@ -126,14 +127,14 @@ function stateFor(outcome: Outcome, file: ConfigFile): ConfigState {
 function failure(argv: string[], result: { code: number; killed?: boolean; stdout: string; stderr: string }): string {
 	const detail = (result.stderr.trim() || result.stdout.trim()).split("\n").at(-1) ?? "";
 	const how = result.killed ? "was killed" : `exited ${result.code}`;
-	return `uv ${argv.join(" ")} ${how}${detail ? `: ${detail}` : ""}`;
+	return `${argv.join(" ")} ${how}${detail ? `: ${detail}` : ""}`;
 }
 
 async function engineVerdict(pi: ExecApi, engineDir: string, cwd: string, file: ConfigFile): Promise<ConfigState> {
-	const argv = ["run", "--project", engineDir, "guardrails", "config-check", "--repo", cwd];
-	const result = await pi.exec("uv", argv, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
+	const [command = "env", ...argv] = engineRun(engineDir, ["guardrails", "config-check", "--repo", cwd]);
+	const result = await pi.exec(command, argv, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
 	const outcome = parsedOutcome(result.stdout);
-	if (result.killed || outcome === undefined || result.code !== (outcome.ok ? 0 : 1)) return { kind: "unresolved", reason: failure(argv, result) };
+	if (result.killed || outcome === undefined || result.code !== (outcome.ok ? 0 : 1)) return { kind: "unresolved", reason: failure([command, ...argv], result) };
 	const after = await readFile(file.path, "utf8").catch(() => undefined);
 	if (after === undefined || digest(after) !== file.sha) return { kind: "unresolved", reason: `${file.path} changed while it was checked; retry` };
 	return stateFor(outcome, file);

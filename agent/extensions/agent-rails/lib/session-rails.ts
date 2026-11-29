@@ -1,5 +1,6 @@
 // Session rails: end-of-turn obligations (governed repositories), opt-in device rollout, review on
 // restart and handoffs between sessions. index.ts wires them into the Git rails and the agentrails tool.
+import { fileURLToPath } from "node:url";
 import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { gitActions, matches, policyEvent, repoRoot, SUBPROCESS_TIMEOUT_MS, type GitAction, type ToolEvent } from "./rails-runtime.ts";
 import { OriginError, repoSlug, unresolvedText } from "./git-paths.ts";
@@ -29,7 +30,7 @@ export type SessionDeps = {
 	/** Whether the branch has an open PR (gh pr view), for PRs this session did not create. */
 	prOpen(ctx: ExtensionContext, cwd: string, branch: string): Promise<boolean>;
 	repoRun(argv: string[], cwd: string, timeout: number): Promise<Run>;
-	checks: { config: string[]; check: string[] };
+	checks: { config: string[]; check: string[]; index: string[] };
 	/** The judged rails' decide(): the judgment registry with the host judge transport. */
 	decide: Decide;
 	/** The owner's approvals, shared with the Git rails' autonomy asks. */
@@ -105,7 +106,10 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	// The rollout step, from the config root only: any spelling that resolves to the same script counts.
 	const rolloutStep: Step = { argv: ["python3", `${deps.configRoot.replace(/\/+$/, "")}/scripts/device_rollout.py`], root: deps.configRoot };
 	const rolloutCommand = shellJoin(rolloutStep.argv);
-	const judged = judgedRails(pi, { decide: deps.decide, approvals: deps.approvals, inGitRepo: deps.inGitRepo, askFirst: deps.askFirst });
+	const judged = judgedRails(pi, {
+		decide: deps.decide, approvals: deps.approvals, inGitRepo: deps.inGitRepo, askFirst: deps.askFirst,
+		indexCommand: deps.checks.index, judgmentsDir: fileURLToPath(new URL("../judgments", import.meta.url)),
+	});
 	// The repository's config when the engine accepted it; any other state, or a failure to resolve it, has none to read.
 	const configOf = (root: string) => deps.configOf(root).catch(() => undefined);
 
@@ -213,11 +217,12 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 			return pr.status;
 		} };
 		session.book.add(obligation);
-		session.book.add(judged.evidenceObligation(ctx, { cwd, root, branch,
-			requiredContext: async () => {
-				const ci = (await configOf(root))?.ci;
-				return ci?.enabled ? ci.requiredContext : undefined;
-			} }));
+		const target = { cwd, root, branch, requiredContext: async () => {
+			const ci = (await configOf(root))?.ci;
+			return ci?.enabled ? ci.requiredContext : undefined;
+		} };
+		session.book.add(judged.evidenceObligation(ctx, target));
+		session.book.add(judged.duplicationObligation(ctx, target));
 	}
 
 	async function trackPr(action: GitAction, ctx: ExtensionContext, session: Session): Promise<void> {

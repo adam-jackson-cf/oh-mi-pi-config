@@ -38,6 +38,9 @@ ENGINE_TESTS = (
     "test_bun_test_adapter_seams.py",
     "test_cli.py",
     "test_cli_seams.py",
+    "test_code_index.py",
+    "test_code_index_library.py",
+    "test_code_index_seams.py",
     "test_code_integrity.py",
     "test_config_completeness.py",
     "test_consumer_candidates.py",
@@ -452,11 +455,17 @@ def implementation_imports(sources: list[Path]) -> set[str]:
 class ChildEnvironmentTests(unittest.TestCase):
     def test_repository_commands_never_see_harness_variables(self) -> None:
         with mock.patch.dict(
-            os.environ, {"AGENT": "agent-name", "GIT_DIR": "x", "KEEP": "1"}
+            os.environ,
+            {
+                "AGENT": "agent-name",
+                "UV_PROJECT_ENVIRONMENT": "/harness/.venv-engine",
+                "GIT_DIR": "x",
+                "KEEP": "1",
+            },
         ):
             repo_env = child_env.repo_environment()
             clean = child_env.clean_environment()
-        assert "AGENT" not in repo_env
+        assert not {"AGENT", "UV_PROJECT_ENVIRONMENT"} & set(repo_env)
         assert (repo_env["GIT_DIR"], repo_env["KEEP"]) == ("x", "1")
         assert not {"AGENT", "GIT_DIR"} & set(clean)
         assert clean["KEEP"] == "1"

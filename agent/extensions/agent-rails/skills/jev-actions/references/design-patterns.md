@@ -31,15 +31,19 @@ shape and template.
 | The input must be flattened before it is judgeable at a glance | Face-value | Pre-process in code, then the row it reduces to | that row's |
 | An agent's next step depends on fresh observations | Changing state | Fresh judgments per step; code keeps goals | that row's |
 | A violation needs several conditions to hold at once | Chain | One Noul per necessary condition; "all" in code | `noul` |
-| An item's fit, membership or identity among existing items | Place | A Choice over code-listed alternatives, with a no-fit option | `choice` |
+| An item's fit, membership or identity among existing items | Place | One right: a Choice with its Q11 Noul; several: a Noul per pair | `choice`, `noul` |
 
 - Worked examples: Gate [confidence routing][cr]; Route [function calling][fc], [fan-out][fo];
   Rerank [reranking][rr], [hierarchy][hc]; Select [extraction][ve], [structure][sr];
   Grade [composite][cs], [features][fd]; Verify [citations][cc], [cascades][ec].
 - In Changing state, keep inferred state apart from observed facts, and check freshness first.
 - Code proposes, Jev judges, code combines: code lists the candidate items, Jev answers one narrow
-  question per item, and code counts, compares and aggregates. Never ask Jev to search a large
-  state for any qualifying item or pair.
+  question per item, and code counts, compares and aggregates. Never ask a lone Noul whether
+  anything in a state of many items qualifies: it names no item, and unrelated items dilute it.
+  To locate one item code cannot narrow to, tag each candidate with an ID in state and ask a
+  Choice over the IDs with its Q11 Noul, within the pinned model's option and context limits and
+  in passes beyond them; code acts on the located item. When several items can qualify, ask one
+  Noul per item. Code always proposes pairs.
 - Judge the evidence unit: ask about the smallest item whose state holds the evidence a labeller
   would cite, such as one proposed pair of passages or one file, never the container holding it,
   and let code combine the answers, for example by the maximum per container. A container-level
@@ -49,8 +53,8 @@ shape and template.
   Code proposes, and keeps its score, at the unit the rule acts on, such as the pair to merge or the
   file to move, picks the evidence units inside it, and reports each finding there.
 - Keep the proposer's score: the code that proposes candidates usually measures something, such as
-  a similarity, a count or a rule match. Combine it with Jev's answer in code, for example as a
-  product, so code supplies what it can measure and Jev removes the cases code cannot tell apart.
+  a similarity, a count or a rule match. Keep it as a baseline and test combining it with Jev's
+  answer in code, for example as a product; ship the combination only when it wins as an arm.
   Measure as arms: the literal rule, the written policy's observable condition applied to code
   facts with no weights or added features; the proposer's score alone; each Jev question alone; and
   each Jev question combined with the proposer. When a deterministic arm meets the target, ship the
@@ -66,20 +70,35 @@ shape and template.
 - Chain: each link is a simple observable condition, such as "is this file run by a person" and
   "does it only read the package"; code asks later links only for items earlier links and code
   facts keep, and flags only when every link holds, which raises precision where "any" lowers it.
-- Place: Jev places one item among options well and compares two items poorly. When an item has
-  one right home among mutually exclusive alternatives, such as sibling folders, owners or routes,
-  place it among them and let code flag when an alternative beats the current placement by a
-  margin. When several alternatives can each be a separate violation, such as duplicates or
-  conflicting names, judge each code-proposed pair and take the maximum in code. For a policy not
-  about placement, a Place question is only an arm. To judge a pair, judge one code-proposed pair
-  of evidence units, such as two passages rather than the folders or documents holding them, ask it in both orders and
-  average, and combine the answer with the proposer's measured similarity in code.
+- Place or pair: choose by what the decision allows, never by a belief about which shape Jev
+  reads better. Place: when exactly one code-listed alternative can be right, ask one Choice over
+  them with its Q11 Noul, and let code act on the probability of the option it would act on, such
+  as an alternative to the current placement. Pair: when each code-proposed pair is decided on
+  its own, so none, one or several can hold, ask one question per pair of evidence units and
+  combine in code, for example by the maximum. When both shapes fit, and for a policy not about
+  placement, each is only an arm: compare them as [error analysis](error-analysis.md)
+  describes.
+- Pair questions: put both items in one state as named fields, named by role when the policy
+  tells the roles apart, each holding only what the question reads. Ask the narrowest relation
+  the policy turns on, never bare "same", "similar" or "related"; say which differences do not
+  count, and let `false` name the near-miss, such as a shared topic. Give each part a labeller
+  can observe apart its own Noul, or use a Score when the policy names a middle outcome. Code
+  decides whatever it can compute from the two items, such as equality, order, distance or
+  counts, and passes the result as a fact. Put in state any knowledge the relation needs, such as
+  accepted variants. A relation between properties that must first be derived from the items is
+  not one hop: derive them in code. Pair order follows
+  [presentation order](presentation-order.md); the proposer's score stays a measured arm.
 - Set each threshold from which mistake costs more, as [threshold tuning](threshold-tuning.md)
   describes; an uncertainty band needs an [escalation band](escalation-band.md) check.
 - Send these to code or a reasoning model instead, saying so in the result, never routing them by
-  Jev's confidence:
-  - a second judgment that needs the first one's answer inside the same step;
-  - derivations such as math, dates, counts, code correctness, behavioural equivalence or logic;
+  Jev's probabilities or `confidence`:
+  - a conclusion that must be reasoned from another judgment's answer inside one question; a
+    judgment that needs an earlier answer only to fetch evidence, build its state or choose its
+    options is a second Jev request from code, as
+    [compose and integrate](compose-and-integrate.md) describes;
+  - derivations such as math, dates, counts, numeric nearness, code correctness or logic, and
+    exhaustive equivalence or execution tracing, such as identical results for every input; a
+    relation read directly off two supplied items is a pair question and stays with Jev;
   - open-ended rankings, such as "is this worth attention", with no observable property;
   - state beyond the pinned model's limit on the [models](https://docs.typesafe.ai/models.md) page;
   - factual claims with no reference evidence in state.

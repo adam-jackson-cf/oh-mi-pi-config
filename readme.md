@@ -117,8 +117,9 @@ Repository checks follow the test tiers. The repo config declares
 `commands.ci` (the full T1 and T2 suite), each naming the repo's own command. In a
 governed repository, each agent commit runs harness `guardrails path-check --repo <worktree>`,
 then `commands.commit`, and then `guardrails check --repo <worktree>`, also run from this
-checkout, over the whole repo. Any finding blocks the commit;
-there are no baselines and no diff scoping, and scope exclusions come from the config.
+checkout, over every file the staged diff adds, modifies or renames, judged whole. Any finding
+blocks the commit; there are no baselines, and scope exclusions come from the config.
+`guardrails check --all` scans the whole repository only on the owner's request.
 The CI runner named by `ci.runner` runs
 `commands.ci` for every push and merge. Optional `commands.format` is the formatter `freeze()`
 runs before hashing. Pulling existing commits into a branch (merge, rebase, cherry-pick, revert,

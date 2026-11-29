@@ -18,6 +18,7 @@ if [[ "$found_go" != "go$go_version" ]]; then
 fi
 bun install --frozen-lockfile
 uv sync --locked
-# The rails run the engine with uv run --project; sync it here, while setup is online.
-uv sync --locked --project agent/extensions/agent-rails/engine
+# The rails run the engine with uv run --project in .venv-engine at the checkout root
+# (agent/extensions/agent-rails/lib/engine-run.ts); sync it here, while setup is online.
+UV_PROJECT_ENVIRONMENT="$repo_root/.venv-engine" uv sync --locked --project agent/extensions/agent-rails/engine
 git config core.hooksPath .githooks

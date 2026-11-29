@@ -6,9 +6,9 @@ Set each decision threshold from saved scores so that it meets the agreed minimu
 
 ## Guidance
 
-- Tune whenever a Noul probability, or a Choice or Score confidence, gates behavior, with one
-  `thresholds.json` entry per question ID; for an "any" flag over several Nouls, also compute its
-  precision and recall by hand at the shipped thresholds.
+- Tune on the gate number [eval data schemas](eval-data-schemas.md) names whenever a Jev answer
+  gates behavior, one `thresholds.json` entry per question ID; for an "any" flag over several Nouls,
+  also compute its precision and recall by hand at the shipped thresholds.
 - No threshold is universal: each question's cutoff is tuned for precision against its own target.
   Usefulness floor: a judgment is useful only when its held-out precision at the shipped threshold
   is 0.75 or higher, counted over at least 10 held-out flags. A precision target, or a shipped

@@ -122,6 +122,9 @@ tests/*
 !tests/test_bun_test_adapter_seams.py
 !tests/test_cli.py
 !tests/test_cli_seams.py
+!tests/test_code_index.py
+!tests/test_code_index_library.py
+!tests/test_code_index_seams.py
 !tests/test_code_integrity.py
 !tests/test_config_completeness.py
 !tests/test_consumer_candidates.py

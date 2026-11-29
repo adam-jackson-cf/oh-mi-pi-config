@@ -193,7 +193,9 @@ def run_subcommand(name: str, target: Target, argv: list[str]) -> list[Finding]:
         drafted: list[Finding] = init_command.run_init(target.repo, argv)
         return drafted
     config = target.config
-    assert config is not None
+    if config is None:
+        # A subcommand that reads no settings, such as the code-index proposers.
+        return run_modules(SUBCOMMANDS[name].modules, target.repo, {}, argv)
     try:
         if name == "adapter":
             module, argv = adapter_module(config, argv)

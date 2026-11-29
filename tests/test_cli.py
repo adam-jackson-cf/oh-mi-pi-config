@@ -33,6 +33,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 CONTRACT_SUBCOMMANDS = {
     "check",
+    "code-index",
+    "duplication-candidates",
+    "home-folder-candidates",
     "init",
     "path-check",
     "structure",

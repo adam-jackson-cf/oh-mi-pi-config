@@ -34,10 +34,10 @@ rubric, and keep out judgments Jev cannot make reliably.
   member names for an item judged against a container's name. A fact the proposer measures stays in code.
 - Give each item only the state its question reads (Q18); fields built for other questions sway
   answers, and an empty list reads as a signal.
-- Sameness: ask for the parts that make two items the same under the policy, read side by side,
-  such as the same steps on the same input for the same purpose; ask whether either could replace
-  the other in every use only when the policy is about names. `false` names what sets them apart
-  (owner, contract, unit, external API), one calling, wrapping or testing the other, and boilerplate.
+- Sameness: ask for the parts that make two items the same under the written policy, framed by the
+  pair rule in [design patterns](design-patterns.md); ask about interchangeability only when the
+  policy requires it. `true` names differences that do not count, such as wording or order;
+  `false` names near-misses: a shared topic or template, or one item containing or citing the other.
 - Decompose before rewording: when the written policy's violation needs several conditions a
   labeller can observe apart, such as "the answer cites a source", "the source is in state" and
   "the source supports the answer", write one question per condition as a Chain or Place from
@@ -54,9 +54,9 @@ rubric, and keep out judgments Jev cannot make reliably.
 - Prefer binary criteria for eval judgments, and objects or arrays when they clarify criteria.
 - For source-value selection, check candidate coverage; Jev cannot choose an omitted value.
 - Design around the pinned version's jaggedness-page weak spots that apply to the input, such as
-  negation, dates, long state or option order.
-- Test comparisons where the wrong answer is more elaborate on labeled cases before relying on Jev;
-  for pairwise preference, average both presentation orders.
+  negation, dates, long state or presentation order.
+- Follow [presentation order](presentation-order.md) for option and pair order (Q20).
+- Test comparisons where the wrong answer is more elaborate on labeled cases before relying on Jev.
 - Ship a question only when every applicable question-rubric check below is yes; report any no you
   keep, and why.
   Deliver each as filled JSON under a kebab-case question ID, such as `summary-has-email`; write
@@ -73,9 +73,9 @@ rubric, and keep out judgments Jev cannot make reliably.
 - Q15 also needs each policy example the criteria rely on to name an item that exists, or the policy
   to mark it hypothetical; otherwise take the term to the user.
 - Near-misses for Q15 come as boundary pairs on both `true` and `false`.
-- Unlistable items: when code cannot list Q10's items, ask for the strongest instance and
-  require the judge to cite both items by name from state; otherwise narrow the question to a
-  listable pair.
+- Unlistable items: when code cannot list Q10's items but can tag the units in state, ask a Choice
+  over the tagged IDs with Q11's Noul, and judge the located item on its own state before a costly
+  action; otherwise narrow the question to a listable pair.
   A question about a whole unit that is true when any part qualifies, such as a responsibility, a
   file or a pair of terms, is a list question under Q10.
 - Judge meaning on instructions and criteria together: moving text between them keeps the meaning,
@@ -107,13 +107,14 @@ Q1-Q5 apply to the instructions and to each criterion separately.
 | Q7 | The subject is a backticked state path | Name a path that keeps Q13 yes |
 | Q8 | It asks what the state shows, not what someone would do, think or file | Ask the observable property |
 | Q9 | No part can be computed by code from the state | Code checks what a pattern detects, such as emails or IDs, with no question, or passes it as a fact |
-| Q10 | It judges one item, not whether any item in a list qualifies; Q11's Noul is exempt | One question per item, "any" in code; see unlistable items |
-| Q11 | A Choice is paired with a Noul asking whether any option fits, unless a catch-all option always fits | Add the Noul |
+| Q10 | It judges or picks one item, not whether any listed item qualifies; Q11's Noul is exempt | One question per item, or a Choice over tagged IDs |
+| Q11 | A Choice whose options may miss an input has a Noul asking if any fits, never an `other` option | Add the Noul; `other` only as a winning arm |
 | Q12 | A person shown only this state and question could answer at a glance | Fix the state, then the wording |
 | Q13 | The subject path holds the item judged and anything it is compared with | Widen the path, or add the compared items as named fields |
 | Q14 | The written policy's condition is observable in the state sent when production asks | Add history to state, change the asking condition, or demote it |
 | Q15 | Every criterion clause traces to a clause of the written policy | Take an unsourced clause, such as a carve-out, to the user as a policy change |
 | Q16 | No other question's criteria accept this question's positive reasons | Narrow one question or move the case |
-| Q17 | It judges or places one item, or one code-proposed pair of evidence units, never two containers | A Place Choice, or a both-orders pair question |
+| Q17 | It judges or places one item, or one code-proposed pair of evidence units, never two containers | A Place Choice, or a pair question |
 | Q18 | The state holds only fields this question reads | Drop fields built for other questions |
 | Q19 | Code asks only when the state can show the premise | Skip items with no evidence, or judged against a generic name or a memberless container |
+| Q20 | The acted-on decision holds when options or like-role pair items are reordered | Remove one-way wording; else average orders if that wins as an arm |

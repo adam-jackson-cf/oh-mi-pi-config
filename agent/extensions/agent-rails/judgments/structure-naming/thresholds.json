@@ -1,28 +1,30 @@
 {
   "judgment": "structure-naming",
   "model": "typesafe/jev-1.14.0",
-  "version_key": "f58dfc39d5a112a49c5bcaceeafd1fdcfddb0349f6aa0f212aeb631405d5b9da",
+  "version_key": "b455bbdab6d5510e4edf0a972b13d6dbef48b9dbaca0b75d38716fa4ca1d6a47",
   "score_space": "raw",
-  "question_version": "structure-naming-candidates@8",
+  "question_version": "structure-naming-candidates@9",
   "model_reported": "typesafe/jev-1.14.0",
   "scoring": {
     "date": "2026-11-24",
     "route": "omp eval judge_batch with modelRoles.judge typesafe/jev-1.14.0 (direct TypeSafe); per-question scoring runs are recorded in each decision's measured block",
-    "note": "same_thing scored 2026-11-23 (k3), consumer_placement 2026-11-23 (k3) and 2026-11-24 (k5 full history), technical_kind_grouping 2026-11-23 (k4) and 2026-11-24 (full history)"
+    "note": "same_thing scored 2026-11-23 (k3), consumer_placement 2026-11-23 (k3) and 2026-11-24 (k5 full history), technical_kind_grouping 2026-11-23 (k4) and 2026-11-24 (full history); the Python technical_kind_grouping, same_thing and consumer_placement cases re-scored 2026-11-24 under the C1 wording (questions.json variants.<question>.python for the reworded two), consumer_placement and home_folder again 2026-11-25 with the option-order fix"
   },
-  "scores_sha256": "6f3ec2e848bb6dddda097c784ad2ea8f15dbf6f0fcae3577fdcb2def98b893e5",
-  "rekey": "2026-11-25 (plan step S7a): questions.json lost the unused state.unit_state, which fed every version key. The questions are unchanged, and the registry sends the judge only the questions with states the guardrails proposers build, never the state description, so the judge input is byte-identical: labels.jsonl, scores.csv and the questions/ files moved to the new keys with their labels and scores unchanged, and scores_sha256 pins the rekeyed scores.csv",
+  "scores_sha256": "cf33eb4af975fa26739816072edb5b6ddc0834c618a61babf6156fcd1d316b70",
+  "rekey": "2026-11-25 (plan step S7a): questions.json lost the unused state.unit_state, which fed every version key. The questions are unchanged, and the registry sends the judge only the questions with states the guardrails proposers build, never the state description, so the judge input is byte-identical: labels.jsonl, scores.csv and the questions/ files moved to the new keys with their labels and scores unchanged, and scores_sha256 pins the rekeyed scores.csv. 2026-11-29: questions.json gained state.home_folder_state, which feeds every version key; TypeScript and Go keep the wording they were measured on, so their keys moved with their scores unchanged, and Python asks the C1 wording it was re-scored on as variants",
   "minimums": {
     "precision": 0.75,
     "assumed": true,
-    "reason": "jev-actions usefulness floor; technical_kind_grouping and consumer_placement run in shadow because precision cannot be measured yet"
+    "reason": "jev-actions usefulness floor; technical_kind_grouping, consumer_placement, home_folder and home_folder_fits run in shadow because precision cannot be measured yet"
   },
   "label_set": {
     "counting": "innovation council labels per question, with the Claude arbiter's label for split votes it decided; files: cases.jsonl, labels.jsonl, scores.csv (real cases only)",
     "questions": {
       "technical_kind_grouping": "49 labelled real files (26 history-point, 23 full-history), 0 violations; 40 synthetic",
-      "same_thing": "160 labelled real pairs, 20 violations; 40 synthetic",
-      "consumer_placement": "30 labelled real files (15 history-point, 15 full-history), 2 violations; 40 synthetic"
+      "same_thing": "160 labelled real pairs, 20 violations; 40 synthetic; C1 relabel of 21 matched",
+      "consumer_placement": "30 labelled real files (15 history-point, 15 full-history), 2 violations; 40 synthetic",
+      "home_folder": "84 labelled real files from 5 repositories (council 2026-11-24), 2 alternative, 1 abstain",
+      "home_folder_fits": "84 labelled real files, 1 fits neither"
     },
     "languages": "cases.jsonl, labels.jsonl and scores.csv hold the Python cases (scores.csv language python). The TypeScript and Go measurements behind each language's settings are summarised in its measured block; their label guides are label-guide.typescript.md and label-guide.go.md."
   },
@@ -46,7 +48,7 @@
       "replaces": "the unit-level v3 technical_kind_grouping question",
       "languages": {
         "python": {
-          "version_key": "6449411edeeb941f1dd2cdbe0d16204f85a82b349f55d51be43549747b58f079",
+          "version_key": "4c0679065dfc0ffd22fcf232d69fe3990387e0881b46eca8520b663ed2b7338c",
           "mode": "shadow",
           "shadow_exit": {
             "labelled_flags": 10
@@ -74,7 +76,14 @@
               "violations_caught": "7/20",
               "clean_flagged": "1/20"
             },
-            "labels": "innovation council labels (k4 for the 26 history-point and 40 synthetic files, k5 for 23 full-history files)"
+            "labels": "innovation council labels (k4 for the 26 history-point and 40 synthetic files, k5 for 23 full-history files)",
+            "rescored_2026_11_24": {
+              "cases": 49,
+              "positives": 0,
+              "flags": 6,
+              "correct_flags": 0,
+              "note": "C1 wording; 49 real labelled files, still no real violation"
+            }
           },
           "shortfalls": [
             "no real violation is labelled yet, so precision is unmeasured; shadow until 10 labelled flags",
@@ -83,7 +92,7 @@
           "labels": "label-guide.md (Python)"
         },
         "typescript": {
-          "version_key": "6449411edeeb941f1dd2cdbe0d16204f85a82b349f55d51be43549747b58f079",
+          "version_key": "3feb985594e326a139c71b82f26de60cc4189a9b7c16516e92e041f29269585f",
           "mode": "shadow",
           "shadow_exit": {
             "labelled_flags": 10
@@ -111,7 +120,7 @@
           ]
         },
         "go": {
-          "version_key": "ce2f74abfe29c2d1e84a6633a6ef112344ff55d445c85e6ebef7f0269916fa9b",
+          "version_key": "44bbdd825bac6a13b190b929f0a3b452f2dbf84ad3efa5c440de54ad2a4f8231",
           "mode": "shadow",
           "shadow_exit": {
             "labelled_flags": 10
@@ -159,9 +168,9 @@
       "unit_rule": "repository: every pair from one repository shares a unit, so cross-validation folds leave whole repositories out",
       "languages": {
         "python": {
-          "version_key": "cd4f40f4f58e59575c30685ca0682acad516afb74f9323a782fb3a8c74951c31",
+          "version_key": "2e2ce79b96ecbd3845dd3ca5c7199d94a9154a02b6b45a929aa0a6b5abf8cf39",
           "mode": "enforced",
-          "threshold": 0.051143,
+          "threshold": 0.1704,
           "precision_target": {
             "value": 0.75,
             "set_by": "default",
@@ -200,12 +209,27 @@
           "shortfalls": [
             "held-out precision 0.72 is below the 0.75 floor (owner override)",
             "the 95% bootstrap interval 0.50-0.89 rests on 18 held-out flags",
-            "probabilities are raw, not calibrated confidence"
+            "probabilities are raw, not calibrated confidence",
+            "no held-out test set; precision is the 5-fold dev estimate"
           ],
-          "labels": "label-guide.md (Python)"
+          "labels": "label-guide.md (Python)",
+          "measured": {
+            "date": "2026-11-24",
+            "question": "C1 generic wording",
+            "dev_cross_validated": "precision 1.00, recall 0.55 (5 folds by repository; tune_threshold.py, F1, precision floor 0.75)",
+            "at_threshold": {
+              "cases": 160,
+              "positives": 20,
+              "flags": 12,
+              "correct_flags": 12
+            },
+            "previous_wording_at_0.1704": "12 correct of 14 flags",
+            "test": "none: every real pair is dev, as before",
+            "labels": "earlier council labels carry over: a blind council relabel of 21 same_thing and 16 technical_kind_grouping cases under the C1 wording matched every earlier label (37 of 37)"
+          }
         },
         "typescript": {
-          "version_key": "cd4f40f4f58e59575c30685ca0682acad516afb74f9323a782fb3a8c74951c31",
+          "version_key": "bee305773b150d1f775d4180d2dde4935e3778ffa1c24016d1a56864a668f3b1",
           "mode": "enforced",
           "threshold": 0.0732,
           "labels": "label-guide.typescript.md (section N1)",
@@ -240,7 +264,7 @@
           }
         },
         "go": {
-          "version_key": "cd4f40f4f58e59575c30685ca0682acad516afb74f9323a782fb3a8c74951c31",
+          "version_key": "bee305773b150d1f775d4180d2dde4935e3778ffa1c24016d1a56864a668f3b1",
           "mode": "shadow",
           "shadow_exit": {
             "labelled_flags": 10
@@ -280,7 +304,7 @@
       "unit_rule": "one candidate file; real cases group by repository",
       "languages": {
         "python": {
-          "version_key": "968ef7db713cf92e666b54e937c5e5fbfec3e017726cde498dfa646f7ad7d875",
+          "version_key": "31be02f8c00a9c93816db0777cfcf5fa4e66536b4f0e3838db201f92f9592038",
           "mode": "shadow",
           "option": "finished_tool",
           "threshold": 0.8,
@@ -316,7 +340,27 @@
               "violations_caught": "15/20",
               "clean_flagged": "1/20"
             },
-            "labels": "innovation council labels for 15 history-point, 15 full-history and 40 synthetic files; the Claude arbiter ruled K19-0009 and K19-0014 as 0 (k5) and one synthetic split (k3)"
+            "labels": "innovation council labels for 15 history-point, 15 full-history and 40 synthetic files; the Claude arbiter ruled K19-0009 and K19-0014 as 0 (k5) and one synthetic split (k3)",
+            "rescored_2026_11_24": {
+              "cases": 30,
+              "positives": 0,
+              "flags": 4,
+              "correct_flags": 0,
+              "note": "C1 wording; omp's judge cache keys on state and question wording but not option order, so the reversed-order ask returns the first answer: production averages one answer twice (probe 2026-11-24: Jev's real order shift is about 0.05 against 0.012-0.017 noise)"
+            },
+            "rescored_2026_11_25": {
+              "cases": 30,
+              "positives": 0,
+              "flags": 4,
+              "correct_flags": 0,
+              "flagged": {
+                "K17-0002": 0.88,
+                "K17-0003": 0.945,
+                "K19-0009": 0.985,
+                "K19-0014": 0.96
+              },
+              "note": "fixed 2026-11-25: the reversed-order ask carries {\"option_order\": \"reversed\"} in its state, so it reaches Jev instead of the cache (lib/rails_kernel._option_orders); the same 4 files flag as on 2026-11-24, all labelled clean"
+            }
           },
           "shortfalls": [
             "shadow until 10 labelled flags; precision is unmeasured (2 real violations)",
@@ -334,7 +378,7 @@
           "labels": "label-guide.md (Python)"
         },
         "typescript": {
-          "version_key": "968ef7db713cf92e666b54e937c5e5fbfec3e017726cde498dfa646f7ad7d875",
+          "version_key": "31be02f8c00a9c93816db0777cfcf5fa4e66536b4f0e3838db201f92f9592038",
           "mode": "shadow",
           "option": "finished_tool",
           "shadow_exit": {
@@ -361,7 +405,7 @@
           ]
         },
         "go": {
-          "version_key": "968ef7db713cf92e666b54e937c5e5fbfec3e017726cde498dfa646f7ad7d875",
+          "version_key": "31be02f8c00a9c93816db0777cfcf5fa4e66536b4f0e3838db201f92f9592038",
           "mode": "shadow",
           "option": "finished_tool",
           "shadow_exit": {
@@ -385,6 +429,73 @@
           "shortfalls": [
             "no real violation is labelled; shadow until 10 labelled flags",
             "probabilities are raw, not calibrated confidence"
+          ]
+        }
+      }
+    },
+    "home_folder_fits": {
+      "approach": "Eval judge",
+      "overlays": ["Place", "Chain"],
+      "evidence_unit": "placement",
+      "combination": "chain_all",
+      "action": "log",
+      "policy_area": "structure",
+      "unit_rule": "one candidate file; real cases group by repository (2 of 5 repositories held out as test)",
+      "state": "{file: {path, signatures}, folders: {current, alternative}: each {path, description, members}}, built by guardrails home-folder-candidates",
+      "primitive": "noul",
+      "score": "P(true) of home_folder_fits for one code-proposed file: some listed folder is its home; gates home_folder and never makes a finding",
+      "languages": {
+        "python": {
+          "version_key": "d2301754c87040218e70c561343a7a22e0621479278e5a351e7f401a71e08c13",
+          "mode": "shadow",
+          "shadow_exit": {
+            "labelled_flags": 10
+          },
+          "threshold": 0.5,
+          "measured": {
+            "cases": 84,
+            "positives": 83,
+            "flags": 75,
+            "correct_flags": 74,
+            "note": "83 of 84 labelled files fit a listed folder; 1 does not, so the no class is unmeasured"
+          },
+          "shortfalls": [
+            "one real file that fits neither folder; the gate's miss rate is unmeasured"
+          ]
+        }
+      }
+    },
+    "home_folder": {
+      "approach": "Eval judge",
+      "overlays": ["Place", "Chain"],
+      "evidence_unit": "placement",
+      "combination": "chain_all",
+      "action": "log",
+      "policy_area": "structure",
+      "unit_rule": "one candidate file; real cases group by repository (2 of 5 repositories held out as test)",
+      "state": "{file: {path, signatures}, folders: {current, alternative}: each {path, description, members}}, built by guardrails home-folder-candidates",
+      "primitive": "choice",
+      "score": "mean P(alternative) of home_folder asked in two option orders, for a file home_folder_fits passed",
+      "languages": {
+        "python": {
+          "version_key": "544e7c1d4040bc9f81ce8ff0c72c5ceb0599a388c3d2f5da6d9a8cb136fbe8a8",
+          "mode": "shadow",
+          "shadow_exit": {
+            "labelled_flags": 10
+          },
+          "option": "alternative",
+          "threshold": 0.8,
+          "measured": {
+            "cases": 83,
+            "positives": 2,
+            "flags": 0,
+            "correct_flags": 0,
+            "note": "2 real files belong in the alternative folder; with both option orders answered, Jev scores them 0.30 and 0.31 while 6 files that belong where they are score 0.55-0.64: the question does not yet find the violations that exist",
+            "order_fix": "fixed 2026-11-25: the reversed-order ask carries {\"option_order\": \"reversed\"} in its state, so it reaches Jev instead of the cache (lib/rails_kernel._option_orders); re-scored 83 cases, reversed order lowers P(alternative) by 0.056 on average"
+          },
+          "shortfalls": [
+            "2 real violations, both ranked below 6 clean files; precision unmeasured",
+            "proposer margin 0.05 is provisional: 81 of 83 proposed files belong where they are"
           ]
         }
       }

@@ -157,8 +157,8 @@ class PythonNameScopeTests(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(source)
 
-    def check(self) -> list[Any]:
-        return whole_repo.run(self.repo.path, self.repo.repo_config, [])
+    def check(self, *argv: str) -> list[Any]:
+        return whole_repo.run(self.repo.path, self.repo.repo_config, list(argv))
 
     def test_automatic_commit_scope_preserves_legacy_names_but_explicit_scan_reports_them(
         self,
@@ -168,41 +168,30 @@ class PythonNameScopeTests(unittest.TestCase):
             found = self.repo.run("quality", *argv)
             assert {item.rule_id for item in found} & self.name_rules == self.name_rules
 
-    def test_unchanged_legacy_content_quality_still_blocks_automatic_commit_check(
+    def test_commit_check_judges_staged_files_whole_and_all_reports_untouched_files(
         self,
     ) -> None:
-        self.write(
-            "src/shop/contracts.py",
-            "from collections.abc import Callable\nfrom typing import Any\n\n"
-            "def price(pricer: Callable[[int], int], raw: Any) -> int:\n"
-            "    return pricer(raw)\n",
-        )
-        self.commit()
-        self.write("src/shop/cli.py", "VALUE = 2\n")
-        self.git("add", "src/shop/cli.py")
-        found = self.check()
-        assert ("PYQ230", "src/shop/contracts.py") in rules_at(found)
-        assert not {item.rule_id for item in found} & self.name_rules
-
-    def test_unstaged_and_untracked_content_quality_blocks_with_new_clean_staged_path(
-        self,
-    ) -> None:
-        source = (
+        contract = (
             "from collections.abc import Callable\nfrom typing import Any\n\n"
             "def price(pricer: Callable[[int], int], raw: Any) -> int:\n"
             "    return pricer(raw)\n"
         )
-        self.write("src/shop/contracts.py", source)
-        self.write("src/shop/receipt.py", source)
         self.repo.repo_config["checkers"]["python"]["contract_files"].append(
             "src/shop/receipt.py"
         )
-        self.write("src/shop/reader.py")
-        self.git("add", "src/shop/reader.py")
-        found = self.check()
-        assert ("PYQ230", "src/shop/contracts.py") in rules_at(found)
-        assert ("PYQ230", "src/shop/receipt.py") in rules_at(found)
-        assert not {item.rule_id for item in found} & self.name_rules
+        self.write("src/shop/contracts.py", contract)
+        self.write("src/shop/receipt.py", contract)
+        self.commit()
+        self.write("src/shop/receipt.py", contract + "\nVALUE = 2\n")
+        self.git("add", "src/shop/receipt.py")
+        staged = rules_at(self.check())
+        assert ("PYQ230", "src/shop/receipt.py") in staged
+        assert ("PYQ230", "src/shop/contracts.py") not in staged
+        full = rules_at(self.check("--all"))
+        assert {
+            ("PYQ230", "src/shop/receipt.py"),
+            ("PYQ230", "src/shop/contracts.py"),
+        } <= full
 
     def test_new_files_judge_only_new_segments_under_legacy_parent_directories(
         self,

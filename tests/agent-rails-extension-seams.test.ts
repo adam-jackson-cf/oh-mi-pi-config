@@ -118,7 +118,7 @@ describe("agent-rails extension", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("agent-rails commits run the config's commands.commit, then the whole-repo harness checks, without AGENT", async () => {
+	test("agent-rails commits run the config's commands.commit, then the staged-diff harness checks, without AGENT", async () => {
 		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-guards-commit-")));
 		const log = join(scratch, "runs.log");
 		const script = join(scratch, "check.sh");
@@ -134,7 +134,7 @@ describe("agent-rails extension", () => {
 			h.config({ commands: { commit: [script, "commit"] } });
 			assert.equal(await commit(), undefined);
 			assert.deepEqual(runs(), ["commit  AGENT=unset", `harness --repo ${h.root} AGENT=unset`],
-				"the repo command first, then the harness over the whole repo (its config); AGENT never reaches either");
+				"the repo command first, then the harness over the staged diff (its config); AGENT never reaches either");
 			rmSync(log);
 			process.env["FAIL_commit"] = "3";
 			let blocked = await commit();

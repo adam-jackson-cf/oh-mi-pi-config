@@ -25,6 +25,8 @@ if os.environ.get("COVERAGE_FILE"):
     entry.append("COVERAGE_FILE=" + os.environ["COVERAGE_FILE"])
 if os.environ.get("NODE_V8_COVERAGE"):
     entry.append("NODE_V8_COVERAGE=" + os.environ["NODE_V8_COVERAGE"])
+if os.environ.get("UV_PROJECT_ENVIRONMENT"):
+    entry.append("UV_PROJECT_ENVIRONMENT=" + os.environ["UV_PROJECT_ENVIRONMENT"])
 if "audit" in sys.argv or "pip-audit" in sys.argv or any("govulncheck" in arg for arg in sys.argv):
     entry.append("cwd=" + os.getcwd())
 with open(os.environ["FAKE_LOG"], "a") as log:
@@ -519,19 +521,26 @@ def test_install_quality_gates_installs_the_locked_dependencies_and_the_hook(
         root, pinned_toolchain(root, env), "scripts/install-quality-gates.sh"
     )
     assert code == 0, output
-    assert calls == [
+    *setup, engine = calls
+    assert setup == [
         ["bun", "--version"],
         ["go", "env", "GOVERSION"],
         ["bun", "install", "--frozen-lockfile"],
         ["uv", "sync", "--locked"],
-        [
-            "uv",
-            "sync",
-            "--locked",
-            "--project",
-            "agent/extensions/agent-rails/engine",
-        ],
     ]
+    *sync, environment = engine
+    assert sync == [
+        "uv",
+        "sync",
+        "--locked",
+        "--project",
+        "agent/extensions/agent-rails/engine",
+    ]
+    name, _, path = environment.partition("=")
+    assert name == "UV_PROJECT_ENVIRONMENT"
+    assert Path(path).resolve() == root.resolve() / ".venv-engine", (
+        "the engine syncs into the checkout root's .venv-engine, outside its source folders"
+    )
     hooks = run_text(
         ["git", "-C", str(root), "config", "--get", "core.hooksPath"],
         env=env,

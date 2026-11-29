@@ -15,31 +15,54 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
 
 - T1 `technical_kind_grouping` (one code-proposed file in a technical-kind folder, asked as the
   `own_capability` question; shadow mode):
-- Yes: The file serves one capability or domain: its symbols model, call or serve that capability's
-    records or workflow, and its importers sit in that one capability. Example: a billing invoice
-    model in a `models` folder that only billing code imports, or a `services` file whose functions
-    run only the checkout workflow and are called only from checkout code.
+- Yes: The file serves one capability or domain: the symbols in `file` model, call or serve that
+    capability's records or workflow, and every importer in `importers` sits in that one capability.
+    This includes a record type in a technical-kind `folder`, such as `models`, whose only importers
+    sit in one capability's folders, and a file in a `services` folder whose functions run steps of
+    one capability's workflow and whose importers sit only in that capability.
 - No: The file is shared by several owners or has no domain of its own: a shared contract or type
-    that importers in several capabilities read, such as a base record class or an event schema
-    imported by billing and shipping code; a generic helper with no domain, such as string, path,
-    retry or logging helpers; code in a repository that is one capability as a whole, such as a
-    single-purpose tool whose every module serves the same job; or the kind folder's own
-    infrastructure, such as a base class or registry that the other files in that folder build on.
+    whose `importers` sit in several capabilities, such as a base record class or an event schema; a
+    generic helper with no domain, such as string, path, retry or logging helpers; code in a
+    repository that is one capability as a whole, such as a single-purpose tool whose every module
+    serves the same job; or the kind folder's own infrastructure, such as a base class or registry
+    that the other files in `folder` build on.
   - The council's guide for the labelled files is
-    [questions/technical_kind_grouping@6449411edeeb941f1dd2cdbe0d16204f85a82b349f55d51be43549747b58f079.md](questions/technical_kind_grouping@6449411edeeb941f1dd2cdbe0d16204f85a82b349f55d51be43549747b58f079.md).
+    [questions/technical_kind_grouping@4c0679065dfc0ffd22fcf232d69fe3990387e0881b46eca8520b663ed2b7338c.md](questions/technical_kind_grouping@4c0679065dfc0ffd22fcf232d69fe3990387e0881b46eca8520b663ed2b7338c.md).
+- H1 `home_folder` (one code-proposed changed file with its current folder and the folder the code
+  index places nearest it; label the correct option key, `current` or `alternative`; shadow mode):
+  - current: `file` serves the capability shown in `folders.current`: its symbols model, call or run
+    the records or workflow that the members listed there define, or `file` and those members are
+    both generic mechanics such as string, path, retry or logging helpers. This includes a helper
+    with a generic-sounding name whose signatures use records, constants or rules defined by the
+    members of `folders.current`. Not for a file that only shares a file name, class shape or
+    vocabulary with those members while its own records belong to `folders.alternative`.
+  - alternative: `file` serves the capability shown in `folders.alternative`: its symbols model,
+    call or run the records or workflow that the members listed there define, or `file` and those
+    members are both generic mechanics such as string, path, retry or logging helpers. This includes
+    a helper with a generic-sounding name whose signatures use records, constants or rules defined
+    by the members of `folders.alternative`. Not for a file that only shares a file name, class
+    shape or vocabulary with those members while its own records belong to `folders.current`.
+- H2 `home_folder_fits` (the same file; 1 when either listed folder is its home, else 0):
+  - Yes: One listed folder's members define the records or workflow that `file`'s symbols model or
+    run, or `file` is generic mechanics and one listed folder holds generic mechanics. This includes
+    a file whose name matches the members of one folder while its records belong to the other.
+  - No: `file` serves several capabilities at once, such as symbols that model the records of two
+    unrelated capabilities in one file, or its symbols belong to a capability neither listed folder
+    holds. This includes a file whose symbols are only re-exports or configuration with no records
+    or workflow of its own.
+  - Label H2 first; when H2 is 0, label H1 `abstain` with the reason "no listed folder fits".
 - N1 `same_thing` (one name per concept, asked per name pair in both orders):
   - Yes: Both names denote one thing in this repository: every use of one could be renamed to the
     other without changing meaning, and no owner, contract, mechanism, unit or third-party API sets
     them apart. This covers an alias binding used interchangeably with its target, a retired name
-    still used for the renamed thing, and a constant whose name uses a different term from the
-    value it holds, such as `DEFAULT_STORE = "repository"` where store and repository mean the same
-    thing.
-  - No: The names denote different things a reader must keep apart: a target and the component that
-    enforces it (`latency_budget` and `Throttler`), an adapter and what it wraps (`StripeClient`
-    and `Charge`), rows and cols, equal values with different roles (`timeout_seconds = 30` and
-    `max_retries = 30`), or one name is a third-party API name the code must match.
+    still used for the renamed thing, and a constant whose name uses a different term from the value
+    it holds where the two terms mean the same thing.
+  - No: The names denote different things a reader must keep apart: a limit or target and the
+    component that enforces it; an adapter and the external object it wraps; the two members of a
+    pair, such as rows and columns; equal values with different roles, such as a timeout and a retry
+    count that both hold 30; or one name is a third-party API name the code must match.
   - The council's guide for the labelled pairs is
-    [questions/same_thing@cd4f40f4f58e59575c30685ca0682acad516afb74f9323a782fb3a8c74951c31.md](questions/same_thing@cd4f40f4f58e59575c30685ca0682acad516afb74f9323a782fb3a8c74951c31.md).
+    [questions/same_thing@2e2ce79b96ecbd3845dd3ca5c7199d94a9154a02b6b45a929aa0a6b5abf8cf39.md](questions/same_thing@2e2ce79b96ecbd3845dd3ca5c7199d94a9154a02b6b45a929aa0a6b5abf8cf39.md).
 
 - C1 `consumer_placement` (one code-proposed runnable file, asked as the `kind` Choice in two
   option orders; a finding is mean P(`finished_tool`) at or above the threshold):
@@ -55,7 +78,7 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
 - `library`: Code other code is meant to import: classes and functions that callers use, with at
     most a small demo or self-check under a main guard.
   - The council's guide for the labelled files is
-    [questions/consumer_placement@968ef7db713cf92e666b54e937c5e5fbfec3e017726cde498dfa646f7ad7d875.md](questions/consumer_placement@968ef7db713cf92e666b54e937c5e5fbfec3e017726cde498dfa646f7ad7d875.md).
+    [questions/consumer_placement@31be02f8c00a9c93816db0777cfcf5fa4e66536b4f0e3838db201f92f9592038.md](questions/consumer_placement@31be02f8c00a9c93816db0777cfcf5fa4e66536b4f0e3838db201f92f9592038.md).
 
 ## Shared rules
 

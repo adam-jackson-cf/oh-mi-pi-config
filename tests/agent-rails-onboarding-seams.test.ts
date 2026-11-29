@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
+import { engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
 import { QUESTIONS, onboardingInstruction, registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
 import { configPathFor, resolveConfig, type AgentRailsConfig, type SkillScope } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 
 const ENGINE = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
-const CHECK = ["uv", "run", "--project", ENGINE, "guardrails", "config-check"];
+const CHECK = engineRun(ENGINE, ["guardrails", "config-check"]);
 const MINIMAL: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8"));
 const SLUG = "example-owner/ledger";
 const TIMEOUT_MS = 120_000;
@@ -163,10 +164,10 @@ describe("the onboarding Q&A", () => {
 	});
 
 	test("the onboarding instruction maps each skill's outputs to its sections", () => {
-		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"]);
+		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
 		for (const fragment of [
 			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "/.proofs/", "/agentrails onboard again",
+			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "/agentrails onboard again",
 		]) assert.ok(text.includes(fragment), fragment);
 	});
 });
