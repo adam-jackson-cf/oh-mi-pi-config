@@ -11,7 +11,7 @@ import {
 	discoverAgentDefinitions,
 	registerAgentCommand,
 } from "../agent/extensions/agent-autocomplete";
-import type { AutocompleteItem, AutocompleteProvider } from "@oh-my-pi/pi-tui";
+import type { AutocompleteItem, AutocompleteProvider } from "@oh-my-pi/pi-coding-agent/autocomplete/autocomplete";
 
 const agents = [
 	{ name: "reviewer", description: "Reviews code" },
