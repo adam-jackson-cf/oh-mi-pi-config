@@ -41,11 +41,11 @@ compatibility: "Uses TypeSafe AI's Jev API or SDKs (TypeSafe account and API key
 
 ## Design the judgments
 
-- **Purpose**: Write each question from its template, and check it against the question rubric before
-  it ships.
+- **Purpose**: Write each question from its template and check it against the question rubric.
 - **When**: When writing or reviewing questions; a request for only this ends here, listing later
   sections as next steps.
-- Runbook: [Question design](references/question-design.md)
+- Runbooks: [Question design](references/question-design.md),
+  [Presentation order](references/presentation-order.md)
 
 ## Compose and integrate
 
@@ -59,7 +59,7 @@ compatibility: "Uses TypeSafe AI's Jev API or SDKs (TypeSafe account and API key
 - **Purpose**: Collect and split the cases that thresholds, calibration checks and model comparisons
   depend on, each built as production builds and asks it, over enough units to label.
 - **When**: Before a threshold is tuned or gates an action that cannot be undone, before
-  any confidence band or model comparison drives behavior, when a gating judgment has no cases, and
+  any likelihood band or model comparison drives behavior, when a gating judgment has no cases, and
   first for reported errors with no labeled `scores.csv`.
 - Runbook: [Building eval data](references/building-eval-data.md)
 
@@ -80,14 +80,13 @@ compatibility: "Uses TypeSafe AI's Jev API or SDKs (TypeSafe account and API key
 
 - **Purpose**: Tune each threshold for precision against its target, 0.75 unless the user sets a
   higher one; below 0.75 held-out precision, a judgment needs the user's recorded override.
-- **When**: When a Noul probability, or a Choice or Score confidence, gates behavior.
+- **When**: When a number from a Jev answer gates behavior.
 - Runbook: [Threshold tuning](references/threshold-tuning.md)
 
 ## Check calibration
 
-- **Purpose**: Decide whether a probability can be read as a confidence, and whether to recalibrate
-  it.
-- **When**: When code reads a probability itself: confidence bands, escalation bands, weights or
+- **Purpose**: Decide whether to read a probability as a likelihood, and whether to recalibrate it.
+- **When**: When code reads a probability itself: likelihood bands, escalation bands, weights or
   displayed likelihoods.
 - Runbook: [Calibration check](references/calibration-check.md)
 

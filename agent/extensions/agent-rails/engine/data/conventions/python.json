@@ -137,5 +137,6 @@
   "test_support_files": ["conftest.py"],
   "comment_syntax": {
     "line": ["#"]
-  }
+  },
+  "entry_points": { "files": ["__main__.py"], "source": null }
 }

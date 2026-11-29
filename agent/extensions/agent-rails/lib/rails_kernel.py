@@ -79,9 +79,10 @@ INFRASTRUCTURE_ERRORS = (
 Baselines = dict[Path, set[str] | Exception]
 
 
-# Harness variables the omp runtime exports to its tools. Repo commands must behave as they do
-# without the harness, so run_check removes them at the exec boundary.
-HARNESS_ENV = ("AGENT",)
+# Harness variables the omp runtime exports to its tools, and the engine's environment the rails
+# run the engine in (lib/engine-run.ts). Repo commands must behave as they do without the harness,
+# so run_check removes them at the exec boundary.
+HARNESS_ENV = ("AGENT", "UV_PROJECT_ENVIRONMENT")
 # Captured at load: the eval kernel's %load sets __file__ in the shared namespace, and a later
 # %load of another script would overwrite it.
 _LOADED_FROM = globals().get("__file__")
@@ -125,6 +126,9 @@ _SURFACE: list[ModuleType] = []
 _STORE: list[ModuleType] = []
 _REPO_CONFIG: list[ModuleType] = []
 ENGINE_PATH = "agent/extensions/agent-rails/engine"
+# The engine's uv environment, at the checkout root as lib/engine-run.ts places it: uv would
+# otherwise create engine/.venv inside the extension's source folders.
+ENGINE_ENVIRONMENT = ".venv-engine"
 
 
 def _guardrails_modules(names: tuple[str, ...], purpose: str) -> list[ModuleType]:
@@ -3181,19 +3185,32 @@ STRUCTURE_MARKER = "<!-- omp-structure-review -->"
 PAIR_QUESTION = "same_thing"
 CONSUMER_QUESTION = "consumer_placement"
 KIND_QUESTION = "technical_kind_grouping"
-STRUCTURE_QUESTIONS = frozenset({KIND_QUESTION, PAIR_QUESTION, CONSUMER_QUESTION})
+HOME_QUESTION = "home_folder"
+HOME_FITS_QUESTION = "home_folder_fits"
+STRUCTURE_QUESTIONS = frozenset({
+    KIND_QUESTION,
+    PAIR_QUESTION,
+    CONSUMER_QUESTION,
+    HOME_QUESTION,
+    HOME_FITS_QUESTION,
+})
+CHOICE_QUESTIONS = frozenset({CONSUMER_QUESTION, HOME_QUESTION})
+# Proposers that read the code index embed definitions, so they run with the engine's index extra.
+INDEX_PROPOSERS = frozenset({"home-folder-candidates"})
 
 
 def _structure_judgment() -> Judgment:
-    """The structure-naming judgment: its proposal questions, consumer_placement a Choice and the rest bool."""
+    """The structure-naming judgment: its proposal questions, the placement ones Choices, the rest bool."""
     judgment = load_judgment(STRUCTURE_JUDGMENT)
     if set(judgment.questions) != STRUCTURE_QUESTIONS or any(
-        q.get("type") != ("choice" if ident == CONSUMER_QUESTION else "bool")
+        q.get("type") != ("choice" if ident in CHOICE_QUESTIONS else "bool")
         for ident, q in judgment.questions.items()
     ):
         raise RailsKernelError(
-            "structure questions must be exactly these, consumer_placement a choice "
-            "and the rest bool: " + ", ".join(sorted(STRUCTURE_QUESTIONS))
+            "structure questions must be exactly these, "
+            + " and ".join(sorted(CHOICE_QUESTIONS))
+            + " choices and the rest bool: "
+            + ", ".join(sorted(STRUCTURE_QUESTIONS))
         )
     unsplit = sorted(
         ident for ident in judgment.questions if judgment.languages(ident) is None
@@ -3211,14 +3228,32 @@ def _proposals(
 ) -> Any:
     """JSON a harness proposer subcommand prints for `languages`; the config's exceptions drop
     proposals."""
-    ok, output = run_check(
+    runner = (
         [
+            "env",
+            f"UV_PROJECT_ENVIRONMENT={_harness_root() / ENGINE_ENVIRONMENT}",
+            "uv",
+            "run",
+            "--quiet",
+            "--project",
+            str(_harness_root() / ENGINE_PATH),
+            "--extra",
+            "index",
+            "guardrails",
+        ]
+        if subcommand in INDEX_PROPOSERS
+        else [
             sys.executable,
             "-I",
             "-c",
             "import sys; sys.path.insert(0, sys.argv.pop(1)); "
             "from guardrails.commands.cli import main; raise SystemExit(main())",
             str(_harness_root() / ENGINE_PATH),
+        ]
+    )
+    ok, output = run_check(
+        [
+            *runner,
             subcommand,
             "--repo",
             str(repo),
@@ -3274,6 +3309,27 @@ def _consumer_candidates(
     ):
         raise RailsKernelError(
             "consumer-candidates must emit {candidates: [{path, language, state}]} "
+            f"in the languages asked for ({', '.join(languages)})"
+        )
+    return found
+
+
+def _home_candidates(
+    repo: Path, parent: str, head: str, languages: Collection[str]
+) -> list[dict[str, Any]]:
+    """Code-index-proposed changed files in `languages` for the home_folder questions."""
+    found = _proposals(repo, "home-folder-candidates", parent, head, languages).get(
+        "candidates"
+    )
+    if not isinstance(found, list) or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("path"), str)
+        or item.get("language") not in languages
+        or set(item.get("state") or {}) != {"file", "folders"}
+        for item in found
+    ):
+        raise RailsKernelError(
+            "home-folder-candidates must emit {candidates: [{path, language, state}]} "
             f"in the languages asked for ({', '.join(languages)})"
         )
     return found
@@ -3382,6 +3438,8 @@ async def structure_review(
         "pairs": {},
         "kind_files": {},
         "consumers": {},
+        "home_fits": {},
+        "home_folders": {},
         "findings": [],
         "errors": [],
         "thresholds": None,
@@ -3421,6 +3479,10 @@ async def structure_review(
                 _consumer_candidates(
                     repo, parent, head, review.languages(CONSUMER_QUESTION)
                 )
+            )
+        if review.asks(HOME_QUESTION):
+            await review.judge_home_folders(
+                _home_candidates(repo, parent, head, review.languages(HOME_QUESTION))
             )
     except INFRASTRUCTURE_ERRORS as exc:
         result["errors"].append(f"infrastructure: {exc}")
@@ -3570,7 +3632,7 @@ class StructureReview:
                 f"{item_id}: {ident} escalated to {decision['fallback']}, "
                 "which structure_review() does not run"
             )
-        elif verdict == "yes":
+        elif verdict == "yes" and ident != HOME_FITS_QUESTION:
             self.result["findings"].append({
                 "item": item_id,
                 "question": ident,
@@ -3666,12 +3728,12 @@ class StructureReview:
             return found
 
         answers: dict[str, float | str] = {}
-        for suffix, ordered in (
-            ("##o1", criteria),
-            ("##o2", dict(reversed(list(criteria.items())))),
-        ):
+        for suffix, ordered, mark in _option_orders(criteria):
             answers |= await self.ask(
-                {item["path"] + suffix: item["state"] for item in candidates},
+                {
+                    item["path"] + suffix: {**item["state"], **mark}
+                    for item in candidates
+                },
                 {asked: {**question, "criteria": ordered}},
                 "Structure/naming consumer files",
                 read,
@@ -3688,6 +3750,78 @@ class StructureReview:
                 },
                 [answers.get(item["path"] + suffix) for suffix in ("##o1", "##o2")],
             )
+
+    async def judge_home_folders(self, candidates: list[dict[str, Any]]) -> None:
+        """home_folder_fits once and home_folder in both option orders per file, as worded for
+        its language; a file is flagged only when some listed folder fits and P(alternative)
+        passes its threshold."""
+        if not candidates or not self.asks(HOME_QUESTION):
+            return
+        for language, group in _by_language(candidates):
+            await self.judge_home_group(language, group)
+
+    async def judge_home_group(
+        self, language: str, candidates: list[dict[str, Any]]
+    ) -> None:
+        """One language's candidates: the fits gate, then the home question in both orders."""
+        fits = await self.ask(
+            {item["path"]: item["state"] for item in candidates},
+            {HOME_FITS_QUESTION: self.judgment.question(HOME_FITS_QUESTION, language)},
+            "Structure/naming home folders",
+            lambda answers: _probability(answers, HOME_FITS_QUESTION, "bool"),
+        )
+        decision = self.judgment.decision(HOME_QUESTION, language)
+        question = self.judgment.question(HOME_QUESTION, language)
+        criteria = question["criteria"]
+
+        def read(answers: object) -> float:
+            found: float = _probability(answers, HOME_QUESTION, "choice", criteria)[
+                decision["option"]
+            ]
+            return found
+
+        answers: dict[str, float | str] = {}
+        for suffix, ordered, mark in _option_orders(criteria):
+            answers |= await self.ask(
+                {
+                    item["path"] + suffix: {**item["state"], **mark}
+                    for item in candidates
+                },
+                {HOME_QUESTION: {**question, "criteria": ordered}},
+                "Structure/naming home folders",
+                read,
+            )
+        for item in candidates:
+            proposal = {
+                "kind": "file",
+                "id": item["path"],
+                "language": language,
+                "state": item["state"],
+            }
+            self.decide_proposal(
+                HOME_FITS_QUESTION,
+                {**proposal, "record": "home_fits"},
+                [fits.get(item["path"])],
+            )
+            if self.result["home_fits"].get(item["path"], {}).get("outcome") != "yes":
+                continue
+            self.decide_proposal(
+                HOME_QUESTION,
+                {**proposal, "record": "home_folders"},
+                [answers.get(item["path"] + suffix) for suffix in ("##o1", "##o2")],
+            )
+
+
+def _option_orders(
+    criteria: dict[str, Any],
+) -> tuple[tuple[str, dict[str, Any], dict[str, str]], ...]:
+    """(key suffix, criteria in that order, state mark) for both option orders. The judge cache
+    keys on state and question wording but not option order, so the reversed order marks its
+    state; without the mark it gets the first order's cached answer back."""
+    return (
+        ("##o1", criteria, {}),
+        ("##o2", dict(reversed(list(criteria.items()))), {"option_order": "reversed"}),
+    )
 
 
 def _publish_structure(

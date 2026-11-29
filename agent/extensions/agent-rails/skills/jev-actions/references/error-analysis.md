@@ -41,10 +41,14 @@ Turn measured errors into the next fix.
     or move the case, as [question design](question-design.md) describes.
   - Rule a parser could decide: move it into code or the deterministic router.
   - Model limit: check the jaggedness page, then split the question or escalate that case type.
-  - Question shape: the question asks for a whole verdict, compares two items, searches a list,
-    asks about a container rather than the evidence unit, or scores a correlate of the violation;
-    redesign it with [design patterns](design-patterns.md) and label each link, before rewording or
-    retiring it.
+  - Question shape: the question asks for a whole verdict, asks a broad relation such as "same"
+    or "related" where the policy turns on a narrower fact, asks a lone Noul whether any item in
+    a list qualifies, asks a Choice where several options can hold or separate pair questions
+    where exactly one can, asks about a container rather than the evidence unit, or scores a
+    correlate of the violation; redesign it with [design patterns](design-patterns.md) and label
+    each link, before rewording or retiring it.
+  - Presentation order: the decision changes when options or pair items are reordered; apply the
+    [presentation order](presentation-order.md) rule.
   - Code or service failure: fix the integration; it is not a model error.
 - Before recording a model limit, show a fresh-context subagent, or the user, only the question,
   criteria and state: if its answer matches Jev and the written policy decides the case, it is a
@@ -78,3 +82,16 @@ Turn measured errors into the next fix.
 - After each pass, ask the user: "Accept the remaining errors, or fix the next cause?", and end the
   turn.
   Stop when they accept, recording the rest, and any recorded baseline not beaten, in `shortfalls`.
+- Compare question shapes for one decision, such as a pair Noul, per-part Nouls combined in code,
+  or a Place Choice with its `any_fits` Noul, as arms:
+  - Fix the decision row first: the unit code acts on, labelled once; every arm's label derives
+    from it, and every arm is asked over the same code-proposed candidates.
+  - Score each row as production would decide it from that arm's answers, in one `scores.csv` per
+    arm with identical `case_id`, `label`, `split` and `unit`; measure an arm with two cutoffs
+    by hand at its shipped thresholds.
+  - Compare held-out recall at the precision target, with a 95% interval on the paired difference
+    from resampling units; never compare at one fixed cutoff or by each arm's own label.
+  - Switch arms only when the interval excludes 0 and the winner meets the usefulness floor;
+    otherwise ship the arm with fewer requests, then the one nearest the written policy.
+  - Before blaming shape, give the losing arm's errors the causes above: wording, code-computable
+    content, missing state, labels and order.

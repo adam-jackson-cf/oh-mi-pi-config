@@ -3475,6 +3475,76 @@
           "module": "guardrails.commands.structure_naming.name_pair.candidates"
         }
       ]
+    },
+    {
+      "id": "DUPLICATION.candidates",
+      "kind": "bespoke",
+      "applicability": "always",
+      "contract": {
+        "edit_or_range_required": "an edit names --path and --content-file; a range names --base and --head",
+        "candidate": "a pair of one changed definition (function, class, method or type of at least 3 lines in a Python, TypeScript/JavaScript, Go or shell file) and an existing repository definition: every one with the same body after identifier and literal renaming, then the nearest by code-index cosine at or above 0.70, at most 2 per changed definition and 24 per run, every definition's first before any second; or, for a changed function, method or class, its 1 best documented library API of its own language family that its body does not already call, its code compared with each API's name, signature and docstring and the 8 nearest re-scored against how near each side sits to everything",
+        "library_apis": "documented functions, methods and classes of the language's built-ins (Python standard library, Go standard library, TypeScript's lib declarations) and the direct dependencies, plus development @types packages; tests and entry points by the language pack are excluded",
+        "uncovered": "each changed definition the 24-pair cap left out is reported in uncovered, and library coverage the repository lacks (no typescript package for built-ins, a dependency with no documented APIs) in library_uncovered, never treated as no duplication",
+        "scope": "definitions the edit or range adds or whose text it changes; tests, fixtures, declaration files and vendored code are not indexed",
+        "excluded_pairs": "the same symbol, nested definitions, one calling the other, and unlike kinds",
+        "fails_closed": "a missing or mismatched pinned model, an unwarmed library set or unreadable commits are a finding, never an empty proposal",
+        "limits": "the cutoffs are provisional (repo cosine 0.70 with 2 pairs per definition and 24 per run; 1 library API per definition, with no floor); labelled and synthetic cases only compare proposer designs, so floors wait for a shadow replay of real PRs; the rails judge a PR's merge base..head at the agent's turn end and at merge, never a commit"
+      },
+      "summary": "Report why the duplication proposer could not propose code-duplication and library-reimplementation pairs.",
+      "remediation": {
+        "root_cause": "The proposer could not read the commits, the pinned embedding model or a library set, so it cannot compare the changed definitions.",
+        "fix": "Install the model with guardrails code-index install-model (the deploy step), warm the repository with guardrails code-index warm, fetch the commits, then rerun."
+      },
+      "implementation": [
+        {
+          "subcommand": "duplication-candidates",
+          "module": "guardrails.commands.duplication.candidates"
+        }
+      ]
+    },
+    {
+      "id": "DUPLICATION.code-index",
+      "kind": "bespoke",
+      "applicability": "always",
+      "contract": {
+        "install_model": "fetches jinaai/jina-embeddings-v2-base-code at the pinned revision into <agent dir>/agent-rails/models and verifies every pinned file digest",
+        "warm": "embeds every owned definition at the tree and extracts and embeds the standard-library and direct-dependency sets its languages need",
+        "fails_closed": "a digest mismatch, a declared dependency that is not installed or an unreadable tree is a finding",
+        "limits": "the proposers need the pinned model in the agent dir and a warm index; a cold index fails closed"
+      },
+      "summary": "Report a code-index install or warm-up that could not complete.",
+      "remediation": {
+        "root_cause": "The pinned model did not verify, or a library or tree the index needs could not be read.",
+        "fix": "Reinstall the model, install the repository's declared dependencies, then rerun guardrails code-index."
+      },
+      "implementation": [
+        {
+          "subcommand": "code-index",
+          "module": "guardrails.commands.code_index.command"
+        }
+      ]
+    },
+    {
+      "id": "STRUCTURE.home-folder-candidates",
+      "kind": "bespoke",
+      "applicability": "always",
+      "contract": {
+        "base_and_head_required": true,
+        "candidate": "a changed code file whose code-index vector (the mean of its definitions') is nearer the centroid of another folder of the same language family than its own folder's, by at least 0.05",
+        "scope": "files added, modified or renamed in base..head, in folders with at least one other indexed file",
+        "fails_closed": "a missing or mismatched pinned model or unreadable commits are a finding"
+      },
+      "summary": "Report why structure-naming home-folder files could not be proposed.",
+      "remediation": {
+        "root_cause": "The proposer could not read the commits or the pinned embedding model, so it cannot place the changed files.",
+        "fix": "Install the model with guardrails code-index install-model, fetch the commits, then rerun home-folder-candidates."
+      },
+      "implementation": [
+        {
+          "subcommand": "home-folder-candidates",
+          "module": "guardrails.commands.structure_naming.home_folder_candidates"
+        }
+      ]
     }
   ]
 }

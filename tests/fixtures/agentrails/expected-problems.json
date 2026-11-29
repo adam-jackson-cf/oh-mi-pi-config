@@ -99,7 +99,7 @@
     "gates.rules.CONFIG.complete: is not a code-check rule id (catalogue kind tool or bespoke)"
   ],
   "unknown-judgment-question.json": [
-    "judgments.in-scope/whatever: is not a judgment question; choose from ['completion-evidence/evidence_gap', 'dependency-severity/local_only', 'dependency-severity/needs_interaction', 'dependency-severity/needs_privileges', 'dependency-severity/reached', 'extension-impact/impact', 'implementation-integrity/weakens_verification', 'structure-naming/consumer_placement', 'structure-naming/same_thing', 'structure-naming/technical_kind_grouping']"
+    "judgments.in-scope/whatever: is not a judgment question; choose from ['code-duplication/same_operation', 'completion-evidence/evidence_gap', 'dependency-severity/local_only', 'dependency-severity/needs_interaction', 'dependency-severity/needs_privileges', 'dependency-severity/reached', 'extension-impact/impact', 'implementation-integrity/weakens_verification', 'library-reimplementation/reimplements_library_api', 'structure-naming/consumer_placement', 'structure-naming/home_folder', 'structure-naming/home_folder_fits', 'structure-naming/same_thing', 'structure-naming/technical_kind_grouping']"
   ],
   "unknown-nested-key.json": [
     "autonomy.deploy: is not a config key; remove it or fix its spelling"

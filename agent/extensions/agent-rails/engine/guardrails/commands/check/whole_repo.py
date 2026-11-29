@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import io
+import tarfile
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from guardrails.commands.check.integrity import commit_findings
-from guardrails.context.changes import DiffError, range_finding, staged_range
+from guardrails.context.changes import (
+    DiffError,
+    changed_files,
+    range_finding,
+    staged_range,
+)
 from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.context.config.validator import CHECK_STEPS
 from guardrails.foundation.findings import Finding, config_label
 from guardrails.foundation.inventory import InventoryError, as_list, repo_paths
+from guardrails.host.process import run_bytes
 from guardrails.subcommand.dispatch import (
     config_finding,
     module_names,
@@ -22,6 +33,13 @@ RULE = "CONFIG.complete"
 OPT_IN_STEPS = ("python-subprocess-timeouts",)
 DEFAULT_STEPS = tuple(step for step in CHECK_STEPS if step not in OPT_IN_STEPS)
 STEPS = CHECK_STEPS
+FULL_SCAN = "--all"
+# Rules whose finding can land on a file the change did not touch, such as a map whose link the change
+# broke. Outside the diff they report only what the change introduced: findings new since the base.
+CROSS_FILE_RULES = ("SURFACE.journeys", "SURFACE.feature-map", "FANOUT.")
+CROSS_FILE_STEPS = ("surface-lint", "python-fanout")
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+DELETED = "D"
 STAGED_DIFFS = {
     "guardrails.commands.diff.coverage_ratchet": "TEST.coverage-ratchet",
     "guardrails.commands.diff.golden_record": "TEST.golden-change-record",
@@ -160,9 +178,11 @@ def staged_diff_findings(repo: Path, config: dict[str, Any]) -> list[Finding]:
     )
 
 
-def run_step(repo: Path, config: dict[str, Any], step: str) -> list[Finding]:
+def run_step(
+    repo: Path, config: dict[str, Any], step: str, full_scan: bool
+) -> list[Finding]:
     name, *argv = step.split()
-    if name == "python-quality":
+    if name == "python-quality" and not full_scan:
         argv.extend(["--event", "staged"])
     try:
         modules = module_names(name, config)
@@ -171,16 +191,95 @@ def run_step(repo: Path, config: dict[str, Any], step: str) -> list[Finding]:
     return run_modules(modules, repo, config, argv)
 
 
+def staged_paths(repo: Path) -> set[str]:
+    return {
+        change.path
+        for change in changed_files(repo, staged_range(repo))
+        if change.status != DELETED
+    }
+
+
+def _git(repo: Path, *args: str) -> bytes:
+    result = run_bytes(["git", "-C", str(repo), *args], check=False)
+    if result.returncode:
+        raise InventoryError(result.stderr.decode(errors="replace").strip())
+    return result.stdout
+
+
+@contextmanager
+def base_checkout(repo: Path, commit: str) -> Generator[Path, None, None]:
+    """The base commit's files in a private repository, so its checkers list them with git."""
+    with tempfile.TemporaryDirectory(prefix="omp-check-base-") as scratch:
+        root = Path(scratch)
+        archive = _git(repo, "archive", "--format=tar", commit)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(root, filter="data")
+        _git(root, "init", "-q")
+        _git(root, "add", "-A")
+        yield root
+
+
+def finding_key(finding: Finding) -> tuple[str, str, str]:
+    return finding.rule_id, finding.path, finding.message
+
+
+def base_findings(
+    repo: Path, config: dict[str, Any], base: str
+) -> set[tuple[str, str, str]]:
+    if base == EMPTY_TREE:
+        return set()
+    with base_checkout(repo, base) as root:
+        found = [
+            finding
+            for step in CROSS_FILE_STEPS
+            for finding in run_step(root, config, step, full_scan=False)
+        ]
+    return {finding_key(f) for f in outside_exclusions(found, config)}
+
+
+def in_staged_diff(
+    repo: Path, config: dict[str, Any], findings: list[Finding]
+) -> list[Finding]:
+    """Findings on files the diff touches, findings on no repo file, and the cross-file findings
+    the change introduced elsewhere."""
+    try:
+        diff = staged_range(repo)
+        staged = staged_paths(repo)
+        files = set(repo_paths(repo))
+        elsewhere = [
+            f
+            for f in findings
+            if f.path in files
+            and f.path not in staged
+            and f.rule_id.startswith(CROSS_FILE_RULES)
+        ]
+        existing = base_findings(repo, config, diff.base) if elsewhere else set()
+    except (DiffError, InventoryError, OSError, tarfile.TarError) as error:
+        return [
+            Finding(
+                RULE, "guardrails check", str(error), "run check inside a git checkout"
+            )
+        ]
+    introduced = [f for f in elsewhere if finding_key(f) not in existing]
+    return [
+        finding
+        for finding in findings
+        if finding.path not in files or finding.path in staged
+    ] + introduced
+
+
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
-    if argv:
+    if argv not in ([], [FULL_SCAN]):
         return [
             Finding(
                 RULE,
                 "guardrails check",
-                f"check takes no paths or options, got {argv}",
-                "run it over the whole repository; scope exclusions are config settings",
+                f"check takes no paths and only {FULL_SCAN}, got {argv}",
+                f"run it bare to judge the staged diff, or with {FULL_SCAN} when the "
+                "owner asks for a full-repository scan; scope exclusions are config settings",
             )
         ]
+    full_scan = argv == [FULL_SCAN]
     steps, findings = configured_steps(config)
     integrity_findings = commit_findings(repo, config) + staged_diff_findings(
         repo, config
@@ -188,5 +287,8 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     if not findings:
         findings = missing_checkers(repo, config)
     for step in [] if findings else steps:
-        findings.extend(run_step(repo, config, step))
-    return integrity_findings + outside_exclusions(findings, config)
+        findings.extend(run_step(repo, config, step, full_scan))
+    findings = outside_exclusions(findings, config)
+    if not full_scan:
+        findings = in_staged_diff(repo, config, findings)
+    return integrity_findings + findings

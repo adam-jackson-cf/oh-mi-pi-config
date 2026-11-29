@@ -18,6 +18,8 @@ export const RAIL_JUDGMENTS = {
 	"in-scope": "ask_first",
 	"implementation-integrity": "weakens_verification",
 	"completion-evidence": "evidence_gap",
+	"code-duplication": "same_operation",
+	"library-reimplementation": "reimplements_library_api",
 } as const;
 export type RailJudgment = keyof typeof RAIL_JUDGMENTS;
 /** A judged state: the JSON object omp's judge() takes. */

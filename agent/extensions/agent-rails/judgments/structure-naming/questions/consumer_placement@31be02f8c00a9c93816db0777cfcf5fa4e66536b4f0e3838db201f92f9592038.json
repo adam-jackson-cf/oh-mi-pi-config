@@ -8,7 +8,5 @@
       "support_script": "A fixture generator, test executable, migration, build or packaging script: it prepares test data, runs tests, changes a schema or builds a release for the developers of the package.",
       "library": "Code other code is meant to import: classes and functions that callers use, with at most a small demo or self-check under a main guard."
     }
-  },
-  "asked_as": "kind",
-  "option_orders": ["as listed", "reversed"]
+  }
 }

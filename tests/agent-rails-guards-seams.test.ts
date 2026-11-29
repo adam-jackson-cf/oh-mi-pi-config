@@ -88,15 +88,22 @@ const railsConfig = join(import.meta.dir, "../agent/extensions/agent-rails/rails
 const defaultOrigin = "git@github.com:owner/repo.git";
 
 function repoCommand(command: string, args: string[]): [string, string[]] {
-	if (command === "env") {
-		assert.deepEqual(args.slice(0, 3), ["-u", "AGENT", "--"], "repo commands run without the harness variables");
-		const [inner, ...rest] = args.slice(3);
+	// An engine command sets the engine's environment, outside the extension's source folders.
+	const engine = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
+	const environment = `UV_PROJECT_ENVIRONMENT=${resolve(engine, "../../../../.venv-engine")}`;
+	if (command === "env" && args[0] !== environment) {
+		assert.deepEqual(args.slice(0, 5), ["-u", "AGENT", "-u", "UV_PROJECT_ENVIRONMENT", "--"], "repo commands run without the harness variables");
+		const [inner, ...rest] = args.slice(5);
+		assert.ok(inner, "env runs a command");
+		[command, args] = [inner, rest];
+	}
+	if (command === "env" && args[0] === environment) {
+		const [inner, ...rest] = args.slice(1);
 		assert.ok(inner, "env runs a command");
 		[command, args] = [inner, rest];
 	}
 	if (command === "uv" && args[4] === "path-check") {
-		assert.deepEqual(args.slice(0, 6), ["run", "--project",
-			resolve(import.meta.dir, "../agent/extensions/agent-rails/engine"), "guardrails", "path-check", "--repo"]);
+		assert.deepEqual(args.slice(0, 6), ["run", "--project", engine, "guardrails", "path-check", "--repo"]);
 		return ["path-check", args.slice(7)];
 	}
 	return [command, args];
@@ -148,8 +155,27 @@ const shadowBridge = [
 	"sys.exit(kernel.rail_bridge(sys.argv[2:], os.getcwd()))",
 ].join("\n");
 const shadowDecideCommand = ["uv", "run", "--locked", "--project", resolve(import.meta.dir, ".."), "python", "-c", shadowBridge, kernelScript];
-type Registry = "shipped" | "banded" | "shadow";
-const registryCommands = { shipped: decideCommand, banded: bandedDecideCommand, shadow: shadowDecideCommand } satisfies Record<Registry, string[]>;
+// A shadow judgment ships enforced once labels measure it: this registry double runs the same bridge
+// with every decision enforced, as thresholds.json declares it after tuning.
+const enforcedBridge = [
+	"import dataclasses, importlib.util, os, sys",
+	"spec = importlib.util.spec_from_file_location('agent_rails_kernel', sys.argv[1])",
+	"kernel = importlib.util.module_from_spec(spec)",
+	"sys.modules[spec.name] = kernel",
+	"spec.loader.exec_module(kernel)",
+	"shipped = kernel.load_judgment",
+	"def enforced(name):",
+	"    judgment = shipped(name)",
+	"    on = lambda d: {key: value for key, value in {**d, 'mode': 'enforced'}.items() if key != 'shadow_exit'}",
+	"    return dataclasses.replace(judgment, decisions={ident: on(d) for ident, d in judgment.decisions.items()})",
+	"kernel.load_judgment = enforced",
+	"sys.exit(kernel.rail_bridge(sys.argv[2:], os.getcwd()))",
+].join("\n");
+const enforcedDecideCommand = ["uv", "run", "--locked", "--project", resolve(import.meta.dir, ".."), "python", "-c", enforcedBridge, kernelScript];
+type Registry = "shipped" | "banded" | "shadow" | "enforced";
+const registryCommands = {
+	shipped: decideCommand, banded: bandedDecideCommand, shadow: shadowDecideCommand, enforced: enforcedDecideCommand,
+} satisfies Record<Registry, string[]>;
 
 function extensionOptions(machine: string, configDir: string, choices: CommandChoices, judged: JudgeStub): ExtensionOptions {
 	const options: ExtensionOptions = {
@@ -165,6 +191,8 @@ function extensionOptions(machine: string, configDir: string, choices: CommandCh
 			return { answers, model: judged.model };
 		},
 		reviewsPath: join(machine, "reviews.json"), extensionDir: join(machine, "extension"), guardrailsConfigCheckCommand: ["true"],
+		// The duplication proposer, stubbed to propose nothing unless a test replaces it.
+		guardrailsIndexCommand: ["sh", "-c", 'printf \'{"pairs": [], "library_pairs": []}\'', "index"],
 		// The rails ledger goes to this harness's machine dir (its decision store), never ~/.omp/agent.
 		storePath: join(machine, "agent-rails", "agent-rails.db"),
 		ompCommand: choices.ompCommand ?? ["sh", "-c", 'cat "$1"', "omp", join(machine, "worktree-base")],
@@ -217,9 +245,10 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 			const [name, paths] = repoCommand(command, args);
 			if (name === "path-check") {
 				assert.equal(command, "env");
-				assert.deepEqual(args, ["-u", "AGENT", "--", "uv", "run", "--project",
-					resolve(import.meta.dir, "../agent/extensions/agent-rails/engine"),
-					"guardrails", "path-check", "--repo", options.cwd, ...paths]);
+				assert.deepEqual(args, ["-u", "AGENT", "-u", "UV_PROJECT_ENVIRONMENT", "--",
+					"env", `UV_PROJECT_ENVIRONMENT=${resolve(import.meta.dir, "../.venv-engine")}`,
+					"uv", "run", "--project", resolve(import.meta.dir, "../agent/extensions/agent-rails/engine"), "guardrails", "path-check",
+					"--repo", options.cwd, ...paths]);
 				return { code: pathFailure ? 1 : 0, killed: false, stdout: "",
 					stderr: pathFailure ? `${paths.join("\n")}: ${pathFailure}` : "" };
 			}
@@ -381,13 +410,15 @@ type PrCiHarness = {
 	};
 };
 
-type PrView = { head?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[] };
+type PrView = { head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[] };
+// The base branch's tip a PR view reports.
+const ciBase = "b".repeat(40);
 // A PR whose description has the request and evidence sections the completion pre-checks read.
 const prBody = "## Summary\n\nFixes the answer.\n\n## Evidence\n\n- `bun test` passed on the head.";
 const prFiles = [{ path: "existing.ts", additions: 1, deletions: 0, changeType: "MODIFIED" }];
 
 function mockPrCi(h: PrCiHarness, rollup: object[], view: PrView = {}) {
-	const { head = ciHead, selector, failure, url = "https://github.com/owner/repo/pull/3", base = "main", headRef = "agent/test", state = "OPEN",
+	const { head = ciHead, baseHead = ciBase, selector, failure, url = "https://github.com/owner/repo/pull/3", base = "main", headRef = "agent/test", state = "OPEN",
 		body = prBody, files = prFiles } = view;
 	const exec = h.api.exec.bind(h.api);
 	h.api.exec = async (command, args, options) => {
@@ -402,7 +433,7 @@ function mockPrCi(h: PrCiHarness, rollup: object[], view: PrView = {}) {
 			? { code: 1, killed: false, stdout: "", stderr: failure }
 			: { code: 0, killed: false, stdout: JSON.stringify({
 				number: 3, title: "Fix the answer", body, commits: [{ messageHeadline: "fix: the answer" }], files,
-				headRefOid: head, baseRefName: base, headRefName: headRef, state, statusCheckRollup: rollup, url,
+				headRefOid: head, baseRefOid: baseHead, baseRefName: base, headRefName: headRef, state, statusCheckRollup: rollup, url,
 			}), stderr: "" };
 	};
 }
@@ -451,7 +482,7 @@ async function structureResult(h: EvidenceHarness, head = ciHead) {
 export { prBody, prFiles, decideCommand, judgeModel };
 export type { JudgeStub };
 export { askAutonomy, harnessConfig, type ConfigPatch };
-export { harness, execute, reasonOf, isBlocked, wrappedPublishing, railsConfig, defaultOrigin, ciHead, greenCi, mockPrCi, forbidGh, ciGate, ciRunner, originRemote, proveResult, structureResult, watchedProofCall };
+export { harness, execute, reasonOf, isBlocked, wrappedPublishing, railsConfig, defaultOrigin, ciHead, ciBase, greenCi, mockPrCi, forbidGh, ciGate, ciRunner, originRemote, proveResult, structureResult, watchedProofCall };
 export { repoCommand };
 export type { Input };
 

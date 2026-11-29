@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
+import { engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
 import { QUESTIONS, onboardingInstruction, registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
 import { configPathFor, resolveConfig, type AgentRailsConfig, type SkillScope } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 
 const ENGINE = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
-const CHECK = ["uv", "run", "--project", ENGINE, "guardrails", "config-check"];
+const CHECK = engineRun(ENGINE, ["guardrails", "config-check"]);
 const MINIMAL: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8"));
 const SLUG = "example-owner/ledger";
 const TIMEOUT_MS = 120_000;

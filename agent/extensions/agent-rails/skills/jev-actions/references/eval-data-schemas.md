@@ -54,12 +54,21 @@ Store eval files where they belong, in shapes every later step and the tuning sc
   `case_id, question_id, label, score, model, question_version, split, unit, stratum`, plus
   `fallback` when measured; the script ignores extra columns; `model` is the Jev model ID that
   produced `score`, never a routed model.
-  - `score` is the raw value code compares with the threshold: a Noul probability, or a Choice or
-    Score confidence.
+  - `score` is the number code compares with the threshold, in [0, 1]: a Noul's value; a Choice's
+    probability for the option code acts on, `probabilities[choice]` for its top option; a Score's
+    summed probability of the levels that trigger the action. `confidence` is a `score` only for
+    a Score's clarity check, tuned as its own gate; a Score's position is one only as an arm,
+    divided by its top level number.
+  - Save each answer's full `probabilities` beside `scores.csv`, so a gate number can be recomputed
+    without new model calls.
   - `label` is 1 when the case should trigger the gated action, or for an eval judge has the
     failure, from the counting label in [labeling cases](labeling-cases.md).
-    For a Choice, `label` is 1 when Jev's top option is the correct one, and `score` is its
-    confidence; tune its `any_fits` Noul as its own question.
+    For a Choice, `label` is 1 when the option code acts on is the correct one, and `score` is
+    that option's probability; tune its `any_fits` Noul as its own question, on every case, and
+    the Choice on the cases where an option fits. When its option count varies across cases,
+    report held-out precision per option count: one cutoff means different things at each count.
+    For a Score, `label` is 1 when the correct level is among those that trigger the action; for
+    its clarity check, when the outcome its position picks is correct.
     [Route decisions](route-decisions.md) define the correct option of a route.
   - `question_version` is the version key from [compose and integrate](compose-and-integrate.md).
   - With personal data, `case_id` and `unit` are pseudonymous hashes.

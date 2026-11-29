@@ -12,8 +12,8 @@ dependencies = []
 
 [dependency-groups]
 dev = [
-  # The engine and its pytest extra, so mypy sees its real dependencies.
-  "guardrails[pytest]",
+  # The engine with its pytest and index extras, so mypy sees its real dependencies.
+  "guardrails[index,pytest]",
   "hadolint-py==2.15.1.3",
   # The vision-reading experiment's inline script dependencies.
   "matplotlib==3.11.2",

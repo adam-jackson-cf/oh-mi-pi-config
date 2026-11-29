@@ -10,6 +10,8 @@ tuning treat it the same way.
 - Use this file when the [design patterns](design-patterns.md) table picks the Route row.
 - In the framing STOP, also ask for the options cheapest first, whether over-routing to a costlier
   option that also succeeds is accepted, and the success test for each option's output.
+  The cost order is for labels; the Choice lists options by
+  [presentation order](presentation-order.md).
 - For items declined or left unanswered, assume these, record them as assumed, and continue:
   - Fallback below the Choice threshold: the most capable option.
   - Options: those in the repository's configuration, else no route question is written.

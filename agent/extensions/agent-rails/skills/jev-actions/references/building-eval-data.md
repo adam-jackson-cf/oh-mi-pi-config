@@ -8,7 +8,7 @@ depends on.
 ## Guidance
 
 - Build eval data, once [framing the decision](framing-the-decision.md) is answered, before a
-  threshold is tuned or gates an action that cannot be undone, before any confidence band
+  threshold is tuned or gates an action that cannot be undone, before any likelihood band
   or model comparison drives behavior, when a gating judgment has no cases, and first for reported
   errors with no labeled `scores.csv`.
   When the task starts from a `scores.csv` holding `label` and `score`, use only the dev/test rules

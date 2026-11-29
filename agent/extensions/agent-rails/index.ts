@@ -24,6 +24,7 @@ import {
 	Approvals, defaultReviewsPath, ompJudge, registryDecide, scopeInputSchema, sessionRails, type JudgeTransport, type ObligationSource,
 	type PrStatus,
 } from "./lib/session-rails.ts";
+import { engineRun } from "./lib/engine-run.ts";
 import { registerOwnerSurface } from "./lib/onboarding.ts";
 import {
 	COMMIT_CHECKS_TIMEOUT_MS, Evidence, Snapshot, evalReason, pinSettings, protectedPathReason, shellStateReason,
@@ -45,9 +46,10 @@ const prCiSchema = z.object({
 	])),
 });
 
-// Harness variables the omp runtime sets for its own commands. Rails strip them from every repo
-// command they run (path check, commands.commit, harness checks) so repos never see the harness.
-const harnessVariables = ["AGENT"];
+// Harness variables the omp runtime sets for its own commands, and the engine's environment
+// (lib/engine-run.ts). Rails strip them from every repo command they run (path check,
+// commands.commit, harness checks) so repos never see the harness.
+const harnessVariables = ["AGENT", "UV_PROJECT_ENVIRONMENT"];
 const ALIAS_DEPTH = 8;
 // github tool operations that push, open PRs or move local branches.
 const GITHUB_TOOL_WRITES = ["pr_create", "pr_push", "pr_checkout"];
@@ -207,14 +209,16 @@ type BashCall = { actions: GitAction[]; executables: string[] };
 const COMMIT_COMPANIONS = ["cd", "pushd", "popd", "true"];
 const READ_ONLY_GIT = /^git (?:status|diff|log|show|rev-parse)\b/;
 // The harness checks: guardrails run from the harness's own engine project (never installed
-// into the repo), over the whole repo, with the repo's .agentrails/config.json as config. Rails
+// into the repo), over the staged diff, with the repo's .agentrails/config.json as config. Rails
 // append `--repo <worktree>`; the engine finds the main checkout's config itself.
 const guardrailsProject = join(import.meta.dir, "engine");
-const defaultGuardrailsCommand = ["uv", "run", "--project", guardrailsProject, "guardrails", "check"];
-const harnessPathCommand = ["uv", "run", "--project", guardrailsProject, "guardrails", "path-check"];
-const defaultConfigCheckCommand = ["uv", "run", "--project", guardrailsProject, "guardrails", "config-check"];
+const defaultGuardrailsCommand = engineRun(guardrailsProject, ["guardrails", "check"]);
+const harnessPathCommand = engineRun(guardrailsProject, ["guardrails", "path-check"]);
+const defaultConfigCheckCommand = engineRun(guardrailsProject, ["guardrails", "config-check"]);
+// The code-index proposers embed definitions with the pinned model, so they run with the index extra.
+const defaultIndexCommand = engineRun(guardrailsProject, ["--quiet", "guardrails"], ["index"]);
 // The judgment registry (lib/rails_kernel.py) as the rails call it: questions, then record.
-const defaultDecideCommand = ["uv", "run", "--project", guardrailsProject, "python", join(import.meta.dir, "lib", "decide.py")];
+const defaultDecideCommand = engineRun(guardrailsProject, ["python", join(import.meta.dir, "lib", "decide.py")]);
 // The harness checks run only after commands.commit passed, so a harness-only finding can mean a repo
 // checker already enforces that step and the config has not given the step to it.
 // The plain doc the merge refusals cite by path.
@@ -579,6 +583,7 @@ type ScopeInput = Parameters<ReturnType<typeof sessionRails>["judged"]["scopeRea
 
 type AgentRailsOptions = {
 	configPath: string; configRoot: string; guardrailsCommand: string[]; guardrailsConfigCheckCommand: string[];
+	guardrailsIndexCommand: string[];
 	ompCommand: string[]; extensionDir: string; reviewsPath: string; obligationSources: ObligationSource[];
 	/** The decision store the rails ledger writes (lib/rails-ledger.ts); never a repository. */
 	storePath: string;
@@ -592,6 +597,7 @@ function defaultOptions(): AgentRailsOptions {
 		configRoot: defaultConfigRoot(),
 		guardrailsCommand: defaultGuardrailsCommand,
 		guardrailsConfigCheckCommand: defaultConfigCheckCommand,
+		guardrailsIndexCommand: defaultIndexCommand,
 		ompCommand: ["omp"],
 		extensionDir: import.meta.dir,
 		// The omp agent dir, by the same rule as the judgment call log; never a repository.
@@ -605,8 +611,8 @@ function defaultOptions(): AgentRailsOptions {
 
 export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRailsOptions> = {}): void {
 	const {
-		configPath, configRoot, guardrailsCommand, guardrailsConfigCheckCommand, ompCommand, extensionDir, reviewsPath, obligationSources,
-		decideCommand, judge, storePath,
+		configPath, configRoot, guardrailsCommand, guardrailsConfigCheckCommand, guardrailsIndexCommand, ompCommand, extensionDir,
+		reviewsPath, obligationSources, decideCommand, judge, storePath,
 	}: AgentRailsOptions = { ...defaultOptions(), ...options };
 	// A ledger row's repository at cwd; one that cannot be resolved (no origin) is recorded as null.
 	const ledger = new RailsLedger(storePath, async cwd => {
@@ -658,7 +664,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			return pr !== undefined && "head" in pr && pr.state === "OPEN";
 		},
 		repoRun: (argv, cwd, timeout) => repoExec(pi, argv, cwd, timeout),
-		checks: { config: guardrailsConfigCheckCommand, check: guardrailsCommand },
+		checks: { config: guardrailsConfigCheckCommand, check: guardrailsCommand, index: guardrailsIndexCommand },
 		loadError: () => loadError,
 	});
 	// The owner's surface for the repo config: /agentrails, the agentrails_config tool and the $approve/$revoke lines.

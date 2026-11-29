@@ -1448,7 +1448,7 @@ class StructureProposalTests(unittest.TestCase):
             {
                 "id": "a.py::x<>b.py::y",
                 "language": "python",
-                "proposer_score": 0.2,
+                "proposer_score": 0.6,
                 "state": {"first": {"name": "x"}, "second": {"name": "y"}},
             }
         ]
@@ -1492,8 +1492,8 @@ class StructureProposalTests(unittest.TestCase):
                 "question": rails_kernel.PAIR_QUESTION,
                 "language": "python",
                 "mode": "enforced",
-                "score": 0.06,
-                "threshold": 0.051143,
+                "score": 0.18,
+                "threshold": 0.1704,
             }
         ]
         (row,) = self.rows()
@@ -1502,7 +1502,7 @@ class StructureProposalTests(unittest.TestCase):
             "pair",
             "pr",
         )
-        assert (row["proposer_score"], row["combined_score"]) == (0.2, 0.06)
+        assert (row["proposer_score"], row["combined_score"]) == (0.6, 0.18)
         assert row["probability"] == pytest.approx(0.3)
 
     def test_a_pair_answered_in_one_order_only_is_logged_as_an_error_not_an_outcome(
@@ -1552,6 +1552,12 @@ class StructureProposalTests(unittest.TestCase):
         )
         assert list(first[1]["kind"]["criteria"]) == criteria
         assert list(second[1]["kind"]["criteria"]) == list(reversed(criteria))
+        assert first[0]["pkg/dash.py##o1"] == {"file": {}, "package": {}}
+        assert second[0]["pkg/dash.py##o2"] == {
+            "file": {},
+            "package": {},
+            "option_order": "reversed",
+        }
         assert self.result["findings"][0]["score"] == 0.8
         assert self.result["findings"][0]["mode"] == "shadow"
         (row,) = self.rows()
@@ -1627,6 +1633,38 @@ class StructureProposalTests(unittest.TestCase):
         ):
             rails_kernel._name_pairs(Path("."), "b" * 40, "h" * 40, ("go",))
 
+    def test_an_index_proposer_runs_in_the_engine_environment_outside_the_extension(
+        self,
+    ) -> None:
+        found = {
+            "candidates": [
+                {
+                    "path": "a.py",
+                    "language": "python",
+                    "state": {"file": {}, "folders": {}},
+                }
+            ]
+        }
+        patched, commands = self.proposals(json.dumps(found))
+        with patched:
+            assert (
+                rails_kernel._home_candidates(
+                    Path("."), "b" * 40, "h" * 40, ("python",)
+                )
+                == found["candidates"]
+            )
+        (command,) = commands
+        root = rails_kernel._harness_root()
+        environment = root / rails_kernel.ENGINE_ENVIRONMENT
+        assert command[:2] == ["env", f"UV_PROJECT_ENVIRONMENT={environment}"]
+        assert not environment.is_relative_to(root / "agent/extensions/agent-rails")
+        project = command.index("--project")
+        assert command[project + 1 : project + 4] == [
+            str(root / rails_kernel.ENGINE_PATH),
+            "--extra",
+            "index",
+        ]
+
     def test_a_failed_proposer_is_a_kernel_error(self) -> None:
         patched, _ = self.proposals("boom", ok=False)
         with (
@@ -1670,7 +1708,7 @@ class StructureProposalTests(unittest.TestCase):
             {
                 "id": f"a.{suffix}::x<>b.{suffix}::y",
                 "language": language,
-                "proposer_score": 0.2,
+                "proposer_score": 0.4,
                 "state": {"first": {"name": "x"}, "second": {"name": "y"}},
             }
             for language, suffix in (("python", "py"), ("typescript", "ts"))
@@ -1690,10 +1728,20 @@ class StructureProposalTests(unittest.TestCase):
             for item in self.result["findings"]
         }
         assert findings == {
-            ("python", rails_kernel.PAIR_QUESTION): ("enforced", 0.051143),
+            ("python", rails_kernel.PAIR_QUESTION): ("enforced", 0.1704),
             ("typescript", rails_kernel.PAIR_QUESTION): ("enforced", 0.0732),
             ("go", rails_kernel.KIND_QUESTION): ("shadow", 0.4),
         }
+        python_pairs, typescript_pairs = (
+            asked[1][rails_kernel.PAIR_QUESTION]
+            for asked in self.asked
+            if asked != "closed" and rails_kernel.PAIR_QUESTION in asked[1]
+        )
+        assert python_pairs == self.judgment.question(
+            rails_kernel.PAIR_QUESTION, "python"
+        )
+        assert typescript_pairs == self.judgment.questions[rails_kernel.PAIR_QUESTION]
+        assert python_pairs != typescript_pairs
         go_question = self.asked[-2][1]["own_capability"]
         assert go_question == self.judgment.question(rails_kernel.KIND_QUESTION, "go")
         assert "In Go a folder is one package" in go_question["instructions"]

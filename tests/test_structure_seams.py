@@ -527,7 +527,7 @@ class CheckerCliTests(CheckerCase):
         self.write_repo_config()
         code, out = self.run_cli("check", "src")
         assert code == 1
-        assert "check takes no paths or options" in out
+        assert "check takes no paths and only --all" in out
 
     def test_check_leaves_out_the_steps_the_repo_checkers_own(self) -> None:
         from guardrails.commands.check import whole_repo

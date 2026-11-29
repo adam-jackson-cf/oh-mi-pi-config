@@ -1029,15 +1029,23 @@ class ConfigGateTests(RepositoryCase):
         probe = [
             sys.executable,
             "-c",
-            "import os; print(repr(os.environ.get('AGENT')), os.environ.get('KEEP'))",
+            "import os; print(repr(os.environ.get('AGENT')), "
+            "repr(os.environ.get('UV_PROJECT_ENVIRONMENT')), os.environ.get('KEEP'))",
         ]
-        with patch.dict(os.environ, {"AGENT": "1", "KEEP": "kept"}):
+        with patch.dict(
+            os.environ,
+            {
+                "AGENT": "1",
+                "UV_PROJECT_ENVIRONMENT": "/harness/.venv-engine",
+                "KEEP": "kept",
+            },
+        ):
             ok, out = rails_kernel.run_check(probe, self.repo)
             assert os.environ["AGENT"] == "1", (
                 "the harness's own environment is unchanged"
             )
         assert ok
-        assert out.strip() == "None kept"
+        assert out.strip() == "None None kept"
 
     def test_run_check_stdout_only_preserves_failure_diagnostics(self) -> None:
         for code in (0, 1):
@@ -2124,7 +2132,7 @@ class StructureReviewTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_finding_at_the_threshold_sets_persisted_merge_halt(self) -> None:
         self.kinds, self.consumers = [], []
-        self.pairs[0]["proposer_score"] = 0.051143
+        self.pairs[0]["proposer_score"] = 0.1704
         result = await self.review(score=1.0)
         assert (result["halt"], result["status"]) == (True, "blocked")
         assert {
@@ -2132,8 +2140,8 @@ class StructureReviewTests(unittest.IsolatedAsyncioTestCase):
             "question": rails_kernel.PAIR_QUESTION,
             "language": "python",
             "mode": "enforced",
-            "score": 0.051143,
-            "threshold": 0.051143,
+            "score": 0.1704,
+            "threshold": 0.1704,
         } in result["findings"]
         below = await self.review(score=0.99)
         assert not below["halt"]

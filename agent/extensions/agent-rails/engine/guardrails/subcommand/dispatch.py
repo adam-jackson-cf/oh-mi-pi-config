@@ -25,8 +25,9 @@ class Subcommand:
 SUBCOMMANDS: dict[str, Subcommand] = {
     "check": Subcommand(
         ("guardrails.commands.check.whole_repo",),
-        "the harness commit checks: whole-repo steps, then CODE.* and the TEST diff rules "
-        "over the staged changes (any finding blocks)",
+        "the harness commit checks over the staged diff: the steps judge every added, "
+        "modified or renamed file whole, then CODE.* and the TEST diff rules (any finding "
+        "blocks); --all scans the whole repository on the owner's request",
     ),
     "init": Subcommand(
         ("guardrails.commands.init.command",),
@@ -67,6 +68,26 @@ SUBCOMMANDS: dict[str, Subcommand] = {
     "consumer-candidates": Subcommand(
         ("guardrails.commands.structure_naming.consumer_candidates",),
         "structure-naming consumer-file candidates JSON for --base SHA --head SHA",
+        prints_data=True,
+    ),
+    "duplication-candidates": Subcommand(
+        ("guardrails.commands.duplication.candidates",),
+        "code-duplication pair candidates JSON for an edit (--event edit --path P "
+        "--content-file F) or a range (--base SHA --head SHA); needs --extra index",
+        needs_config=False,
+        prints_data=True,
+    ),
+    "home-folder-candidates": Subcommand(
+        ("guardrails.commands.structure_naming.home_folder_candidates",),
+        "structure-naming home-folder file candidates JSON for --base SHA --head SHA; "
+        "needs --extra index",
+        needs_config=False,
+        prints_data=True,
+    ),
+    "code-index": Subcommand(
+        ("guardrails.commands.code_index.command",),
+        "install-model (deploy) or warm (onboarding) the code index; needs --extra index",
+        needs_config=False,
         prints_data=True,
     ),
     "naming": Subcommand(

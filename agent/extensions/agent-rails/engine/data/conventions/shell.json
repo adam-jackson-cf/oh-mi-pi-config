@@ -43,5 +43,6 @@
     "line": ["#"],
     "word_delimiters": " \t\n;&|()<>",
     "quotes": ["\"", "'", "`"]
-  }
+  },
+  "entry_points": { "files": [], "source": null }
 }

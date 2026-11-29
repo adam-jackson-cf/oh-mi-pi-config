@@ -10,7 +10,8 @@ import { registerOwnerSurface } from "../agent/extensions/agent-rails/lib/onboar
 import { applyOwnerLine, isOwnerLine, parseOwnerLine } from "../agent/extensions/agent-rails/lib/owner-approvals.ts";
 
 const ENGINE = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
-const CHECK = ["uv", "run", "--project", ENGINE, "guardrails", "config-check"];
+// The engine runs in the checkout's .venv-engine, outside the extension's source folders.
+const CHECK = ["env", `UV_PROJECT_ENVIRONMENT=${resolve(ENGINE, "../../../../.venv-engine")}`, "uv", "run", "--project", ENGINE, "guardrails", "config-check"];
 const FIXTURE = resolve(import.meta.dir, "fixtures/agentrails/valid/minimal.json");
 const TIMEOUT_MS = 120_000;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;

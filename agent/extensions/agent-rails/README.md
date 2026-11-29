@@ -31,8 +31,8 @@ $revoke approval <kind> <target>
 After changing the config of a repository whose CI runner is `ci-gate`, run
 `/agentrails export <file>`, then `ci_gate.py config-import <file>` on the NUC.
 
-Run the engine with `uv run --project engine guardrails --help`; each subcommand has its own
-`--help`.
+Run the engine with `UV_PROJECT_ENVIRONMENT=<checkout>/.venv-engine uv run --project engine
+guardrails --help`, as the rails do (`lib/engine-run.ts`); each subcommand has its own `--help`.
 
 ## Limits
 

@@ -142,5 +142,6 @@
   "comment_syntax": {
     "line": ["//"],
     "block": [["/*", "*/"]]
-  }
+  },
+  "entry_points": { "files": [], "source": null }
 }

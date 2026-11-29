@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { afterAll, beforeAll, describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
+import { engineEnvironment, engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
 import { ensureExcluded, OriginError, repoSlug, unresolvedText, type ExecApi } from "../agent/extensions/agent-rails/lib/git-paths.ts";
 import { CONFIG_EXCLUDE, configPathFor, QUESTIONNAIRE_VERSION, resolveConfig, type ConfigState } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 
@@ -16,13 +17,13 @@ const TIMEOUT_MS = 30_000;
 const execFailure = z.object({ code: z.number().optional(), killed: z.boolean().optional() });
 const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe", encoding: "utf8" });
 
-// The real exec, counting engine runs: every uv call is a config-check.
+// The real exec, counting engine runs: every engine call is a config-check.
 function realExec(): ExecApi & { engineRuns: () => number } {
 	let runs = 0;
 	return {
 		engineRuns: () => runs,
 		exec(command: string, args: string[], options?: { cwd?: string; timeout?: number }) {
-			if (command === "uv") runs++;
+			if (command === "env" && args[1] === "uv") runs++;
 			return new Promise(done => {
 				execFile(command, args, { cwd: options?.cwd, timeout: options?.timeout, encoding: "utf8" }, (error, stdout, stderr) => {
 					const failure = error === null ? { code: 0 } : execFailure.parse(error);
@@ -111,6 +112,17 @@ describe("repo config from a real repository", () => {
 		]);
 	}, TIMEOUT_MS);
 
+	test("the engine runs in the checkout's .venv-engine, outside the extension's source folders", async () => {
+		// Content no other test places, so the verdict cache never answers for it.
+		place(`${fixture("valid", "minimal.json")}\n\n`);
+		assert.equal((await resolveConfig(realExec(), ENGINE, repos.main)).kind, "ok");
+		unlinkSync(repos.config);
+		const environment = engineEnvironment(ENGINE);
+		assert.equal(environment, resolve(ENGINE, "../../../../.venv-engine"));
+		assert.ok(relative(resolve(ENGINE, ".."), environment).startsWith(".."), "the environment is outside the extension");
+		assert.ok(existsSync(join(environment, "pyvenv.cfg")), "uv ran the engine in that environment");
+	}, TIMEOUT_MS);
+
 	test("the engine runs once per content: an edit reruns it, a deleted file is missing and drops the cache", async () => {
 		const pi = realExec();
 		const text = fixture("valid", "minimal.json");
@@ -133,7 +145,8 @@ describe("repo config from a real repository", () => {
 
 // The engine's own reading of a directory, for parity with resolveConfig's git-only cases.
 async function engineKind(cwd: string): Promise<string> {
-	const result = await realExec().exec("uv", ["run", "--project", ENGINE, "guardrails", "config-check", "--repo", cwd], { cwd: repos.temp });
+	const [command = "env", ...args] = engineRun(ENGINE, ["guardrails", "config-check", "--repo", cwd]);
+	const result = await realExec().exec(command, args, { cwd: repos.temp });
 	const outcome: { kind: string } = JSON.parse(result.stdout.trim());
 	return outcome.kind;
 }

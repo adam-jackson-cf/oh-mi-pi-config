@@ -28,10 +28,15 @@ safely and stays versioned.
     `mode` from the moment it ships: enforced acts on the decision, shadow logs it for review.
     A single cutoff is yes at score >= `threshold`, else no, and a band sends its middle to its
     fallback judge; use the cost-rule default, under override or in shadow, until a threshold is tuned.
-  - Read a probability as a confidence only after a [calibration check](calibration-check.md).
-  - Choice and Score confidence is distribution concentration, not correctness or permission to act.
-    Below its threshold, code takes the Choice or Score fallback agreed at framing instead of the
-    top option or grade.
+  - Read a probability as a likelihood only after a [calibration check](calibration-check.md).
+  - Gate on the probability of what code acts on: a Noul's value; a Choice's probability for the
+    acted-on option, read only when its `any_fits` Noul passes; a Score's summed probability of
+    the levels that trigger the action.
+  - `confidence` is distribution concentration, not correctness or permission to act. Never gate
+    a Choice on it: it restates the top probability and shifts with the option count. For a
+    Score, use it only as a clarity check before routing on position, tuned as its own gate.
+  - Below a gate's threshold, code takes the fallback agreed at framing instead of the top option
+    or grade.
   - A Noul near 0.5 means yes and no are similarly likely, not medium intensity.
   - Low confidence on a harmless, non-gating preference choice can mean several acceptable options.
   - Ignore uncertainty on unused branches; typed output guarantees the interface, not the truth.
