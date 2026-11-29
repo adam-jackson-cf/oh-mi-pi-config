@@ -2,7 +2,7 @@ editTools: [write, edit, ast_edit]
 # The Git and GitHub writes the rails check, applied to parsed command positions after env
 # assignments and git global options, in every repository. Quoted echo/rg arguments are not
 # commands and do not trigger this check. The listed commands: commit, push, merge, rebase, reset,
-# cherry-pick, revert, am, pull, update-ref, clean, restore, filter-branch, replace, tag creation,
+# cherry-pick, revert, am, pull, update-ref, clean, restore, filter-branch, filter-repo, replace, tag creation,
 # branch delete/force/move/copy, stash drop/clear/pop, fetch into a local ref, worktree add/remove,
 # branch creation, gh pr writes, gh release/repo/workflow/issue/run/label/secret/variable/ruleset/
 # gist/cache writes and gh api writes. git config alias writes are refused; core.hooksPath may be

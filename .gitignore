@@ -49,8 +49,6 @@ tools/oxlint/*
 !tools/oxlint/anti-slop/
 !tools/oxlint/anti-slop/**
 
-!docs/
-!docs/**
 !agent/
 agent/*
 !agent/AGENTS.md

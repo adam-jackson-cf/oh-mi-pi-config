@@ -26,7 +26,7 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
     single-purpose tool whose every module serves the same job; or the kind folder's own
     infrastructure, such as a base class or registry that the other files in that folder build on.
   - The council's guide for the labelled files is
-    [questions/technical_kind_grouping@a856af7e3d083f02f854ab8dab200709d9cc2124a8fa21ab7c420324c2c594db.md](questions/technical_kind_grouping@a856af7e3d083f02f854ab8dab200709d9cc2124a8fa21ab7c420324c2c594db.md).
+    [questions/technical_kind_grouping@6449411edeeb941f1dd2cdbe0d16204f85a82b349f55d51be43549747b58f079.md](questions/technical_kind_grouping@6449411edeeb941f1dd2cdbe0d16204f85a82b349f55d51be43549747b58f079.md).
 - N1 `same_thing` (one name per concept, asked per name pair in both orders):
   - Yes: Both names denote one thing in this repository: every use of one could be renamed to the
     other without changing meaning, and no owner, contract, mechanism, unit or third-party API sets
@@ -39,7 +39,7 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
     and `Charge`), rows and cols, equal values with different roles (`timeout_seconds = 30` and
     `max_retries = 30`), or one name is a third-party API name the code must match.
   - The council's guide for the labelled pairs is
-    [questions/same_thing@58135b4af5078201bee9ca6e4699458f3401e74c7d3b560cdfa3416e3a96c237.md](questions/same_thing@58135b4af5078201bee9ca6e4699458f3401e74c7d3b560cdfa3416e3a96c237.md).
+    [questions/same_thing@cd4f40f4f58e59575c30685ca0682acad516afb74f9323a782fb3a8c74951c31.md](questions/same_thing@cd4f40f4f58e59575c30685ca0682acad516afb74f9323a782fb3a8c74951c31.md).
 
 - C1 `consumer_placement` (one code-proposed runnable file, asked as the `kind` Choice in two
   option orders; a finding is mean P(`finished_tool`) at or above the threshold):
@@ -55,7 +55,7 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
 - `library`: Code other code is meant to import: classes and functions that callers use, with at
     most a small demo or self-check under a main guard.
   - The council's guide for the labelled files is
-    [questions/consumer_placement@b85c890c3a97490cc4553a1d3d28222d4b874ed98bf8292b223c8655dfdb2cdb.md](questions/consumer_placement@b85c890c3a97490cc4553a1d3d28222d4b874ed98bf8292b223c8655dfdb2cdb.md).
+    [questions/consumer_placement@968ef7db713cf92e666b54e937c5e5fbfec3e017726cde498dfa646f7ad7d875.md](questions/consumer_placement@968ef7db713cf92e666b54e937c5e5fbfec3e017726cde498dfa646f7ad7d875.md).
 
 ## Shared rules
 
