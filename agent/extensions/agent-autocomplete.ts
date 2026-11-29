@@ -9,7 +9,7 @@ import {
 	type InputEventResult,
 	type SessionStartEvent,
 } from "@oh-my-pi/pi-coding-agent";
-import type { AutocompleteItem, AutocompleteProvider } from "@oh-my-pi/pi-tui";
+import type { AutocompleteItem, AutocompleteProvider } from "@oh-my-pi/pi-coding-agent/autocomplete/autocomplete";
 
 
 type AgentDefinition = {
@@ -115,12 +115,12 @@ function wrapAutocompleteProvider(
 	getAgents: () => AgentDefinition[],
 ): AutocompleteProvider {
 	const wrapped: AutocompleteProvider = {
-		async getSuggestions(lines, cursorLine, cursorCol, signal) {
+		async getSuggestions(lines, cursorLine, cursorCol, signal, onPartial) {
 			const token = getAgentToken(lines, cursorLine, cursorCol);
 			if (token) {
 				return getAgentSuggestions(getAgents(), token.prefix);
 			}
-			return current.getSuggestions(lines, cursorLine, cursorCol, signal);
+			return current.getSuggestions(lines, cursorLine, cursorCol, signal, onPartial);
 		},
 		applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
 			if (!item.value.startsWith(AGENT_NAMESPACE)) {
