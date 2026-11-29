@@ -310,7 +310,7 @@ describe("review on restart", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("extension-impact judges a Git revision pair: no stores it silently, yes and escalate keep the review task", async () => {
+	test("extension-impact judges a Git revision pair in shadow: every outcome keeps the review task and is logged", async () => {
 		const configDir = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-impact-")));
 		const extension = join(configDir, "agent/extensions/agent-rails");
 		const h = harness({ configRoot: configDir, registry: "banded", extra: { extensionDir: extension } });
@@ -332,9 +332,10 @@ describe("review on restart", () => {
 			change("refactor: rename an internal helper");
 			h.setSession("no-impact");
 			await h.emit("session_start");
-			assert.ok(!messageText(await prompt(h, "work")).includes("First task"), "a no outcome needs no review");
-			assert.ok(h.notes.some(note => note.includes("extension-impact/impact no") && note.includes("no review task; revision stored")),
-				`a no outcome is shown to the owner: ${h.notes.join("; ")}`);
+			const shadowed = messageText(await prompt(h, "work"));
+			assert.ok(shadowed.includes("First task") && shadowed.includes("Extension impact: extension-impact/impact no"),
+				`a shadow no keeps the review task: ${shadowed}`);
+			await h.tool("agentrails", { acknowledge: true });
 			assert.equal(reviews(h)["owner/repo"], `git:${git("rev-parse", "HEAD").toString().trim()}`);
 			assert.equal(await commit(h), undefined);
 			const judged = z.object({ config: z.record(z.string(), z.unknown()),
