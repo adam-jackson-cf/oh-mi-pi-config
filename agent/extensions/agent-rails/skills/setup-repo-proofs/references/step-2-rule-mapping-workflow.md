@@ -38,7 +38,9 @@ Translate every catalogue rule into an exact target-stack enforcement obligation
      The fix is a repo change in the repo's own style, with its own tests, that adds the rules, deletes the baseline or wires the checker
      in; formerly baselined findings become that control's findings, fixed at Step 6 for the approved scope (principle 5).
      A commit-time checker that judges untracked or unstaged files is a `grow` fix to read the index, and its tests that assert the
-     opposite are rewritten to prove it. Once the change merges, the control is `keep`.
+     opposite are rewritten to prove it. A tool that discovers files on disk (mypy package mode, pytest `testpaths`) is a `grow` fix
+     whose check entrypoint passes it the index-listed files ([gate wiring](gate-wiring.md) "Scope and diff base"); one that cannot take
+     a file list is an action 12 design conflict with a recommended change, never kept silently. Once the change merges, it is `keep`.
    - `add`: the repo has no capability for the rules yet. Add a native tool config or a repo checker, with positive and negative fixtures.
    A control Step 1 marked `agent-made` is `keep` or `grow` unless the owner chooses to remove it at action 12;
    removal deletes that control and makes its rules `add`. Recommend `grow` for an `agent-made` control an enforcement point runs
@@ -54,8 +56,11 @@ Translate every catalogue rule into an exact target-stack enforcement obligation
     exemption for them; scope a checker that reaches third-party code to owned files; move third-party imports and upstream workarounds
     into the owned adapter, citing the upstream issue; make tests replace the owned interface.
 11. Order the build list: the skeleton (`proofs.toml`, the validator, the hook entry, the CI validator job), then each `add` and `grow`
-    control in dependency order. A rule whose control this run does not build is `blocked: not built`: setup then ends `incomplete` and a
-    rerun resumes at Step 3. Record deviations as unresolved decisions, not passes. Reuse existing ownership, naming and runner policies.
+    control in dependency order. Build every rule with a shipped implementation for the stack: a tool row of a family that applies, a
+    catalogue `reference` script or a [Go implementations](../assets/implementations/go.md) checker for the target's language. A rule
+    may stay unbuilt only when none exists for the stack and building one exceeds this run; it is `blocked: not built` with that reason,
+    listed at action 12, setup then ends `incomplete` and a rerun resumes at Step 3. Record deviations as unresolved decisions, not
+    passes. Reuse existing ownership, naming and runner policies.
     Write the per-control outcome, rules, language, evidence, value homes and build order to `state.json` `map` and run `run_state.py check`.
 12. Before Step 3 builds anything, present the verification design in one message, each item with its recommendation:
     1. the check entrypoint and each control's implementation language;
@@ -67,7 +72,8 @@ Translate every catalogue rule into an exact target-stack enforcement obligation
        that needs a new checker; counts are evidence only, and which fixes land is decided at Step 5;
     6. each existing gate behaviour that conflicts with a skill rule (for example a commit-time check that judges untracked files),
        with the recommended `grow` change;
-    7. every pending decision that changes what Step 3 builds (a rule scope wider than its contract, a fix class).
+    7. every pending decision that changes what Step 3 builds (a rule scope wider than its contract, a fix class);
+    8. each rule left `blocked: not built`, with its reason, so "Accept" covers it.
 
     Ask exactly: "Accept this verification design, or revise it?" **STOP** until the owner replies. "Accept" approves every
     recommendation shown; a revision updates `map` and the design is shown again. Record each answer in `state.json` `decisions`.

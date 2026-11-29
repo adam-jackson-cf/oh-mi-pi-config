@@ -9,12 +9,16 @@ Build complete, runnable target-stack controls and prove each with canaries outs
 1. Work in a temporary clone of the target under the candidate root. Reuse target tools only where their pinned version and
    configuration express the catalogue semantics; otherwise prepare a pinned tool or parser-based checker in the candidate tree.
    Never overwrite established values or invent approvals. Build in the Step 2 order, the skeleton first, and commit each control as
-   its own commit. Before work splits across agents or clones, settle the shared contract by committing a stub checker at the checker
-   home through the clone's full existing gate, so the repo's own rules for new files (the Step 1 baseline list) are known; name the
-   helper modules a checker may import. Join parallel work by rebase, rerunning the hook on every commit, never by cherry-pick outside it.
-   Check every proposed move against the candidate rules before recommending it. Commit candidate work through the candidate
-   hook once it is installed in the clone and the clone passes it, before that through the clone's existing hook, never with hooks disabled
-   ([design principles](design-principles.md), principle 4).
+   its own commit when its check-only run over the unfixed clone finds nothing. Scope stays `whole` and fixes wait for Step 6, so a
+   control with findings cannot pass the hook: never commit it, add fixes or loosen it. Keep its files uncommitted in its own linked
+   worktree of the clone, prove its canaries and unit tests there through the check entrypoint with fixture paths, and leave its
+   findings for Step 4 to measure; Step 6 commits it in its unit with its fixes. Before work splits across agents or clones, settle
+   the shared contract by committing a stub checker at the checker home through the clone's full existing gate, so the repo's own
+   rules for new files (the Step 1 baseline list) are known; name the helper modules a checker may import. Join parallel work by
+   rebase, rerunning the hook on every commit, never by cherry-pick outside it. Check every proposed move against the candidate
+   rules before recommending it. Commit candidate work through the candidate hook once it is installed in the clone and the clone
+   passes it, before that through the clone's existing hook, never with hooks disabled ([design principles](design-principles.md),
+   principle 4).
 2. Propose native tool configs per [tooling families](tooling-families.md) into `<candidate root>/proposed`.
 3. Write each checker in the implementation language Step 2 recorded, adapting the reference for that language
    ([Python](../assets/implementations/python.md), [Go](../assets/implementations/go.md)); another language maps
@@ -63,6 +67,7 @@ Build complete, runnable target-stack controls and prove each with canaries outs
 
 ## Done when
 
-- Every applicable ID has a runnable candidate and positive/negative proof inputs, or is `blocked: not built`.
+- Every applicable ID has a runnable candidate and positive/negative proof inputs, or is `blocked: not built` as accepted at Step 2.
+- Each committed control has zero findings in the clone; each control with findings is proven in its own worktree, uncommitted.
 - All candidates, proposals and the draft `proofs.toml` stay under the candidate root; the clone holds no edit to target code beyond the
   controls; the only target changes are `.proofs/` and its exclude entry.
