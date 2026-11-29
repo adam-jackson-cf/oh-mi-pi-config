@@ -43,10 +43,11 @@ before changing the target.
    - `hold`: built and proven, landing once its fixes are ready; meanwhile its rules are `blocked`.
    A rule whose contract states its own whole-repository scope (the dependency audit) is `land` or `hold`, never narrowed.
    One unit's fixes can change another's narrowed scope (shfmt reformatting every script puts every script in ShellCheck's
-   `changed` set): in landing order, apply each earlier unit's planned fixes of every class on a scratch branch of the clone (a
-   `behaviour` or `refactor` fix drafted there as planned), rerun the action 2 `changed` lists and each later control's narrowed run
-   there, and set its landing state from that rerun. A fix that cannot be drafted makes each later control whose gated files it
-   would add, rename or edit `unknown` in its estimate and `hold` in its landing state. Report each such interaction with the units, paths and finding counts it changed.
+   `changed` set): in landing order, apply the fixes each earlier unit lands with on a scratch branch of the clone (every planned
+   fix class, a `behaviour` or `refactor` fix drafted there as planned; none for a `hold` unit, and not a `land narrowed` unit's
+   follow-on fixes), rerun the action 2 `changed` lists and each later control's narrowed run there, and set its landing state from
+   that rerun. A fix to be landed that cannot be drafted makes each later control whose gated files it would add, rename or edit
+   `unknown` in its estimate and `hold` in its landing state. Report each such interaction with the units, paths and finding counts it changed.
    When the recommended scope differs from the Step 0 draft, update the `scope` decision before Step 5.
 7. Rerun the Step 3 structure-only validator command (exit 0 prints `proofs STRUCTURE_ONLY`; exit 1 lists every
    missing rule, unbound claim and malformed entry). Report its output as planning evidence, never as proof.
