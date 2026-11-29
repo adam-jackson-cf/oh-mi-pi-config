@@ -25,7 +25,7 @@ if os.environ.get("COVERAGE_FILE"):
     entry.append("COVERAGE_FILE=" + os.environ["COVERAGE_FILE"])
 if os.environ.get("NODE_V8_COVERAGE"):
     entry.append("NODE_V8_COVERAGE=" + os.environ["NODE_V8_COVERAGE"])
-if "audit" in sys.argv or "pip-audit" in sys.argv:
+if "audit" in sys.argv or "pip-audit" in sys.argv or any("govulncheck" in arg for arg in sys.argv):
     entry.append("cwd=" + os.getcwd())
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(entry) + "\\n")
@@ -262,6 +262,7 @@ def test_dependency_audit_audits_every_discovered_lock_where_it_lives(
         "uv.lock",
         "engine/uv.lock",
         "engine/requirements-pytest.lock",
+        "tools/checks/go.sum",
         "tests/fixtures/frozen/bun.lock",
     )
     code, output, calls = run(root, env, "scripts/audit-dependencies.sh")
@@ -297,6 +298,13 @@ def test_dependency_audit_audits_every_discovered_lock_where_it_lives(
             "--progress-spinner",
             "off",
             f"cwd={real}",
+        ],
+        [
+            "go",
+            "run",
+            "golang.org/x/vuln/cmd/govulncheck@v1.10.0",
+            "./...",
+            f"cwd={real / 'tools' / 'checks'}",
         ],
     ])
     assert "Dependency audit passed." in output

@@ -14,6 +14,9 @@ applies the approved plan and verifies it in the repository.
   `merge` puts missing rules into the agent instruction files that already hold rules on each topic; `full` makes the
   installed runbooks the authority. `merge` is recommended when an instruction file already states testing rules.
   Human documentation such as READMEs and docs folders is read and routed to, never edited.
+- **After setup-repo-proofs.** In a repository that uses it, run this skill after setup finishes: rules a `proofs.toml` claim
+  enforces are not installed (the check is the authority), and a contradiction whose fix needs a gate change is a
+  mechanism gap: a follow-up for the owner.
 - **Existing homes win.** Every object goes where an instruction file says such objects go, else where similar objects
   already live, and only then to the skill's default. Conflicts between the repository's rules and the approach are
   listed with both sides for the owner to decide.
@@ -22,7 +25,7 @@ applies the approved plan and verifies it in the repository.
   repository sections or to runbooks in its `references/` folder (writing tests, boundary tests, flaky tests,
   suite maintenance, property tests, golden files). Agents load only the runbook their task needs.
 - **Runs only what it installs.** Each command the installed text states runs once in place. The full suite baseline runs
-  only when the plan can change code, so the applied changes are compared against it.
+  under `merge`, `full` or breadth `exemplars`, so the applied changes are compared against it.
 - **Guidance, not enforcement.** The skill installs no hooks, CI jobs or checkers, and never changes what an existing gate runs.
 - **Migration is opt-in.** Breadth `none` changes no existing test and lists migration candidates as follow-up tasks;
   `exemplars` migrates at most three representative tests.

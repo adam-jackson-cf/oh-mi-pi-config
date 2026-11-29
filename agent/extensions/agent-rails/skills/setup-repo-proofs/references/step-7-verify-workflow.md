@@ -6,13 +6,11 @@ Prove that no applicable rule is merely named, skipped or disconnected from exec
 
 ## Required actions
 
-1. Run `python3 <skill>/scripts/validate_rule_coverage.py --root <worktree> --catalog <skill>/assets/guardrail-rules.json
-   --live-host-query`. Expect exit 0 printing `proofs PASS` or `proofs PASS_WITH_APPROVED_EXCLUSIONS`. It rejects a catalogue rule
-   with no claim or more than one, an excluded `always` rule, a claim lacking the hook, CI, later or host point its evidence kind needs,
-   unknown patterns or keys, an invalid scope, unapproved or unevidenced exclusions, missing control paths, enforcement points whose
-   file lacks the `ref`, failed canaries or hook-installation checks, a host query naming another repository, and host protection
-   missing any claim's CI status or the validator status. `--structure-only` is planning evidence, never final proof.
-   Run the repo's shipped copy with `--root .` (no catalogue) the same way.
+1. Run `python3 <skill>/scripts/validate_rule_coverage.py --root <worktree> --catalog <skill>/assets/guardrail-rules.json --live-host-query`. Expect exit 0
+   printing `proofs PASS` or `proofs PASS_WITH_APPROVED_EXCLUSIONS`. On exit 1, report each error naming a rule ID Step 5 recorded as `blocked` (left
+   unenforced by the chosen tier, not built, or held) as a blocker; fix every other error and rerun. Run the shipped validator with `--root` naming the
+   repo root (no catalogue) the same way, and its conformance run (`python3 <skill>/scripts/check_validator_conformance.py -- <shipped validator command>`,
+   expect exit 0).
 2. Run positive and negative canaries for every applicable `local_ci`, `git_hook` and `later_job` ID. For `STRUCT.dependency-direction`, allow a legal
    edge and reject a reversed or unmapped edge. For `STRUCT.folder-placement`, accept an owned path and reject a misplaced or unmapped
    file. For `NAME.conventions`, accept valid path and symbol names and reject invalid ones. For `TEST.placement`, accept an owner/tier
@@ -21,32 +19,41 @@ Prove that no applicable rule is merely named, skipped or disconnected from exec
    and missing measurements fail. Prove machine selection against the approved limits; an unapproved machine reports timing and prompts
    for a baseline. For `TEST.growth.justified`, accept a new test with a descriptive behaviour name and reject a generic one with the
    rename-or-remove fix. For `TEST.duplicate-path`, accept distinct fingerprints and reject a duplicate, naming both tests.
-4. Prove `GATE.enforced` in an isolated checkout: the hook is installed, a compliant change permits the commit and a violating one
-   blocks it with the same status. Prove `GATE.parity` with the actual wiring: every point of a claim invokes the same entrypoint;
-   for parallel CI, the aggregate depends on every tier and fails on a failed, cancelled or skipped tier. Prove `GATE.self-check`:
-   the validator runs as its own CI job posting the `[validator]` status. Never test by pushing to a protected branch.
+4. Prove `GATE.enforced` in an isolated checkout: the hook is installed, a compliant change permits the commit and a violating one blocks it with the same
+   status. For every rule, whether it judges added lines, paths or whole files, a staged violation blocks and an unstaged or untracked one leaves a
+   clean staged commit unblocked.
+   Commit through the hook from a linked worktree and confirm refs, branches and Git config are unchanged afterwards. Prove every `GATE.parity`
+   and `GATE.self-check` contract field against the actual wiring. Never test by pushing to a protected branch.
 5. Test the `GIT.required-checks` claim with `--live-host-query` (credentials that can read branch protection): the query runs live
-   and names every required status. An unsupported setting needs an approved exclusion whose `host = true` command evidence shows the host's refusal.
-6. Verify tool selectors, limits, exceptions and pinned versions against [tooling families](tooling-families.md). Run focused checker tests,
-   the hook entrypoint, the CI entrypoint (or its tier jobs) and the validator. In an isolated canary environment, confirm that
-   disabling or corrupting a checker, or deleting its `ref` from a point file, makes the validator fail. Skipped, unavailable or
-   timed-out checks are not passes. Observe actual CI on the final approved commit when approved. Run the dependency audit through
-   its enforcement points; when it blocks, follow [dependency audit](dependency-audit.md) "Responding to findings" and never add an
-   exception yourself.
-7. For a `changed` or `paths` scope, confirm with `python3 <skill>/scripts/list_scope.py` that the gate covers exactly the approved scope,
-   and report the remaining whole-repository findings as open work, not as passes.
-8. Confirm `git status` shows no candidate, report or temporary output in the target, that `.proofs/` is excluded, and that nothing the
-   change added requires or names this skill, its scripts' skill paths or agent tooling: every shipped file runs from the repo alone.
-   Rerun the validator after repairs; compare final paths with the approved dry-run matrix. Confirm superseded contracts were removed
-   or record why nothing could be removed.
-9. Finish the run state ([run state](run-state.md)): no `pending` decision or placeholder remains, and every `blocked` decision is
-   reported as a blocker; delete `inventory`, `dry_run` and
-   `proposal`; keep the rest for the next run. Return the result format with rule IDs, scope, commands and results, change counts,
-   documentation changes, kept run state and blockers.
+   and names every required status. Handle a refusal per [host protection](host-protection.md).
+6. Run `python3 <skill>/scripts/propose_tool_configs.py --repo <worktree> --out <candidate root>/final [--exclude <glob> ...]` and expect its `proposed`
+   list empty (an entry under
+   an evidenced excluded path is not a finding) and every `unproposed` entry to be a looser value the owner approved at Step 5 (a `decisions` entry naming
+   it); fix any other entry; compare each kept config it cannot check ([tooling families](tooling-families.md)) with the catalogue rows, including pinned
+   versions. Run focused checker tests, the hook, each CI job's entrypoint call and the validator. Run the validator's canaries once more in a
+   fresh clone whose `PATH` holds only the system directories and the tools the repository's own setup installs. In an isolated canary environment, confirm
+   that disabling or corrupting a checker, or deleting its `ref` from a point file, makes the validator fail. Skipped, unavailable or timed-out checks are
+   not passes. Observe actual CI on the final approved commit when approved. Run the dependency audit through its enforcement points; when it blocks, follow
+   [dependency audit](dependency-audit.md) "Responding to findings" and never write an exception the owner has not approved.
+7. For a `changed` or `paths` scope, confirm with `python3 <skill>/scripts/list_scope.py` that each claim `[scope]` `claims` names gates
+   exactly the approved scope and every other claim the whole repository. Run each narrowed claim's checks over every file through the
+   check entrypoint and report its findings as open work, not as passes, counted in that control's unit `open_work`.
+8. Confirm `git status` shows no candidate, report or temporary output in the target and that `.proofs/` is excluded. With the change committed, run
+   `git -C <worktree> diff <base> HEAD -- . > <candidate root>/final.diff` (expect exit 0), with `<base>` the base ref, or the empty tree
+   `4b825dc642cb6eb9a060e54bf8d69288fbee4904` when there is none, then `grep -nE '^\+.*(setup-repo-proofs|\.proofs/|<skill>)'
+   <candidate root>/final.diff` with `<skill>` as its path (expect exit 1 and no lines): every shipped file runs from the repo alone.
+   When the structure guidance skill was installed, run its rendering checks ([agent guidance](agent-guidance.md)).
+   Rerun the validator after repairs; compare final paths with the approved dry-run matrix. Confirm superseded contracts were
+   removed or record why nothing could be removed.
+9. Run `python3 <skill>/scripts/run_state.py finish --repo <target>` (expect exit 0; on exit 1 resolve each `pending` decision or
+   placeholder it prints). It prints `complete`, or `incomplete` with each `blocked` decision, each unit not landed and each unit with
+   `open_work`. Return the result format with rule IDs, scope, commands and results, change counts, documentation changes,
+   the kept run state it prints and every `blocked` decision as a blocker.
 
 ## Done when
 
-- Every rule the approved tier enables is implemented, invoked and proven. The `--catalog` run fails only on the rules Step 5
-  recorded as left unenforced by that tier, each reported as a blocker, never as green.
+- Every rule the approved tier enables is implemented, invoked and proven; the `--catalog` run fails only on action 1's blockers, and its
+  missing-rule list equals the `blocked` decisions.
+- The result states `complete` or `incomplete` with every reason.
 - The validator passes with live host queries; hook, CI and validator points, parity, host protection and approved scope pass or have
   concrete blockers.

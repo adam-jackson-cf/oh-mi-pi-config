@@ -51,7 +51,7 @@ Supporting references: [suite-signals](references/suite-signals.md), [placement]
 ### Result Format
 
 - `Target and choice`: repository, stack, adoption option and migration breadth.
-- `Rule map`: per rule group, the stated, contradicted and missing rules and the practice verdict, with one line of evidence.
+- `Rule map`: per rule group, the enforced, stated, contradicted and missing rules and the practice verdict, with one line of evidence.
 - `Applied`: each applied row with its path and action, including pointers and the symlink.
 - `Not adopted`: declined rules, conflicts kept in the repository's favour and rejected rows, and a note that this skill
   installed no hook, CI job or checker.

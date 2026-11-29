@@ -1,16 +1,16 @@
-## Adoption options for {{repo_name}}
+## Conflicts in {{repo_name}}
+
+| # | Approach rule (runbook section) | Repository rule (path:line) | What adopting it changes | Default under merge | Default under full |
+|---|---|---|---|---|---|
+{{conflict_rows}}
+
+## Adoption options
 
 | Fact | pointer-only | merge | full |
 |---|---|---|---|
 {{option_rows}}
 
 Recommended: {{recommended_option}}, because {{recommendation_reason}}.
-
-## Conflicts
-
-| # | Approach rule (runbook section) | Repository rule (path:line) | Default under merge | Default under full |
-|---|---|---|---|---|
-{{conflict_rows}}
 
 ## Migration breadth
 
@@ -35,6 +35,6 @@ Recommended: {{recommended_option}}, because {{recommendation_reason}}.
 
 Follow-ups for the repository's owner; no option changes a command, collection setting or gate.
 
-| # | Tier or path | What selects it now | Gap |
+| # | Tier or path | What selects or gates it now | Gap |
 |---|---|---|---|
 {{mechanism_gap_rows}}

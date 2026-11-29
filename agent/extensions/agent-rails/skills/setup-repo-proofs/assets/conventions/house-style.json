@@ -1,5 +1,4 @@
 {
-  "version": 1,
   "banned_words": [
     "common",
     "compat",
@@ -38,7 +37,6 @@
     "standalone_allowed": true,
     "rule": "Never add a v<N> token to a name; versions live only as <name>/v<N> folders or files, and only for what must be reproduced or compared."
   },
-  "child_repeats_parent": "banned",
   "catalogue_plurals": [
     "agents",
     "assets",
@@ -92,31 +90,5 @@
       "utf8",
       "x509"
     ]
-  },
-  "sources": [
-    {
-      "source": "structure and naming guidance (references/structure-and-naming.md)",
-      "contributed": "banned words utils, helpers, manager, misc, common, new, old, legacy, compat, fallback; v<N> only as <name>/v<N>; child never repeats parent; plural only for catalogues (skills, references, commands, tests); snake_case Python, kebab-case asset ids; no version, date or ticket names"
-    },
-    {
-      "source": "structure and naming guidance (references/structure-and-naming.md)",
-      "contributed": "grab-bag folders common, utils, misc, helpers; one root test folder with fixtures beside the tests"
-    },
-    {
-      "source": "Python quality reference checker, PYQ103/PYQ104 (assets/python-reference)",
-      "contributed": "generic names common, helpers, misc, stuff, temp"
-    },
-    {
-      "source": "earlier project structure and Python-quality checkers",
-      "contributed": "version token pattern (?<![A-Za-z0-9])v\\d+(?![A-Za-z0-9]); generic names common, helpers, misc, stuff, temp; PascalCase classes and snake_case functions; kebab-case skill directories and commands; plural data trees experiments, problems, agents, workflows, stages"
-    },
-    {
-      "source": "earlier project path-policy checker",
-      "contributed": "forbidden names utils, manager, new, old, legacy, compat, fallback; generic names common, helpers, misc, stuff, temp; attached suffix pattern (?<=.)[-_]?v\\d+$ with standalone <name>/v<N> allowed"
-    },
-    {
-      "source": "test naming and layout guidance (references/test-evidence.md)",
-      "contributed": "test files mirror their owner and carry no ticket, version or date tokens; support and fixtures live at the declared layout locations"
-    }
-  ]
+  }
 }

@@ -1,8 +1,9 @@
-# Dry-run impact
+# Measure and plan
 
 ## Objective
 
-Show the full cost of enforcing every applicable rule, for each rollout scope, before changing the target.
+Show the full cost of enforcing every applicable rule, per control and per rollout scope, on the unfixed target, and plan the landing
+before changing the target.
 
 ## Required actions
 
@@ -14,28 +15,51 @@ Show the full cost of enforcing every applicable rule, for each rollout scope, b
    - `changed --base <ref>` for new and changed code relative to the recorded base ref (`--new-paths` for naming and structure rules,
      which judge only added and renamed paths); the clone lacks the target's uncommitted work, so also list `changed` on the
      target (read-only) and report its extra paths;
-   - `paths <path> ...` for owner-selected paths.
-3. Run existing tools and candidate checkers in check-only mode against the temporary clone, or with caches redirected outside the
-   target. Count findings by rule ID and path, then partition them by scope using the action 2 lists.
-   Families given to repo checkers (`keep`) run through the repo's own enforcement entrypoint; report that command's result with them.
-   Run the candidate structure, naming and placement checks over the candidate added and renamed paths and report their findings separately.
-   Mark an estimate `unknown` where safe execution or a candidate checker is unavailable, never zero.
-4. Produce three views from the same complete rule mapping: whole repository, new/changed code, and selected paths.
-   A scope changes which files are gated, never which applicable rules must exist. The whole-repository view is always shown:
-   a narrower scope never hides findings, and no view uses a file of waived findings.
-5. Run `python3 <skill>/scripts/validate_rule_coverage.py --root <temporary clone> --proofs <candidate root>/proofs.toml
-   --catalog <skill>/assets/guardrail-rules.json --structure-only` (exit 0 prints `proofs STRUCTURE_ONLY`; exit 1 lists every
+   - `paths <path> ...` for the paths the request or the owner named; with none named, report that this view awaits paths at Step 5.
+3. Run every built control in check-only mode against the unfixed clone, or with caches redirected outside the target, reusing the
+   Step 2 design counts for tools whose configs have not changed since. Count findings by rule ID, control and path, then partition
+   them by scope using the action 2 lists. Report candidate artefacts (findings on candidate-only paths or caused by a vocabulary
+   change in the candidate config) apart from findings in the target's code. `keep` controls run through the repo's own check
+   entrypoint; report that command's result with them. Run the candidate structure, naming and placement checks over the candidate
+   added and renamed paths and report their findings separately. Mark an estimate `unknown` where safe execution or a candidate
+   checker is unavailable, never zero.
+4. Class each finding's fix, sized per control and scope (files, lines, findings):
+   - `mechanical`: formatting, import order, a rename, an added type;
+   - `behaviour`: an error that was ignored is now returned, a changed signature, message or exported symbol, a deletion, an edit to
+     an excluded or frozen path;
+   - `refactor`: a restructure to meet a limit (complexity, size, fan-out) beyond a local edit.
+   Removing existing comments (a `CODE.no-comments` scope wider than added lines) is one `behaviour` class: list the comments holding
+   rationale, each with a recommended destination (its package's README section, or deletion). Flag every fix that edits an excluded
+   or frozen path or a path a frozen record pins.
+5. Trial the fixes no scope can narrow (the dependency audit's upgrades) in the clone, then rerun the Step 1 baseline commands.
+   Record each regression (a check or test that passed in the baseline and now fails) with the fix that caused it, and route it per
+   [dependency audit](dependency-audit.md) "Responding to findings".
+6. Produce the views from the same complete rule mapping: whole repository, new/changed code, and selected paths. The whole-repository
+   view is always shown, and no view uses a file of waived findings ([design principles](design-principles.md), principle 5).
+   Recommend a scope from these views and say why, and recommend each control's landing state:
+   - `land`: its gated files reach zero findings with the fix classes recommended for approval;
+   - `land narrowed`: the rule runs at full strictness on the gated files of a `changed` or `paths` scope (its claim is listed in
+     `[scope]` `claims`), the whole-repository run stays red, and its `refactor` or `behaviour` fixes are follow-on work;
+   - `hold`: built and proven, landing once its fixes are ready; meanwhile its rules are `blocked`.
+   A rule whose contract states its own whole-repository scope (the dependency audit) is `land` or `hold`, never narrowed.
+   When the recommended scope differs from the Step 0 draft, update the `scope` decision before Step 5.
+7. Rerun the Step 3 structure-only validator command (exit 0 prints `proofs STRUCTURE_ONLY`; exit 1 lists every
    missing rule, unbound claim and malformed entry). Report its output as planning evidence, never as proof.
-6. Estimate setup dependencies and added local/CI runtime from measured commands when possible. Label measured values separately
-   from estimates and state cache and platform assumptions.
-7. For each view, report missing implementations, failing canaries, unresolved existing-rule conflicts and the work needed to reach
+8. Make `TEST.budget.t1-time`'s `baseline_runs_min` idle measure runs of the hook's T1 tests on the owner's machine and recommend the
+   slowest run's T1 wall clock plus 20%, rounded up to a whole second, as that machine's limit; with no idle run possible the rule stays
+   `blocked` and the result names the measure command.
+   In a linked worktree of the temporary clone, add an untracked file that violates a rule, then commit one change the candidate gate
+   accepts through the candidate hook from that worktree: the commit succeeds, and the clone's refs, branches and Git config are unchanged afterwards.
+   Run the candidate hook and CI jobs' entrypoint calls with the owner's own `PATH` as well as the candidate environment, and report
+   each tool that resolves in only one of them. Estimate setup dependencies and added local/CI runtime from measured commands when
+   possible. Label measured values separately from estimates and state cache and platform assumptions.
+9. For each view, report missing implementations, failing canaries, unresolved existing-rule conflicts and the work needed to reach
    zero findings. Include the full-plan total even when a narrower rollout or rule set is recommended.
-8. Keep candidate files, the draft `proofs.toml` and command output in the candidate root, and write the three views and costs to
-   `state.json` `dry_run` ([run state](run-state.md)). Install the tools the checks need only into an environment under the candidate
-   root (for example `uv sync` into a virtual environment there, or `uv run --with <tool>`), never into the target. Do not run fix
-   mode or stage files during the dry run.
+10. Keep candidate files, the draft `proofs.toml` and command output in the candidate root, and write the views, fix classes,
+    regressions, landing states and costs to `state.json` `dry_run`, then run `run_state.py check`.
+    Do not run fix mode, apply fixes to target code or stage files beyond the action 5 trial.
 
 ## Done when
 
-- Whole-repository and scoped findings, file and line counts, costs, confidence and unknowns are visible.
+- Whole-repository and scoped findings by control and fix class, file and line counts, regressions, costs, confidence and unknowns are visible.
 - The owner can compare full adoption with a new/changed-code or selected-path rollout, and Minimal with Full, without hidden rule omissions.

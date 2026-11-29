@@ -1,0 +1,1756 @@
+{
+  "fixture": {
+    "origin": "https://github.com/Acme/widgets.git",
+    "files": {
+      "check.sh": "p=\"$1\"\n[ -d \"$p\" ] && p=\"$p/input.txt\"\nif grep -q bad \"$p\"; then\n  echo 'A.rule: violation'\n  exit 1\nfi\n",
+      "host.sh": "shift\nout=''\nfor status in \"$@\"; do out=\"$out${out:+, }\\\"$status\\\"\"; done\nprintf '{\"contexts\": [%s]}\\n' \"$out\"\n",
+      "good.txt": "good\n",
+      "bad.txt": "bad\n",
+      "gooddir/input.txt": "good\n",
+      "baddir/input.txt": "bad\n",
+      "hook.sh": "sh check.sh\n",
+      "ci.yml": "run: sh check.sh\n",
+      "README.md": "no B construct here\n"
+    }
+  },
+  "catalogs": {
+    "skill": {
+      "schema_version": 1,
+      "rules": [
+        {
+          "id": "A.rule",
+          "kind": "bespoke",
+          "applicability": "always",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "A.hook",
+          "kind": "bespoke",
+          "applicability": "always",
+          "evidence_kind": "git_hook"
+        },
+        {
+          "id": "B.cond",
+          "kind": "bespoke",
+          "applicability": "conditional",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "GATE.self-check",
+          "kind": "process",
+          "applicability": "always",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "GIT.required-checks",
+          "kind": "process",
+          "applicability": "conditional",
+          "evidence_kind": "host_query"
+        }
+      ]
+    },
+    "later": {
+      "schema_version": 1,
+      "rules": [
+        {
+          "id": "A.rule",
+          "kind": "bespoke",
+          "applicability": "always",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "A.hook",
+          "kind": "bespoke",
+          "applicability": "always",
+          "evidence_kind": "later_job"
+        },
+        {
+          "id": "B.cond",
+          "kind": "bespoke",
+          "applicability": "conditional",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "GATE.self-check",
+          "kind": "process",
+          "applicability": "always",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "GIT.required-checks",
+          "kind": "process",
+          "applicability": "conditional",
+          "evidence_kind": "host_query"
+        }
+      ]
+    },
+    "no-kind": {
+      "schema_version": 1,
+      "rules": [
+        {
+          "id": "A.rule",
+          "kind": "bespoke",
+          "applicability": "always"
+        },
+        {
+          "id": "A.hook",
+          "kind": "bespoke",
+          "applicability": "always",
+          "evidence_kind": "git_hook"
+        },
+        {
+          "id": "B.cond",
+          "kind": "bespoke",
+          "applicability": "conditional",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "GATE.self-check",
+          "kind": "process",
+          "applicability": "always",
+          "evidence_kind": "local_ci"
+        },
+        {
+          "id": "GIT.required-checks",
+          "kind": "process",
+          "applicability": "conditional",
+          "evidence_kind": "host_query"
+        }
+      ]
+    }
+  },
+  "base": {
+    "schema": 1,
+    "scope": {
+      "mode": "whole"
+    },
+    "hooks": {
+      "check": [
+        "sh",
+        "-c",
+        "echo hooks installed"
+      ],
+      "expect": "hooks installed"
+    },
+    "claim": [
+      {
+        "id": "check",
+        "rules": [
+          "A.*",
+          "GATE.self-check"
+        ],
+        "control": [
+          "check.sh"
+        ],
+        "canary": [
+          {
+            "command": [
+              "sh",
+              "check.sh",
+              "{fixture}"
+            ],
+            "passing": "good.txt",
+            "violating": "bad.txt",
+            "expect": "A.rule: violation",
+            "rule": "A.rule"
+          },
+          {
+            "command": [
+              "sh",
+              "check.sh",
+              "{fixture}"
+            ],
+            "passing": "good.txt",
+            "violating": "bad.txt",
+            "expect": "A.rule: violation",
+            "rule": "A.hook"
+          }
+        ],
+        "enforced_by": [
+          {
+            "point": "hook",
+            "file": "hook.sh",
+            "ref": "check.sh"
+          },
+          {
+            "point": "ci",
+            "file": "ci.yml",
+            "ref": "check.sh",
+            "status": "gate"
+          }
+        ]
+      },
+      {
+        "id": "host",
+        "rules": [
+          "GIT.required-checks"
+        ],
+        "host": {
+          "command": [
+            "sh",
+            "host.sh",
+            "repos/acme/widgets/branches/main",
+            "gate"
+          ],
+          "expect": [
+            "contexts"
+          ]
+        }
+      }
+    ],
+    "not_applicable": [
+      {
+        "rule": "B.cond",
+        "reason": "no B construct",
+        "approved_by": "owner",
+        "evidence": {
+          "path": "README.md",
+          "contains": "no B construct"
+        }
+      }
+    ],
+    "exception": [
+      {
+        "rule": "A.rule",
+        "path": "legacy/**",
+        "reason": "owner choice",
+        "approved_by": "owner",
+        "expires": "2999-12-31"
+      }
+    ],
+    "layout": {
+      "support_dir": "tests/support"
+    }
+  },
+  "cases": [
+    {
+      "name": "pass",
+      "edits": [],
+      "expect": [],
+      "stdout": [
+        "proofs HOST_NOT_QUERIED: host",
+        "proofs PASS_WITH_APPROVED_EXCLUSIONS: 2 claims, 1 exclusions"
+      ]
+    },
+    {
+      "name": "skill pass",
+      "edits": [],
+      "catalog": "skill",
+      "expect": []
+    },
+    {
+      "name": "live pass",
+      "edits": [],
+      "live": true,
+      "expect": [],
+      "stdout": [
+        "proofs PASS_WITH_APPROVED_EXCLUSIONS: 2 claims, 1 exclusions"
+      ]
+    },
+    {
+      "name": "directory fixtures",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "passing"
+          ],
+          "value": "gooddir"
+        },
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "violating"
+          ],
+          "value": "baddir"
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "missing fixtures keep rules claimed",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "passing"
+          ],
+          "value": "absent-good.txt"
+        },
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "violating"
+          ],
+          "value": "absent-bad.txt"
+        }
+      ],
+      "catalog": "skill",
+      "structure_only": true,
+      "expect": [
+        "check: missing or outside target path: absent-good.txt; check: missing or outside target path: absent-bad.txt"
+      ]
+    },
+    {
+      "name": "unknown key",
+      "edits": [
+        {
+          "path": [
+            "extra"
+          ],
+          "value": 1
+        }
+      ],
+      "expect": [
+        "unknown top-level key: extra"
+      ]
+    },
+    {
+      "name": "golden table",
+      "edits": [
+        {
+          "path": [
+            "golden"
+          ],
+          "value": {
+            "globs": [
+              "tests/golden/**"
+            ],
+            "change_record": "README.md"
+          }
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "golden must be a table",
+      "edits": [
+        {
+          "path": [
+            "golden"
+          ],
+          "value": 1
+        }
+      ],
+      "expect": [
+        "golden must be a table"
+      ]
+    },
+    {
+      "name": "self-check claim required",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "rules"
+          ],
+          "value": [
+            "A.*"
+          ]
+        }
+      ],
+      "expect": [
+        "validator: no claim with a ci point covers GATE.self-check"
+      ]
+    },
+    {
+      "name": "hook-only without self-check claim",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "rules"
+          ],
+          "value": [
+            "A.*"
+          ]
+        },
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by"
+          ],
+          "value": [
+            {
+              "point": "hook",
+              "file": "hook.sh",
+              "ref": "check.sh"
+            }
+          ]
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "rule canary missing",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            1
+          ],
+          "value": null
+        }
+      ],
+      "catalog": "skill",
+      "expect": [
+        "A.hook: claim check has no canary for this rule"
+      ]
+    },
+    {
+      "name": "canary rule outside claim",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "rule"
+          ],
+          "value": "B.cond"
+        }
+      ],
+      "expect": [
+        "check: canary rule not in claim rules: B.cond"
+      ]
+    },
+    {
+      "name": "duplicate id",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            1,
+            "id"
+          ],
+          "value": "check"
+        }
+      ],
+      "expect": [
+        "check: duplicate claim id"
+      ]
+    },
+    {
+      "name": "point ref",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by",
+            0,
+            "ref"
+          ],
+          "value": "absent"
+        }
+      ],
+      "expect": [
+        "check: hook.sh lacks ref: absent"
+      ]
+    },
+    {
+      "name": "ci status",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by",
+            1,
+            "status"
+          ],
+          "value": null
+        }
+      ],
+      "expect": [
+        "check: missing ci status"
+      ]
+    },
+    {
+      "name": "violating passes",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "violating"
+          ],
+          "value": "good.txt"
+        }
+      ],
+      "expect": [
+        "check: violating canary passed"
+      ]
+    },
+    {
+      "name": "compliant fails",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "passing"
+          ],
+          "value": "bad.txt"
+        }
+      ],
+      "expect": [
+        "check: compliant canary failed"
+      ]
+    },
+    {
+      "name": "second canary fails",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary"
+          ],
+          "value": [
+            {
+              "command": [
+                "sh",
+                "check.sh",
+                "{fixture}"
+              ],
+              "passing": "good.txt",
+              "violating": "bad.txt",
+              "expect": "A.rule: violation",
+              "rule": "A.rule"
+            },
+            {
+              "command": [
+                "sh",
+                "check.sh",
+                "{fixture}"
+              ],
+              "passing": "bad.txt",
+              "violating": "bad.txt",
+              "expect": "A.rule: violation",
+              "rule": "A.rule"
+            }
+          ]
+        }
+      ],
+      "expect": [
+        "check: compliant canary failed"
+      ]
+    },
+    {
+      "name": "canary table",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary"
+          ],
+          "value": {
+            "command": [
+              "sh",
+              "check.sh",
+              "{fixture}"
+            ],
+            "passing": "good.txt",
+            "violating": "bad.txt",
+            "expect": "A.rule: violation",
+            "rule": "A.rule"
+          }
+        }
+      ],
+      "expect": [
+        "check: canary must be one or more [[claim.canary]] tables"
+      ]
+    },
+    {
+      "name": "no hooks",
+      "edits": [
+        {
+          "path": [
+            "hooks"
+          ],
+          "value": null
+        }
+      ],
+      "expect": [
+        "hooks: missing hooks table"
+      ]
+    },
+    {
+      "name": "hooks fail",
+      "edits": [
+        {
+          "path": [
+            "hooks",
+            "check"
+          ],
+          "value": [
+            "sh",
+            "-c",
+            "exit 1"
+          ]
+        }
+      ],
+      "expect": [
+        "hooks: installation check failed"
+      ]
+    },
+    {
+      "name": "host shape",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            1,
+            "host",
+            "expect"
+          ],
+          "value": []
+        }
+      ],
+      "expect": [
+        "host: host expect must be a nonempty list"
+      ]
+    },
+    {
+      "name": "host status",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            1,
+            "host",
+            "command"
+          ],
+          "value": [
+            "sh",
+            "host.sh",
+            "repos/acme/widgets/branches/main"
+          ]
+        }
+      ],
+      "live": true,
+      "expect": [
+        "host: host does not require status: gate"
+      ]
+    },
+    {
+      "name": "host origin",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            1,
+            "host",
+            "command"
+          ],
+          "value": [
+            "sh",
+            "host.sh",
+            "repos/other/repo/x"
+          ]
+        }
+      ],
+      "expect": [
+        "host: host command does not query origin acme/widgets"
+      ]
+    },
+    {
+      "name": "approval",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "approved_by"
+          ],
+          "value": null
+        }
+      ],
+      "expect": [
+        "B.cond: missing not-applicable approval"
+      ]
+    },
+    {
+      "name": "absent evidence",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "absent": [
+              "*.ts"
+            ]
+          }
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "local command evidence",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "command": [
+              "sh",
+              "-c",
+              "echo none"
+            ],
+            "expect": "none"
+          }
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "local command evidence fails",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "command": [
+              "sh",
+              "-c",
+              "echo x"
+            ],
+            "expect": "none"
+          }
+        }
+      ],
+      "expect": [
+        "B.cond: evidence lacks: none"
+      ]
+    },
+    {
+      "name": "host evidence deferred",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "command": [
+              "sh",
+              "-c",
+              "echo x"
+            ],
+            "expect": "none",
+            "host": true
+          }
+        }
+      ],
+      "expect": [],
+      "stdout": [
+        "proofs HOST_NOT_QUERIED: host, not_applicable:B.cond",
+        "proofs PASS_WITH_APPROVED_EXCLUSIONS: 2 claims, 1 exclusions"
+      ]
+    },
+    {
+      "name": "present construct",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "absent": [
+              "*.txt"
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "B.cond: construct present: bad.txt, baddir/input.txt, good.txt"
+      ]
+    },
+    {
+      "name": "exception as a single table",
+      "edits": [
+        {
+          "path": [
+            "exception"
+          ],
+          "value": {
+            "rule": "A.rule",
+            "path": "legacy/**",
+            "reason": "owner choice",
+            "approved_by": "owner",
+            "expires": "2999-12-31"
+          }
+        }
+      ],
+      "expect": [
+        "exception must be an array of tables ([[exception]])"
+      ]
+    },
+    {
+      "name": "not_applicable as a single table",
+      "edits": [
+        {
+          "path": [
+            "not_applicable"
+          ],
+          "value": {
+            "rule": "B.cond",
+            "reason": "no B construct",
+            "approved_by": "owner",
+            "evidence": {
+              "path": "README.md",
+              "contains": "no B construct"
+            }
+          }
+        }
+      ],
+      "expect": [
+        "not_applicable must be an array of tables ([[not_applicable]])"
+      ]
+    },
+    {
+      "name": "exception approval",
+      "edits": [
+        {
+          "path": [
+            "exception",
+            0,
+            "approved_by"
+          ],
+          "value": null
+        }
+      ],
+      "expect": [
+        "exception[0]: missing approved_by"
+      ]
+    },
+    {
+      "name": "exception expiry missing",
+      "edits": [
+        {
+          "path": [
+            "exception",
+            0,
+            "expires"
+          ],
+          "value": null
+        }
+      ],
+      "expect": [
+        "exception[0]: missing expires"
+      ]
+    },
+    {
+      "name": "exception expiry malformed",
+      "edits": [
+        {
+          "path": [
+            "exception",
+            0,
+            "expires"
+          ],
+          "value": "2027-2-1"
+        }
+      ],
+      "expect": [
+        "exception[0]: expires must be a YYYY-MM-DD date"
+      ]
+    },
+    {
+      "name": "exception expired",
+      "edits": [
+        {
+          "path": [
+            "exception",
+            0,
+            "expires"
+          ],
+          "value": "2000-01-01"
+        }
+      ],
+      "expect": [
+        "exception[0]: expired on 2000-01-01; fix the finding or renew it with the owner"
+      ]
+    },
+    {
+      "name": "missing rule",
+      "edits": [
+        {
+          "path": [
+            "not_applicable"
+          ],
+          "value": null
+        }
+      ],
+      "catalog": "skill",
+      "expect": [
+        "missing rule: B.cond"
+      ]
+    },
+    {
+      "name": "double",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "rules"
+          ],
+          "value": [
+            "A.*",
+            "B.cond",
+            "GATE.self-check"
+          ]
+        }
+      ],
+      "catalog": "skill",
+      "expect": [
+        "rule covered more than once: B.cond"
+      ]
+    },
+    {
+      "name": "always excluded",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "rule"
+          ],
+          "value": "A.rule"
+        },
+        {
+          "path": [
+            "claim",
+            0,
+            "rules"
+          ],
+          "value": [
+            "A.hook",
+            "GATE.self-check"
+          ]
+        },
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0
+          ],
+          "value": null
+        }
+      ],
+      "catalog": "skill",
+      "expect": [
+        "A.rule: always-applicable rule cannot be excluded",
+        "missing rule: B.cond"
+      ]
+    },
+    {
+      "name": "evidence kind",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by"
+          ],
+          "value": [
+            {
+              "point": "ci",
+              "file": "ci.yml",
+              "ref": "check.sh",
+              "status": "gate"
+            }
+          ]
+        }
+      ],
+      "catalog": "skill",
+      "expect": [
+        "A.hook: claim check lacks a hook enforcement point"
+      ]
+    },
+    {
+      "name": "later evidence kind",
+      "edits": [],
+      "catalog": "later",
+      "expect": [
+        "A.hook: claim check lacks a later enforcement point"
+      ]
+    },
+    {
+      "name": "missing evidence kind",
+      "edits": [],
+      "catalog": "no-kind",
+      "expect": [
+        "A.rule: unknown evidence kind"
+      ]
+    },
+    {
+      "name": "later point",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by"
+          ],
+          "value": [
+            {
+              "point": "hook",
+              "file": "hook.sh",
+              "ref": "check.sh"
+            },
+            {
+              "point": "ci",
+              "file": "ci.yml",
+              "ref": "check.sh",
+              "status": "gate"
+            },
+            {
+              "point": "later",
+              "file": "ci.yml",
+              "ref": "check.sh"
+            }
+          ]
+        }
+      ],
+      "catalog": "later",
+      "expect": []
+    },
+    {
+      "name": "later status",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by"
+          ],
+          "value": [
+            {
+              "point": "later",
+              "file": "ci.yml",
+              "ref": "check.sh",
+              "status": "gate"
+            }
+          ]
+        }
+      ],
+      "expect": [
+        "check: only a ci point names a status"
+      ]
+    },
+    {
+      "name": "unknown pattern",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "rules"
+          ],
+          "value": [
+            "A.*",
+            "Z.*",
+            "GATE.self-check"
+          ]
+        }
+      ],
+      "catalog": "skill",
+      "expect": [
+        "unknown rule pattern: Z.*"
+      ]
+    },
+    {
+      "name": "scope",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "changed"
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: changed mode needs base_ref"
+      ]
+    },
+    {
+      "name": "traversal",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "paths",
+            "paths": [
+              "src/../../x"
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: paths mode needs repo-relative paths without '..'"
+      ]
+    },
+    {
+      "name": "ref with a renamed suffix",
+      "edits": [],
+      "files": {
+        "hook.sh": "sh check.sh-renamed\n"
+      },
+      "expect": [
+        "check: hook.sh lacks ref: check.sh"
+      ]
+    },
+    {
+      "name": "ref with a longer extension",
+      "edits": [],
+      "files": {
+        "hook.sh": "sh check.sh.bak\n"
+      },
+      "expect": [
+        "check: hook.sh lacks ref: check.sh"
+      ]
+    },
+    {
+      "name": "ref inside a longer name",
+      "edits": [],
+      "files": {
+        "hook.sh": "sh precheck.sh\n"
+      },
+      "expect": [
+        "check: hook.sh lacks ref: check.sh"
+      ]
+    },
+    {
+      "name": "ref as a directory prefix",
+      "edits": [],
+      "files": {
+        "hook.sh": "sh check.sh/run\n"
+      },
+      "expect": [
+        "check: hook.sh lacks ref: check.sh"
+      ]
+    },
+    {
+      "name": "ref only on a hash comment line",
+      "edits": [],
+      "files": {
+        "hook.sh": "  # sh check.sh\ntrue\n"
+      },
+      "expect": [
+        "check: hook.sh lacks ref: check.sh"
+      ]
+    },
+    {
+      "name": "ref only on a slash comment line",
+      "edits": [],
+      "files": {
+        "hook.sh": "// sh check.sh\ntrue\n"
+      },
+      "expect": [
+        "check: hook.sh lacks ref: check.sh"
+      ]
+    },
+    {
+      "name": "ref followed by a space",
+      "edits": [],
+      "files": {
+        "hook.sh": "sh check.sh --all # gate\n"
+      },
+      "expect": []
+    },
+    {
+      "name": "ref followed by a quote",
+      "edits": [],
+      "files": {
+        "hook.sh": "run: \"sh ./check.sh\"\n"
+      },
+      "expect": []
+    },
+    {
+      "name": "ref at end of file",
+      "edits": [],
+      "files": {
+        "hook.sh": "sh check.sh"
+      },
+      "expect": []
+    },
+    {
+      "name": "ref before a sentence-final full stop",
+      "edits": [],
+      "files": {
+        "hook.sh": "Runs check.sh.\n"
+      },
+      "expect": []
+    },
+    {
+      "name": "ref after an occurrence that is not bounded",
+      "edits": [],
+      "files": {
+        "hook.sh": "sh check.sh-old && sh check.sh\n"
+      },
+      "expect": []
+    },
+    {
+      "name": "ref with a trailing newline",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by",
+            0,
+            "ref"
+          ],
+          "value": "check.sh\n"
+        }
+      ],
+      "expect": [
+        "check: ref must be one line without surrounding whitespace: check.sh\\n"
+      ]
+    },
+    {
+      "name": "ref with a leading space",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by",
+            0,
+            "ref"
+          ],
+          "value": " check.sh"
+        }
+      ],
+      "expect": [
+        "check: ref must be one line without surrounding whitespace:  check.sh"
+      ]
+    },
+    {
+      "name": "ref with an embedded newline",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by",
+            0,
+            "ref"
+          ],
+          "value": "sh\r\ncheck.sh"
+        }
+      ],
+      "expect": [
+        "check: ref must be one line without surrounding whitespace: sh\\r\\ncheck.sh"
+      ]
+    },
+    {
+      "name": "changed scope with claims",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "changed",
+            "base_ref": "origin/main",
+            "claims": [
+              "check"
+            ]
+          }
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "paths scope with claims",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "paths",
+            "paths": [
+              "src"
+            ],
+            "claims": [
+              "check",
+              "host"
+            ]
+          }
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "changed scope without claims",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "changed",
+            "base_ref": "origin/main"
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: changed mode needs claims"
+      ]
+    },
+    {
+      "name": "changed scope with empty claims",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "changed",
+            "base_ref": "origin/main",
+            "claims": []
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: changed mode needs claims"
+      ]
+    },
+    {
+      "name": "paths scope without claims",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "paths",
+            "paths": [
+              "src"
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: paths mode needs claims"
+      ]
+    },
+    {
+      "name": "scope claims names an unknown claim",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "changed",
+            "base_ref": "origin/main",
+            "claims": [
+              "check",
+              "absent"
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: claims names unknown claim: absent"
+      ]
+    },
+    {
+      "name": "whole scope with claims",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "whole",
+            "claims": [
+              "check"
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: whole mode takes no claims"
+      ]
+    },
+    {
+      "name": "scope unknown field",
+      "edits": [
+        {
+          "path": [
+            "scope"
+          ],
+          "value": {
+            "mode": "whole",
+            "base": "origin/main"
+          }
+        }
+      ],
+      "expect": [
+        "invalid scope: unknown scope field: base"
+      ]
+    },
+    {
+      "name": "dependency_audit exclusions",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": {
+            "excluded": [
+              {
+                "path": "tools/go.sum",
+                "origin": "owner, 2026-11-20"
+              },
+              {
+                "path": "package-lock.json",
+                "origin": "vendored copy"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "dependency_audit must be a table",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": 1
+        }
+      ],
+      "expect": [
+        "dependency_audit must be a table"
+      ]
+    },
+    {
+      "name": "dependency_audit excluded not an array",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": {
+            "excluded": "tools/go.sum"
+          }
+        }
+      ],
+      "expect": [
+        "invalid dependency_audit: excluded must be an array of {path, origin} tables"
+      ]
+    },
+    {
+      "name": "dependency_audit without excluded",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": {
+            "other": []
+          }
+        }
+      ],
+      "expect": [
+        "invalid dependency_audit: excluded must be an array of {path, origin} tables"
+      ]
+    },
+    {
+      "name": "dependency_audit exclusion without origin",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": {
+            "excluded": [
+              {
+                "path": "tools/go.sum"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid dependency_audit: excluded must be an array of {path, origin} tables"
+      ]
+    },
+    {
+      "name": "dependency_audit exclusion with an extra field",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": {
+            "excluded": [
+              {
+                "path": "tools/go.sum",
+                "origin": "owner",
+                "reason": "x"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid dependency_audit: excluded must be an array of {path, origin} tables"
+      ]
+    },
+    {
+      "name": "dependency_audit exclusion with a blank origin",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": {
+            "excluded": [
+              {
+                "path": "tools/go.sum",
+                "origin": " "
+              }
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid dependency_audit: excluded must be an array of {path, origin} tables"
+      ]
+    },
+    {
+      "name": "dependency_audit glob and bad paths",
+      "edits": [
+        {
+          "path": [
+            "dependency_audit"
+          ],
+          "value": {
+            "excluded": [
+              {
+                "path": "tools/*.sum",
+                "origin": "o"
+              },
+              {
+                "path": "lock[1].json",
+                "origin": "o"
+              },
+              {
+                "path": "../go.sum",
+                "origin": "o"
+              },
+              {
+                "path": "/abs/go.sum",
+                "origin": "o"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "invalid dependency_audit: excluded path must be an exact repo-relative path: tools/*.sum",
+        "invalid dependency_audit: excluded path must be an exact repo-relative path: lock[1].json",
+        "invalid dependency_audit: excluded path must be an exact repo-relative path: ../go.sum",
+        "invalid dependency_audit: excluded path must be an exact repo-relative path: /abs/go.sum"
+      ]
+    },
+    {
+      "name": "absent evidence ignores untracked files",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "absent": [
+              "*.ts"
+            ]
+          }
+        }
+      ],
+      "untracked": {
+        "scratch/draft.ts": "x\n"
+      },
+      "expect": []
+    },
+    {
+      "name": "absent evidence sees staged files",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "absent": [
+              "*.ts"
+            ]
+          }
+        }
+      ],
+      "files": {
+        "src/app.ts": "x\n"
+      },
+      "expect": [
+        "B.cond: construct present: src/app.ts"
+      ]
+    },
+    {
+      "name": "structure only",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            0,
+            "violating"
+          ],
+          "value": "good.txt"
+        }
+      ],
+      "structure_only": true,
+      "expect": [],
+      "stdout": [
+        "proofs HOST_NOT_QUERIED: host",
+        "proofs STRUCTURE_ONLY: 2 claims, 1 exclusions"
+      ]
+    },
+    {
+      "name": "missing root",
+      "edits": [],
+      "root_missing": true,
+      "expect": [
+        "target root is missing"
+      ]
+    },
+    {
+      "name": "self-check claim without ci point",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by"
+          ],
+          "value": [
+            {
+              "point": "hook",
+              "file": "hook.sh",
+              "ref": "check.sh"
+            }
+          ]
+        },
+        {
+          "path": [
+            "claim",
+            1
+          ],
+          "value": {
+            "id": "ci",
+            "rules": [
+              "A.rule"
+            ],
+            "control": [
+              "check.sh"
+            ],
+            "canary": [
+              {
+                "command": [
+                  "sh",
+                  "check.sh",
+                  "{fixture}"
+                ],
+                "passing": "good.txt",
+                "violating": "bad.txt",
+                "expect": "A.rule: violation"
+              }
+            ],
+            "enforced_by": [
+              {
+                "point": "ci",
+                "file": "ci.yml",
+                "ref": "check.sh",
+                "status": "gate"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "validator: no claim with a ci point covers GATE.self-check"
+      ]
+    },
+    {
+      "name": "self-check pattern",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "rules"
+          ],
+          "value": [
+            "A.*",
+            "GATE.*"
+          ]
+        }
+      ],
+      "expect": []
+    }
+  ]
+}
