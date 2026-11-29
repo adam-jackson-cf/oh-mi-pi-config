@@ -206,27 +206,26 @@ class RailsLedger {
 type BashCall = { actions: GitAction[]; executables: string[] };
 const COMMIT_COMPANIONS = ["cd", "pushd", "popd", "true"];
 const READ_ONLY_GIT = /^git (?:status|diff|log|show|rev-parse)\b/;
-// The harness checks: guardrails run from the harness's own reference project (never installed
+// The harness checks: guardrails run from the harness's own engine project (never installed
 // into the repo), over the whole repo, with the repo's .agentrails/config.json as config. Rails
 // append `--repo <worktree>`; the engine finds the main checkout's config itself.
 const guardrailsProject = join(import.meta.dir, "engine");
 const defaultGuardrailsCommand = ["uv", "run", "--project", guardrailsProject, "guardrails", "check"];
 const harnessPathCommand = ["uv", "run", "--project", guardrailsProject, "guardrails", "path-check"];
 const defaultConfigCheckCommand = ["uv", "run", "--project", guardrailsProject, "guardrails", "config-check"];
-// The judgment registry (engine/workflows.py) as the rails call it: questions, then record.
+// The judgment registry (lib/rails_kernel.py) as the rails call it: questions, then record.
 const defaultDecideCommand = ["uv", "run", "--project", guardrailsProject, "python", join(import.meta.dir, "lib", "decide.py")];
 // The harness checks run only after commands.commit passed, so a harness-only finding can mean a repo
 // checker already enforces that step and the config has not given the step to it.
-// The plain docs refusals cite by path.
-const proofsReference = join(import.meta.dir, "references", "proofs-and-merge.md");
-const judgmentsReference = join(import.meta.dir, "references", "judgments.md");
+// The plain doc the merge refusals cite by path.
+const proofsReference = join(import.meta.dir, "references", "proofs.md");
 // A commit whose checks print SECURITY.dependency-audit lines is triaged, never suppressed.
 const dependencyAuditNote =
 	"SECURITY.dependency-audit: triage every advisory with dependency_audit_findings(repo), then " +
 	"triage_advisories(found, evidence) in an eval cell. evidence maps each advisory key to exactly advisory_text, " +
 	"advisory_source, scope (runtime or dev), scope_source, code_search {queries, hits: [{location, line}]}, fix_options " +
 	"and blocked_fix (null or {blocked_by, constraint, constraint_source}). On halt give the owner the report; " +
-	`otherwise upgrade each fix entry and commit again. Never add or edit audit exceptions. See ${judgmentsReference}#dependency-advisories.`;
+	"otherwise upgrade each fix entry and commit again. Never add or edit audit exceptions.";
 const harnessOnlyNote =
 	"commands.commit passed. Checks come from .agentrails/config.json commands; the owner changes them through the " +
 	"setup-repo-proofs writer. If a repo checker already enforces a failing step's rules, do not reshape repo code to " +
@@ -286,7 +285,7 @@ async function structureResultReason(pi: ExecApi, cwd: string, head: string, evi
 		pairs: z.record(z.string(), z.unknown()).optional(), kind_files: z.record(z.string(), z.unknown()).optional(),
 		consumers: z.record(z.string(), z.unknown()).optional(), errors: z.array(z.string()).optional(),
 		thresholds: z.unknown().optional(), version_key: z.string().nullable().optional(),
-		model_reported: z.string().nullable().optional(), model_note: z.string().optional(),
+		model_note: z.string().optional(),
 		prComment: z.string().optional(),
 	}).strict();
 	let result;

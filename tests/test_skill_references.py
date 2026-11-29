@@ -107,6 +107,7 @@ class SkillReferenceTests(unittest.TestCase):
             PACKAGE / "index.ts",
             *(PACKAGE / "engine").rglob("*.py"),
             *(PACKAGE / "lib").rglob("*.ts"),
+            *(PACKAGE / "lib").rglob("*.py"),
         ]
         readers = [
             str(source.relative_to(ROOT))
@@ -135,7 +136,7 @@ class SkillReferenceTests(unittest.TestCase):
             PACKAGE / "rails.yml",
             PACKAGE / "index.ts",
             PACKAGE / "AGENTS.md",
-            PACKAGE / "engine/workflows.py",
+            PACKAGE / "lib/rails_kernel.py",
             *PACKAGE_REFERENCES,
             *(ROOT / "agent/agents").glob("*.md"),
             *(ROOT / "agent/rules").glob("*.md"),
@@ -194,8 +195,7 @@ class SkillReferenceTests(unittest.TestCase):
 
     def test_package_reference_links_resolve_locally(self) -> None:
         assert {path.name for path in PACKAGE_REFERENCES} == {
-            "judgments.md",
-            "proofs-and-merge.md",
+            "proofs.md",
             "structure-and-naming.md",
             "README.md",
         }
