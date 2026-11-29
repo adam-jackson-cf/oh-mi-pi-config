@@ -1843,7 +1843,9 @@ class InjectedRemovalError(RuntimeError):
 PAIR_ID = "src/a.py::get_user<>src/b.py::fetch_user"
 
 
-class StructureReviewTests(unittest.IsolatedAsyncioTestCase):
+class StructureReviewCase(unittest.IsolatedAsyncioTestCase):
+    """A repository with one head commit, the structure judgment and stubbed proposers."""
+
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory(prefix="omp-structure-test-")
         self.addCleanup(scratch.cleanup)
@@ -1894,6 +1896,8 @@ class StructureReviewTests(unittest.IsolatedAsyncioTestCase):
                 "state": {"file": {}, "package": {}},
             }
         ]
+        # No home-folder candidates unless a test proposes one.
+        self.homes: list[dict[str, Any]] = []
 
     async def review(
         self,
@@ -1954,6 +1958,7 @@ class StructureReviewTests(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 rails_kernel, "_consumer_candidates", return_value=self.consumers
             ),
+            patch.object(rails_kernel, "_home_candidates", return_value=self.homes),
             patch.object(rails_kernel, "judge_batch", judge_batch, create=True),
             patch.object(
                 rails_kernel,
@@ -1999,6 +2004,8 @@ class StructureReviewTests(unittest.IsolatedAsyncioTestCase):
         self.python(ident)["mode"] = "enforced"
         self.python(ident).pop("shadow_exit", None)
 
+
+class StructureReviewTests(StructureReviewCase):
     async def test_every_enforced_finding_blocks_and_never_changes_prove_signal(
         self,
     ) -> None:
@@ -2128,6 +2135,40 @@ class StructureReviewTests(unittest.IsolatedAsyncioTestCase):
         assert result["status"] == "incomplete"
         assert self.calls == []
         assert any("judge role is openrouter" in error for error in result["errors"])
+
+    async def test_home_folders_ask_the_fits_gate_then_both_option_orders(
+        self,
+    ) -> None:
+        self.kinds, self.pairs, self.consumers = [], [], []
+        path = "src/orders/api.py"
+        self.homes = [
+            {
+                "path": path,
+                "language": "python",
+                "state": {"file": {}, "folders": {"current": {}, "alternative": {}}},
+            }
+        ]
+        result = await self.review(score=0.9)
+        asked = [
+            (sorted(call[0]), list(call[1])) for call in self.calls if call != "closed"
+        ]
+        assert asked == [
+            ([path], [rails_kernel.HOME_FITS_QUESTION]),
+            ([f"{path}##o1"], [rails_kernel.HOME_QUESTION]),
+            ([f"{path}##o2"], [rails_kernel.HOME_QUESTION]),
+        ]
+        assert result["home_fits"][path]["outcome"] == "yes"
+        assert result["home_folders"][path]["outcome"] == "no", (
+            "P(alternative) of 0.1 stays below the threshold"
+        )
+        assert (result["status"], result["halt"], result["errors"]) == (
+            "pass",
+            False,
+            [],
+        )
+        unfit = await self.review(score=0.05)
+        assert unfit["home_fits"][path]["outcome"] == "no"
+        assert path not in unfit["home_folders"], "no listed folder fits, so no home"
 
     async def test_a_finding_at_the_threshold_sets_persisted_merge_halt(self) -> None:
         self.kinds, self.consumers = [], []
