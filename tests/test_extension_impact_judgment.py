@@ -294,8 +294,8 @@ def test_shipped_threshold_reproduces_from_saved_scores(
     assert code in (0, None)
     report = json.loads(capsys.readouterr().out)[0]
     assert report["shipped_threshold"] == decision["tuned_threshold"]
-    assert (
-        report["test_at_shipped"]["recall"]
-        == decision["results"]["tuned"]["test"]["recall"]
-    )
+    assert report["decision"] is None
+    assert "test_at_shipped" not in report
+    assert decision["mode"] == "shadow"
+    assert decision["shadow_exit"] == {"labelled_flags": 10}
     assert "status" not in decision
