@@ -10,7 +10,7 @@ import math
 import random
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from itertools import pairwise
 from typing import Any, TextIO, TypedDict
 
@@ -394,8 +394,12 @@ def rank_warnings(rank: Result) -> list[str]:
     return []
 
 
-def decision(rank: Result, threshold: float | None) -> dict[str, float] | None:
+def decision(
+    rank: Result, threshold: float | None, heldout: Metrics | None, opts: Options
+) -> dict[str, float] | None:
     if rank["status"] != PASSES or threshold is None:
+        return None
+    if heldout is None or not meets(heldout, opts):
         return None
     return {"threshold": threshold}
 
@@ -621,8 +625,18 @@ def report(
     result.update(tune(rows, fold_sets, opts))
     warnings += fold_warnings(result)
     t = result["shipped_threshold"]
-    result["decision"] = decision(result["discrimination"], t)
-    if test and t is not None:
+    result["decision"] = decision(
+        result["discrimination"], t, result["tuned_heldout"], opts
+    )
+    if (
+        result["discrimination"]["status"] == PASSES
+        and t is not None
+        and not result["decision"]
+    ):
+        warnings.append(
+            "dev held-out is below the minimums at the tuned threshold; no decision"
+        )
+    if test and result["decision"] is not None:
         warnings += score_test(result, test, t, opts)
     if t is not None and any(c["stratum"] for c in cases):
         result["strata_scope"] = "test" if test else "dev (in-sample)"
@@ -821,6 +835,7 @@ def self_test() -> list[str]:
     return (
         fails
         + decision_failures(r)
+        + gate_failures(args)
         + input_failures()
         + unit_failures(args)
         + comparable_failures()
@@ -832,6 +847,46 @@ def decision_failures(r: Result) -> list[str]:
     if r["decision"] != {"threshold": 0.25}:
         return [f"split decision: expected threshold 0.25, got {r['decision']}"]
     return []
+
+
+def gate_failures(args: Options) -> list[str]:
+    fails = []
+    passing: Result = {"status": PASSES}
+    good = from_counts(9, 1, 1, 1.0)
+    weak = from_counts(5, 5, 5, 1.0)
+    if decision(passing, 0.3, good, args) != {"threshold": 0.3}:
+        fails.append("a threshold meeting held-out minimums gave no decision")
+    if decision(passing, 0.3, weak, args) is not None:
+        fails.append("a threshold below held-out minimums gave a decision")
+    if decision(passing, 0.3, None, args) is not None:
+        fails.append("a threshold with no held-out result gave a decision")
+    strict = replace(args, min_auc=1.0)
+    cases: list[Case] = [
+        {
+            "id": str(i),
+            "unit": str(i),
+            "y": int(i < 31),
+            "s": 0.40 if i < 30 else 0.05 if i == 30 else 0.10,
+            "split": "dev",
+            "stratum": "",
+        }
+        for i in range(60)
+    ]
+    cases += [
+        {
+            "id": str(100 + i),
+            "unit": str(100 + i),
+            "y": 1,
+            "s": 0.40,
+            "split": "test",
+            "stratum": "",
+        }
+        for i in range(10)
+    ]
+    r = report("rank fails", cases, strict)
+    if r["decision"] is not None or "test_at_shipped" in r:
+        fails.append("test was scored for a rejected threshold")
+    return fails
 
 
 def rejected(text: str) -> bool:

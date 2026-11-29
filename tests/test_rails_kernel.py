@@ -1361,7 +1361,7 @@ class ShippedJudgmentTests(unittest.TestCase):
         assert judgment.model == CONFIGURED_JUDGE
         assert set(judgment.state) == {"config", "change"}
         decision = judgment.decisions["impact"]
-        assert decision["mode"] == "enforced"
+        assert decision["mode"] == "shadow"
         directory = (
             rails_kernel._harness_root() / rails_kernel.JUDGMENTS / judgment.name
         )
