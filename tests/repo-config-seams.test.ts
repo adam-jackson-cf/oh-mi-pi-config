@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { afterAll, beforeAll, describe, test } from "bun:test";
@@ -118,10 +118,21 @@ describe("repo config from a real repository", () => {
 		assert.equal((await resolveConfig(realExec(), ENGINE, repos.main)).kind, "ok");
 		unlinkSync(repos.config);
 		const environment = engineEnvironment(ENGINE);
-		assert.equal(environment, resolve(ENGINE, "../../../../.venv-engine"));
+		assert.equal(environment, resolve(realpathSync(ENGINE), "../../../../.venv-engine"));
 		assert.ok(relative(resolve(ENGINE, ".."), environment).startsWith(".."), "the environment is outside the extension");
 		assert.ok(existsSync(join(environment, "pyvenv.cfg")), "uv ran the engine in that environment");
 	}, TIMEOUT_MS);
+
+	test("a linked engine, as in a test home, uses the checkout's .venv-engine, not one beside the link", () => {
+		const home = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-linked-engine-")));
+		try {
+			const linked = join(home, ".omp/agent/extensions/agent-rails/engine");
+			mkdirSync(resolve(linked, ".."), { recursive: true });
+			symlinkSync(ENGINE, linked);
+			assert.equal(engineEnvironment(linked), engineEnvironment(ENGINE));
+			assert.equal(engineEnvironment(ENGINE), resolve(realpathSync(ENGINE), "../../../../.venv-engine"));
+		} finally { rmSync(home, { recursive: true, force: true }); }
+	});
 
 	test("the engine runs once per content: an edit reruns it, a deleted file is missing and drops the cache", async () => {
 		const pi = realExec();

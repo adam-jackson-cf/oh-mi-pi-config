@@ -543,7 +543,7 @@ describe("code duplication at the PR", () => {
 		} finally { clean.cleanup(); }
 	});
 
-	test("commits never run the proposer, and a proposer failure never holds a PR while every decision is in shadow", async () => {
+	test("commits never run the proposer, and a proposer failure never holds a PR while every decision is in shadow; the owner is told once", async () => {
 		const h = harness({ extra: { guardrailsIndexCommand: ["sh", "-c", "echo 'model not installed' >&2; exit 1", "index"] } });
 		try {
 			h.govern();
@@ -553,6 +553,10 @@ describe("code duplication at the PR", () => {
 			withMergeBase(h);
 			assert.equal(await h.emit("session_stop"), undefined);
 			assert.equal(h.judged.calls.some(call => call.question === "same_operation"), false, "nothing was proposed, so nothing is judged");
+			await h.emit("session_stop");
+			const told = h.notes.filter(note => note.includes("the PR's duplication was not judged (shadow, not blocking)"));
+			assert.equal(told.length, 1, h.notes.join("; "));
+			assert.ok(told[0]?.includes("model not installed"), told[0]);
 		} finally { h.cleanup(); }
 	});
 });

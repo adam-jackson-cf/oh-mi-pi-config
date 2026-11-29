@@ -790,6 +790,7 @@ dependencies = [
 [package.optional-dependencies]
 index = [
     { name = "fastembed" },
+    { name = "huggingface-hub" },
     { name = "numpy" },
 ]
 pytest = [
@@ -800,10 +801,11 @@ pytest = [
 requires-dist = [
     { name = "ast-grep-py", specifier = "==0.51.0" },
     { name = "fastembed", marker = "extra == 'index'", specifier = "==0.9.1" },
+    { name = "huggingface-hub", marker = "extra == 'index'", specifier = "==1.33.0" },
     { name = "numpy", marker = "extra == 'index'", specifier = "==2.4.6" },
     { name = "pytest", marker = "extra == 'pytest'", specifier = "==9.1.1" },
 ]
-provides-extras = ["pytest", "index"]
+provides-extras = ["index", "pytest"]
 
 [[package]]
 name = "h11"

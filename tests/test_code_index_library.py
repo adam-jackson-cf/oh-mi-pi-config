@@ -83,6 +83,14 @@ interface Array<T> {
     /** Returns the item located at the specified index. */
     at(index: number): T | undefined;
 }
+/** A mapping of keys to values that remembers insertion order. */
+declare class OrderedMap<K, V> extends Base {
+    /** Returns the value stored under a key. */
+    get(key: K): V | undefined;
+}
+/** A readable source of bytes. */
+declare abstract class Source {}
+declare class Undocumented {}
 """
 
 
@@ -168,7 +176,18 @@ class LibrarySetTests(unittest.TestCase):
             )
         )
         by_name = {item.qualname: item for item in found}
-        assert sorted(by_name) == ["Array.at", "node:fs.readFileSync", "parseInt"]
+        assert sorted(by_name) == [
+            "Array.at",
+            "OrderedMap",
+            "OrderedMap.get",
+            "Source",
+            "node:fs.readFileSync",
+            "parseInt",
+        ]
+        assert by_name["OrderedMap"].kind == "class"
+        assert by_name["OrderedMap"].signature == "class OrderedMap<K, V> extends Base"
+        assert by_name["Source"].signature == "abstract class Source"
+        assert by_name["OrderedMap.get"].kind == "function"
         assert "Converts a string to an integer" in by_name["parseInt"].docstring
         assert "encoding" not in by_name["node:fs.readFileSync"].signature
         assert library.api_text(by_name["Array.at"]).startswith("Array.at\n")

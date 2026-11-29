@@ -14,7 +14,7 @@ guardrails = "guardrails.commands.cli:main"
 [project.optional-dependencies]
 # The code index behind the duplication and placement proposers embeds definitions with a pinned
 # model; the harness runs those commands with `--extra index`, and CI never does.
-index = ["fastembed==0.9.1", "numpy==2.4.6"]
+index = ["fastembed==0.9.1", "huggingface-hub==1.33.0", "numpy==2.4.6"]
 pytest = ["pytest==9.1.1"]
 
 [build-system]

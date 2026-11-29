@@ -54,7 +54,7 @@ const say = (ctx: OnboardingContext, text: string, level: "info" | "error" = "in
 const reply = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
 /** The fixed instruction /agentrails onboard sends the agent while setup sections are missing. */
-export function onboardingInstruction(slug: string, root: string, gaps: string[]): string {
+export function onboardingInstruction(slug: string, root: string, gaps: string[], codeIndexSetup: string): string {
 	return [
 		`Agent rails onboarding for ${slug}. The owner ran /agentrails onboard; still missing: ${gaps.join(", ")}.`,
 		"1. Read skill://setup-repo-proofs and run it against this repository. Record what it settles with the agentrails_config tool:",
@@ -65,8 +65,11 @@ export function onboardingInstruction(slug: string, root: string, gaps: string[]
 		"2. Read skill://test-guidance and run it against this repository. It writes no rails config: translate its tier map, adoption choice and " +
 			"signed plan into the tests section schema (the extension's engine/data/config-template.json, tests) and record it with the agentrails_config tool.",
 		`   A draft from \`guardrails init --repo ${root} --out <a file outside the repository>\` may seed these sections.`,
-		"3. Do not edit .git/info/exclude: the extension keeps /.agentrails/ and /.proofs/ out of Git. Set core.hooksPath only to a directory inside the repository (for example .githooks); any other value is refused.",
-		"4. When every section is recorded, ask the owner to run /agentrails onboard again: it runs a short Q&A and writes .agentrails/config.json.",
+		`3. Once the repository's declared dependencies are installed, run \`bash ${codeIndexSetup} --repo ${root}\`. It installs the code index's pinned model ` +
+			"on this machine (about 640 MB, on the first run only) and builds this repository's index, which the PR duplication judgments read. " +
+			"If it reports a DUPLICATION.code-index finding, fix what it names (for example install the missing dependency) and run it again.",
+		"4. Do not edit .git/info/exclude: the extension keeps /.agentrails/ and /.proofs/ out of Git. Set core.hooksPath only to a directory inside the repository (for example .githooks); any other value is refused.",
+		"5. When every section is recorded, ask the owner to run /agentrails onboard again: it runs a short Q&A and writes .agentrails/config.json.",
 	].join("\n");
 }
 
@@ -168,7 +171,7 @@ async function startOnboarding(run: Run, state: Located, slug: string, gaps: str
 	await ensureRepoExcludes(run.pi, state.main);
 	run.deps.session(run.ctx).onboarding.add(state.main);
 	say(run.ctx, `Agent rails: onboarding ${slug} started. The agent runs the setup skills and records: ${gaps.join(", ")}. Then run /agentrails onboard again.`);
-	await run.pi.sendUserMessage(onboardingInstruction(slug, state.main, gaps));
+	await run.pi.sendUserMessage(onboardingInstruction(slug, state.main, gaps, resolve(run.deps.engineDir, "..", "setup", "code-index.sh")));
 }
 
 async function finishOnboarding(run: Run, state: Located, slug: string, draft: Draft): Promise<void> {

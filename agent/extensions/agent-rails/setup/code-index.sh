@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install the code index's pinned embedding model on this machine, then build a repository's index.
-# Onboarding runs it once per machine and once per repository; rerunning it is safe and fast.
+# Onboarding has the agent run it once per repository, which installs the model on a new machine;
+# rerunning it is safe and fast.
 set -euo pipefail
 
 usage() {

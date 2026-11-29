@@ -35,6 +35,7 @@ from guardrails.context.code_index.definitions import (
     evidence as definition_evidence,
     extract,
     parse,
+    signature as header,
     walk,
 )
 from guardrails.context.code_index.embedding import embed
@@ -72,6 +73,8 @@ DECLARATION_KINDS = frozenset({
     "method_signature",
     "function_declaration",
 })
+# A declared class is an API of its own, beside its methods: its signature is its header.
+CLASS_DECLARATION_KINDS = frozenset({"class_declaration", "abstract_class_declaration"})
 GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?([\w./~-]+)\s+(v[\w.+-]+)", re.MULTILINE)
 
 
@@ -125,10 +128,11 @@ def _public(path: PurePosixPath, item: Definition, language: str) -> bool:
 
 
 def _declarations(path: str, text: str) -> list[Definition]:
-    """Function and method signatures a TypeScript declaration file exports."""
+    """Function, method and class signatures a TypeScript declaration file exports."""
     found = []
     for node in walk(parse(text, "typescript")):
-        named = node.field("name") if node.kind() in DECLARATION_KINDS else None
+        declared = node.kind() in DECLARATION_KINDS | CLASS_DECLARATION_KINDS
+        named = node.field("name") if declared else None
         if named is None:
             continue
         owner = node.parent()
@@ -140,16 +144,17 @@ def _declarations(path: str, text: str) -> list[Definition]:
         owner_text = owner_name.text().strip("\"'") if owner_name is not None else ""
         prefix = f"{owner_text}." if owner_text else ""
         span = node.range()
+        is_class = node.kind() in CLASS_DECLARATION_KINDS
         found.append(
             Definition(
                 path=path,
                 grammar="typescript",
-                kind="function",
+                kind="class" if is_class else "function",
                 name=named.text(),
                 qualname=prefix + named.text(),
                 start_line=span.start.line + 1,
                 end_line=span.end.line + 1,
-                signature=node.text(),
+                signature=header(node, node.text()) if is_class else node.text(),
                 docstring=_comment_doc(node),
                 text="",
                 body_hash="",

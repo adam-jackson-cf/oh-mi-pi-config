@@ -164,10 +164,10 @@ describe("the onboarding Q&A", () => {
 	});
 
 	test("the onboarding instruction maps each skill's outputs to its sections", () => {
-		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"]);
+		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
 		for (const fragment of [
 			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "/.proofs/", "/agentrails onboard again",
+			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "/agentrails onboard again",
 		]) assert.ok(text.includes(fragment), fragment);
 	});
 });

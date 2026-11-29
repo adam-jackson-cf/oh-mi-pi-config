@@ -63,10 +63,13 @@ def problems() -> list[str]:
 
 
 def install() -> list[str]:
-    """Fetch the pinned model into the agent dir; the deploy step runs this, never a check."""
-    from fastembed import TextEmbedding
+    """Fetch the pinned revision's files into the agent dir; the deploy step runs this, never a
+    check. The revision is named, so a newer default branch on the hub never changes what lands."""
+    from huggingface_hub import snapshot_download
 
-    TextEmbedding(MODEL, cache_dir=str(model_dir()))
+    snapshot_download(
+        MODEL, revision=REVISION, cache_dir=str(model_dir()), allow_patterns=list(FILES)
+    )
     return problems()
 
 
@@ -81,7 +84,8 @@ def model() -> TextEmbedding:
             + "; ".join(found)
             + ". Run `guardrails code-index install-model` (the deploy step does this)."
         )
-    return TextEmbedding(MODEL, cache_dir=str(model_dir()), local_files_only=True)
+    # Load the verified snapshot itself, never whatever revision the cache's refs name.
+    return TextEmbedding(MODEL, specific_model_path=str(snapshot()))
 
 
 def embed(texts: list[str]) -> np.ndarray:

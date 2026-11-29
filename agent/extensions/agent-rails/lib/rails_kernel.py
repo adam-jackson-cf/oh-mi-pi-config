@@ -127,8 +127,13 @@ _STORE: list[ModuleType] = []
 _REPO_CONFIG: list[ModuleType] = []
 ENGINE_PATH = "agent/extensions/agent-rails/engine"
 # The engine's uv environment, at the checkout root as lib/engine-run.ts places it: uv would
-# otherwise create engine/.venv inside the extension's source folders.
+# otherwise create engine/.venv inside the extension's source folders. A linked engine resolves
+# to the checkout it links to, so it reuses that checkout's environment.
 ENGINE_ENVIRONMENT = ".venv-engine"
+
+
+def _engine_environment() -> Path:
+    return (_harness_root() / ENGINE_PATH).resolve().parents[3] / ENGINE_ENVIRONMENT
 
 
 def _guardrails_modules(names: tuple[str, ...], purpose: str) -> list[ModuleType]:
@@ -3231,7 +3236,7 @@ def _proposals(
     runner = (
         [
             "env",
-            f"UV_PROJECT_ENVIRONMENT={_harness_root() / ENGINE_ENVIRONMENT}",
+            f"UV_PROJECT_ENVIRONMENT={_engine_environment()}",
             "uv",
             "run",
             "--quiet",

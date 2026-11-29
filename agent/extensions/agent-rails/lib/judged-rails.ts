@@ -476,10 +476,18 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		if (!("failure" in flagged)) duplicationAtHead.set(view.headRefOid, flagged);
 		return flagged;
 	}
-	/** Why duplication holds the PR: its enforced flags with the rubric, or a failure while a decision is enforced. */
+	// The heads whose unjudged duplication the owner has been told about, so each turn end does not repeat it.
+	const unjudgedNoted = new Set<string>();
+	/** Why duplication holds the PR: its enforced flags with the rubric, or a failure while a decision is enforced.
+	 * In shadow mode a failure holds nothing; the owner, not the agent, is told once per head. */
 	async function duplicationHold(root: string, view: PrView, ctx: ExtensionContext): Promise<string | undefined> {
 		const flagged = await duplicationFlags(root, view, ctx);
-		if ("failure" in flagged) return await duplicationEnforced() ? flagged.failure : undefined;
+		if ("failure" in flagged) {
+			if (await duplicationEnforced()) return flagged.failure;
+			if (!unjudgedNoted.has(view.headRefOid)) ctx.ui.notify(`Agent rails: the PR's duplication was not judged (shadow, not blocking): ${flagged.failure}`, "info");
+			unjudgedNoted.add(view.headRefOid);
+			return undefined;
+		}
 		if (!flagged.length) return undefined;
 		return `these definitions the PR adds or changes carry out an operation the repository or a library already provides: ${flagged.join("; ")}. ${DUPLICATION_RUBRIC}`;
 	}
