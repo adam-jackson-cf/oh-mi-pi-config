@@ -10,7 +10,8 @@ A setup spans several sessions (units land and merge one by one), so the run kee
   appends `/.proofs/` to the Git exclude file when absent, and starts `state.json`; `"resumed": true` means one already existed.
 - `python3 <skill>/scripts/run_state.py check --repo <target>` after each step writes its keys (expect exit 0; exit 1 lists each problem).
 - `python3 <skill>/scripts/run_state.py finish --repo <target>` (Step 7; expect exit 0): it fails on any `pending` decision or
-  placeholder, then deletes `inventory`, `dry_run` and `proposal` and prints the kept keys, every `blocked` decision, every unit not
+  placeholder, then deletes `inventory`, `dry_run` and `proposal` and prints the kept keys, the `blocked` decisions whose
+  `subject` is a catalogue rule ID (`blocked_rules`), every other `blocked` decision (`blocked_other`), every unit not
   `landed`, every unit with `open_work` above 0, and `status`: `complete` when there are none, else `incomplete`.
 
 ## `state.json`

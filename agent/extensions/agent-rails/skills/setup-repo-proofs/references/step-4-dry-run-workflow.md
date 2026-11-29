@@ -42,6 +42,11 @@ before changing the target.
      `[scope]` `claims`), the whole-repository run stays red, and its `refactor` or `behaviour` fixes are follow-on work;
    - `hold`: built and proven, landing once its fixes are ready; meanwhile its rules are `blocked`.
    A rule whose contract states its own whole-repository scope (the dependency audit) is `land` or `hold`, never narrowed.
+   One unit's fixes can change another's narrowed scope (shfmt reformatting every script puts every script in ShellCheck's
+   `changed` set): in landing order, apply each earlier unit's planned `mechanical` fixes on a scratch branch of the clone, rerun
+   the action 2 `changed` lists there, add the paths its planned `behaviour` and `refactor` fixes add, rename or edit, rerun each
+   later control's narrowed run over those lists, and set its landing state from that rerun. Report
+   each such interaction with the units, paths and finding counts it changed.
    When the recommended scope differs from the Step 0 draft, update the `scope` decision before Step 5.
 7. Rerun the Step 3 structure-only validator command (exit 0 prints `proofs STRUCTURE_ONLY`; exit 1 lists every
    missing rule, unbound claim and malformed entry). Report its output as planning evidence, never as proof.
@@ -57,7 +62,7 @@ before changing the target.
    zero findings. Include the full-plan total even when a narrower rollout or rule set is recommended.
 10. Keep candidate files, the draft `proofs.toml` and command output in the candidate root, and write the views, fix classes,
     regressions, landing states and costs to `state.json` `dry_run`, then run `run_state.py check`.
-    Do not run fix mode, apply fixes to target code or stage files beyond the action 5 trial.
+    Do not run fix mode, apply fixes to target code or stage files beyond the action 5 trial and the action 6 replay, both in the clone.
 
 ## Done when
 

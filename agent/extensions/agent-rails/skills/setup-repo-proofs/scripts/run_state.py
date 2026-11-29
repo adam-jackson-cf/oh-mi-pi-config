@@ -14,8 +14,10 @@ check: fails on an unknown top-level key, a schema other than 1, a placeholder v
 decisions with one subject, or a decision without subject, status (pending, approved or blocked), detail and date
 (YYYY-MM-DD), or a unit without control, status (planned, landed or held) and open_work (a whole number).
 finish: runs check, also fails on any pending decision, then deletes inventory, dry_run and proposal and prints
-{"status": "complete" | "incomplete", "kept": [...], "blocked": [...], "unlanded": [...], "open_work": [...]}; incomplete
-when any decision is blocked, any unit is not landed or any unit has open work.
+{"status": "complete" | "incomplete", "kept": [...], "blocked_rules": [...], "blocked_other": [...], "unlanded": [...],
+"open_work": [...]}: blocked_rules lists the blocked decisions whose subject is a rule ID of the skill's catalogue
+(assets/guardrail-rules.json), blocked_other every other blocked decision; incomplete when any decision is blocked, any
+unit is not landed or any unit has open work.
 Exit 0: done. Exit 1: every problem printed as 'run-state FAIL: <problem>'. Exit 2: not a Git work tree, no state.json
 (check, finish) or unreadable JSON. Python 3.11+, standard library only.
 """
@@ -44,6 +46,7 @@ STATUSES = {"pending", "approved", "blocked"}
 UNIT_STATUSES = {"planned", "landed", "held"}
 PLACEHOLDER = re.compile(r"^(?:tbd|todo|n/a|<.*>)$", re.IGNORECASE)
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CATALOGUE = Path(__file__).resolve().parents[1] / "assets" / "guardrail-rules.json"
 
 
 class StateError(Exception):
@@ -160,11 +163,19 @@ def check(data: dict[str, Any], *, final: bool) -> list[str]:
     return problems
 
 
-def finish(repo: Path) -> tuple[list[str], dict[str, Any]]:
+def rule_ids(catalogue: Path) -> set[str]:
+    try:
+        return {row["id"] for row in json.loads(catalogue.read_text(encoding="utf-8"))["rules"]}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise StateError(f"cannot read catalogue {catalogue}: {error}") from error
+
+
+def finish(repo: Path, catalogue: Path = CATALOGUE) -> tuple[list[str], dict[str, Any]]:
     path, data = load(repo)
     problems = check(data, final=True)
     if problems:
         return problems, {}
+    rules = rule_ids(catalogue)
     for key in TEMPORARY:
         data.pop(key, None)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -172,7 +183,9 @@ def finish(repo: Path) -> tuple[list[str], dict[str, Any]]:
     unlanded = [unit["control"] for unit in data.get("units", []) if unit["status"] != "landed"]
     open_work = [unit["control"] for unit in data.get("units", []) if unit["open_work"] > 0]
     status = "incomplete" if blocked or unlanded or open_work else "complete"
-    return [], {"status": status, "kept": sorted(data), "blocked": blocked, "unlanded": unlanded, "open_work": open_work}
+    return [], {"status": status, "kept": sorted(data), "blocked_rules": [subject for subject in blocked if subject in rules],
+                "blocked_other": [subject for subject in blocked if subject not in rules], "unlanded": unlanded,
+                "open_work": open_work}
 
 
 def self_test() -> int:
@@ -204,14 +217,30 @@ def self_test_cases() -> int:
         del state["extra"]
         (repo / ".proofs" / "state.json").write_text(json.dumps(state), encoding="utf-8")
         assert finish(repo)[0] == ["pending decision: scope"]
+        decision.update(status="approved")
+        (repo / ".proofs" / "state.json").write_text(json.dumps(state), encoding="utf-8")
+        try:
+            finish(repo, repo / "missing.json")
+        except StateError:
+            pass
+        else:
+            raise AssertionError("finish accepted a missing catalogue")
+        assert "inventory" in json.loads((repo / ".proofs" / "state.json").read_text(encoding="utf-8"))
         decision.update(status="blocked", detail="no CI provider")
         (repo / ".proofs" / "state.json").write_text(json.dumps(state), encoding="utf-8")
-        assert finish(repo) == ([], {"status": "incomplete", "kept": ["decisions", "schema"], "blocked": ["scope"], "unlanded": [],
-                                    "open_work": []})
+        assert finish(repo) == ([], {"status": "incomplete", "kept": ["decisions", "schema"], "blocked_rules": [],
+                                    "blocked_other": ["scope"], "unlanded": [], "open_work": []})
+        rule = {"subject": "GATE.self-check", "status": "blocked", "detail": "no host protection", "date": "2026-01-02"}
+        review = {"subject": "owner-review", "status": "blocked", "detail": "single owner", "date": "2026-01-02"}
+        mixed = {"schema": 1, "decisions": [rule, review]}
+        (repo / ".proofs" / "state.json").write_text(json.dumps(mixed), encoding="utf-8")
+        assert finish(repo) == ([], {"status": "incomplete", "kept": ["decisions", "schema"],
+                                     "blocked_rules": ["GATE.self-check"], "blocked_other": ["owner-review"],
+                                     "unlanded": [], "open_work": []})
         landed: dict[str, Any] = {"schema": 1, "units": [{"control": "ruff", "status": "landed", "open_work": 0}]}
         (repo / ".proofs" / "state.json").write_text(json.dumps(landed), encoding="utf-8")
-        assert finish(repo) == ([], {"status": "complete", "kept": ["schema", "units"], "blocked": [], "unlanded": [],
-                                     "open_work": []})
+        assert finish(repo) == ([], {"status": "complete", "kept": ["schema", "units"], "blocked_rules": [],
+                                     "blocked_other": [], "unlanded": [], "open_work": []})
         landed["units"][0]["open_work"] = 3
         (repo / ".proofs" / "state.json").write_text(json.dumps(landed), encoding="utf-8")
         assert finish(repo)[1]["status"] == "incomplete" and finish(repo)[1]["open_work"] == ["ruff"]

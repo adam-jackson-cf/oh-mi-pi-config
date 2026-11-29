@@ -27,7 +27,6 @@ Which tests each event runs, and where timing blocks, is [test evidence](test-ev
    manual dispatch) or on a schedule, as a process separate from commit work. A later job blocks only what it gates (a release); its status
    is never a required merge status. A claim it enforces (`TEST.mutation-sensitivity`) names it as a `later` point.
 
-
 ## Scope and diff base
 
 Every check that judges added lines or paths or compares with a base (`CODE.*`, `STRUCT.*`, `NAME.*`, `RENAME.residue`,
@@ -38,6 +37,9 @@ remote-tracking ref (`origin/main`) so it resolves in CI and local clones; CI ch
 The check entrypoint resolves `<base>` to a commit (`git rev-parse <base>^{commit}`) before it enters any snapshot or temporary clone,
 where a remote-tracking ref does not resolve. Every check, including one that reads whole files, lists the same event's files:
 the index at commit (`git ls-files --cached`, reading staged content) and the checked-out head in CI.
+A tool that discovers files on disk (mypy package or `files` mode, pytest `testpaths`, a directory argument) is passed the listed
+files explicitly and keeps only findings in them; a tool that cannot take a file list is a Step 2 design conflict with a recommended
+change, never silently kept.
 Under `changed`, for the claims `[scope]` `claims` names, the check entrypoint gates the added, modified and renamed files against that base: it passes
 them whole to
 file-based tools, runs package-based tools (golangci-lint, go vet, `go/analysis` checkers) on the packages holding them, and keeps

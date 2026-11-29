@@ -46,14 +46,18 @@ Prove that no applicable rule is merely named, skipped or disconnected from exec
    Rerun the validator after repairs; compare final paths with the approved dry-run matrix. Confirm superseded contracts were
    removed or record why nothing could be removed.
 9. Run `python3 <skill>/scripts/run_state.py finish --repo <target>` (expect exit 0; on exit 1 resolve each `pending` decision or
-   placeholder it prints). It prints `complete`, or `incomplete` with each `blocked` decision, each unit not landed and each unit with
-   `open_work`. Return the result format with rule IDs, scope, commands and results, change counts, documentation changes,
-   the kept run state it prints and every `blocked` decision as a blocker.
+   placeholder it prints). It prints `complete`, or `incomplete` with the `blocked` decisions split into `blocked_rules` (subject a
+   catalogue rule ID) and `blocked_other` (owner review, for example), each unit not landed and each unit with `open_work`.
+   Compare action 1's missing-rule list with `blocked_rules` less each rule a `proofs.toml` claim or exclusion covers: the two are equal.
+   A covered blocked rule (`GATE.self-check`, which the validator's own claim covers, when the tier sets no host protection) is reported
+   as a blocker unenforced by the tier, never as missing; a `blocked_other` decision is a blocker outside the rule list.
+   Return the result format with rule IDs, scope, commands and results, change counts, documentation changes,
+   the kept run state it prints and every `blocked` decision as a blocker, the two lists apart.
 
 ## Done when
 
 - Every rule the approved tier enables is implemented, invoked and proven; the `--catalog` run fails only on action 1's blockers, and its
-  missing-rule list equals the `blocked` decisions.
+  missing-rule list equals the `blocked_rules` no claim or exclusion covers (action 9); covered ones and `blocked_other` are reported apart.
 - The result states `complete` or `incomplete` with every reason.
 - The validator passes with live host queries; hook, CI and validator points, parity, host protection and approved scope pass or have
   concrete blockers.
