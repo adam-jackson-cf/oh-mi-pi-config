@@ -27,7 +27,7 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
     serves the same job; or the kind folder's own infrastructure, such as a base class or registry
     that the other files in `folder` build on.
   - The council's guide for the labelled files is
-    [questions/technical_kind_grouping@a856af7e3d083f02f854ab8dab200709d9cc2124a8fa21ab7c420324c2c594db.md](questions/technical_kind_grouping@a856af7e3d083f02f854ab8dab200709d9cc2124a8fa21ab7c420324c2c594db.md).
+    [questions/technical_kind_grouping@4c0679065dfc0ffd22fcf232d69fe3990387e0881b46eca8520b663ed2b7338c.md](questions/technical_kind_grouping@4c0679065dfc0ffd22fcf232d69fe3990387e0881b46eca8520b663ed2b7338c.md).
 - H1 `home_folder` (one code-proposed changed file with its current folder and the folder the code
   index places nearest it; label the correct option key, `current` or `alternative`; shadow mode):
   - current: `file` serves the capability shown in `folders.current`: its symbols model, call or run
@@ -62,7 +62,7 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
     pair, such as rows and columns; equal values with different roles, such as a timeout and a retry
     count that both hold 30; or one name is a third-party API name the code must match.
   - The council's guide for the labelled pairs is
-    [questions/same_thing@58135b4af5078201bee9ca6e4699458f3401e74c7d3b560cdfa3416e3a96c237.md](questions/same_thing@58135b4af5078201bee9ca6e4699458f3401e74c7d3b560cdfa3416e3a96c237.md).
+    [questions/same_thing@2e2ce79b96ecbd3845dd3ca5c7199d94a9154a02b6b45a929aa0a6b5abf8cf39.md](questions/same_thing@2e2ce79b96ecbd3845dd3ca5c7199d94a9154a02b6b45a929aa0a6b5abf8cf39.md).
 
 - C1 `consumer_placement` (one code-proposed runnable file, asked as the `kind` Choice in two
   option orders; a finding is mean P(`finished_tool`) at or above the threshold):
@@ -78,7 +78,7 @@ Each rule quotes the question's criteria in [questions.json](questions.json).
 - `library`: Code other code is meant to import: classes and functions that callers use, with at
     most a small demo or self-check under a main guard.
   - The council's guide for the labelled files is
-    [questions/consumer_placement@b85c890c3a97490cc4553a1d3d28222d4b874ed98bf8292b223c8655dfdb2cdb.md](questions/consumer_placement@b85c890c3a97490cc4553a1d3d28222d4b874ed98bf8292b223c8655dfdb2cdb.md).
+    [questions/consumer_placement@31be02f8c00a9c93816db0777cfcf5fa4e66536b4f0e3838db201f92f9592038.md](questions/consumer_placement@31be02f8c00a9c93816db0777cfcf5fa4e66536b4f0e3838db201f92f9592038.md).
 
 ## Shared rules
 

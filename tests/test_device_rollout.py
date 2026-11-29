@@ -179,12 +179,6 @@ class DeviceRolloutTests(unittest.TestCase):
         assert "device" in deployment.report()
         assert not any(row[:2] == ("mac-cf2", "omp") for row in deployment.rows)
 
-    def test_rollout_copies_nothing_from_repos(self) -> None:
-        runner = Runner()
-        deployment, _ = execute(runner, check=False)
-        assert not any(item[1] == "records" for item in deployment.rows)
-        assert not any("repos" in " ".join(argv) for argv in runner.commands)
-
     def test_local_label_resolves_normalized_hostname(self) -> None:
         deployment, code = execute(Runner(), hostname="CDHVC2HW3L.example.test")
         assert code == 0

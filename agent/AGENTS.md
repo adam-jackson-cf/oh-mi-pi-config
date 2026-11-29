@@ -24,7 +24,7 @@ review, then read each one in full. NEVER sample, skim, or keyword-scan a
 subset. Name any source that cannot be read and why. Require the same of
 delegated agents, with a read / not-read coverage list.
 
-        <!-- OMP_GLOBAL_RULES_END -->
+<!-- OMP_GLOBAL_RULES_END -->
 
 Never run Git in or copy into the NUC's `~/.omp`; `omp-config-pull.service` deploys it from `nuc-config`.
 Restart OMP sessions on each device after rails or extension changes; old sessions keep the old rails.
