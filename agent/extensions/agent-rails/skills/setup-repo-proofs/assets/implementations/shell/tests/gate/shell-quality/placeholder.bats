@@ -67,3 +67,18 @@ setup() {
 	[ "$status" -eq 2 ]
 	[[ "$output" == *"--exclude needs a glob"* ]]
 }
+
+@test "a tracked symlink is skipped, so scripts outside the repository are never read" {
+	repo="$BATS_TEST_TMPDIR/repo"
+	outside="$BATS_TEST_TMPDIR/outside"
+	mkdir -p "$repo" "$outside"
+	cp "$fixtures/violating/release.sh" "$outside/vendor.sh"
+	ln -s "$outside/vendor.sh" "$repo/vendor.sh"
+	ln -s "$outside/vendor.sh" "$repo/deploy"
+	git -C "$repo" init -q
+	git -C "$repo" add vendor.sh deploy
+	cd "$repo"
+	run bash "$checker"
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}

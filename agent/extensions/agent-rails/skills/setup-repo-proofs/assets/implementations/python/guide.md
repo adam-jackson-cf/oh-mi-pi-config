@@ -66,3 +66,4 @@ without adaptation does not satisfy the coverage validator. Prove every applicab
 Bundled exclusions, the same rule in every pack: dependency and tool-cache folders
 (`.git/`, `.venv/`, `venv/`, `.tox/`, `__pycache__/`, the Mypy, pytest and Ruff caches, `node_modules/`) are skipped at any depth, and build
 output (`build/`, `dist/`, `.build/`) only at the repository root, since a nested folder of that name can be source.
+A tracked symlink is never followed, so code outside the repository is never judged.

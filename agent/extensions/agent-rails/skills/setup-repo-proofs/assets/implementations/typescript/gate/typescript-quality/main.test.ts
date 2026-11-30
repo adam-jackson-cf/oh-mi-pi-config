@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
@@ -36,4 +39,16 @@ test("unknown options are a usage error", () => {
   const result = run(["--bogus"]);
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage: node main\.ts/);
+});
+
+test("a tracked symlink is skipped, so code outside the repository is never read", () => {
+  const outside = mkdtempSync(path.join(tmpdir(), "outside-"));
+  const repo = mkdtempSync(path.join(tmpdir(), "repo-"));
+  writeFileSync(path.join(outside, "vendor.ts"), 'export function run(): void {\n  throw new Error("TODO");\n}\n');
+  symlinkSync(path.join(outside, "vendor.ts"), path.join(repo, "vendor.ts"));
+  spawnSync("git", ["-C", repo, "init", "-q"]);
+  spawnSync("git", ["-C", repo, "add", "vendor.ts"]);
+  const result = spawnSync(process.execPath, [entry, "--repo-root", repo], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "[typescript-quality] OK: 0 files checked");
 });

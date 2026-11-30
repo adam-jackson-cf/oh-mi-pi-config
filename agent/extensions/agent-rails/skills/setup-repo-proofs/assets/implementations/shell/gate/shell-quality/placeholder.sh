@@ -27,6 +27,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 shell_script() {
+	[ ! -L "$1" ] || return 1
 	case "$1" in
 	*.sh | *.bash) return 0 ;;
 	*/*.* | *.*) return 1 ;;
@@ -190,7 +191,7 @@ scan() {
 
 status=0
 for file in "${files[@]+"${files[@]}"}"; do
-	if excluded "$file"; then
+	if [ -L "$file" ] || excluded "$file"; then
 		continue
 	fi
 	scan "$file" || status=1

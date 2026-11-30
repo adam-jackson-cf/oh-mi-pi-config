@@ -53,3 +53,4 @@ names are not resolved, as the catalogue's `limits` state.
 Bundled exclusions, the same rule in every pack: dependency and tool-cache folders
 (`.git/`, `node_modules/`, `.turbo/`, `.next/`) are skipped at any depth, and build
 output (`build/`, `dist/`, `.build/`) only at the repository root, since a nested folder of that name can be source.
+A tracked symlink is never followed, so code outside the repository is never judged.

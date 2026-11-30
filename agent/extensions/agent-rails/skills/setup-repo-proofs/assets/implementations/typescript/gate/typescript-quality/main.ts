@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { renderFinding } from "./finding.ts";
@@ -62,13 +62,21 @@ function expandPath(repoRoot: string, raw: string): string[] {
   return [toRelpath(repoRoot, target)];
 }
 
+function isSymlink(repoRoot: string, relpath: string): boolean {
+  const absolute = path.join(repoRoot, relpath);
+  return existsSync(absolute) && lstatSync(absolute).isSymbolicLink();
+}
+
 function selectFiles(options: Options): string[] {
   const candidates =
     options.paths.length === 0
       ? trackedFiles(options.repoRoot, ["."])
       : options.paths.flatMap((raw) => expandPath(options.repoRoot, raw));
   const sources = candidates.filter(
-    (relpath) => extensions.has(path.extname(relpath)) && !isBundledExclusion(relpath),
+    (relpath) =>
+      extensions.has(path.extname(relpath)) &&
+      !isBundledExclusion(relpath) &&
+      !isSymlink(options.repoRoot, relpath),
   );
   return [...new Set(sources)].sort();
 }
