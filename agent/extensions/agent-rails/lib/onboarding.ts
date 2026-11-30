@@ -7,22 +7,21 @@ import { dirname, join, resolve } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext, type ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 import {
 	SECTION_SKILL, SETUP_SECTIONS, checkFile, checkSection, deleteDraft, draftGaps, draftPath, emptyDraft, engineChecked, ensureRepoExcludes,
-	readDraft, runConfigCheck, skillScope, skillVersion, writeConfig, writeDraft, type ConfigCheck, type Draft, type SetupSection,
+	neededApprovals, readDraft, runConfigCheck, skillScope, skillVersion, writeConfig, writeDraft, type ConfigCheck, type Draft, type SetupSection,
 } from "./config-writer.ts";
-import { QUESTIONNAIRE_VERSION, runQuestionnaire, type QaEnv, type QaSections } from "./questionnaire.ts";
-import { resolveConfig, type AgentRailsConfig, type Commands, type ConfigState, type EngineSection } from "./repo-config.ts";
+import { QUESTIONNAIRE_VERSION, runQuestionnaire, type CiContext, type ProposedPolicy, type QaEnv, type QaResult, type QaSections } from "./questionnaire.ts";
+import { resolveConfig, type AfterMerge, type AgentRailsConfig, type Commands, type ConfigState, type EngineSection } from "./repo-config.ts";
 import { parseOrigin } from "./git-paths.ts";
-import { registerOwnerApprovals } from "./owner-approvals.ts";
+import { githubLogin, registerOwnerApprovals } from "./owner-approvals.ts";
 import type { RailCode } from "./rails-ledger.ts";
 import { SUBPROCESS_TIMEOUT_MS } from "./rails-runtime.ts";
 
-export { QUESTIONS } from "./questionnaire.ts";
 export { skillVersion } from "./config-writer.ts";
 
 /** The session state onboarding shares with the rails: skill reads seen and repositories mid-onboarding (main checkouts). */
 export type OnboardingSession = { reads: Set<string>; onboarding: Set<string> };
 export type OnboardingContext = Pick<ExtensionContext, "cwd" | "hasUI" | "agent" | "sessionManager"> & {
-	ui: Pick<ExtensionUIContext, "select" | "confirm" | "input" | "notify">;
+	ui: Pick<ExtensionUIContext, "select" | "confirm" | "input" | "notify" | "formDialog">;
 };
 export type AgentRailsDeps = {
 	check: ConfigCheck; engineDir: string; skillsDir: string; session: (ctx: OnboardingContext) => OnboardingSession;
@@ -69,7 +68,8 @@ export function onboardingInstruction(slug: string, root: string, gaps: string[]
 			"on this machine (about 640 MB, on the first run only) and builds this repository's index, which the PR duplication judgments read. " +
 			"If it reports a DUPLICATION.code-index finding, fix what it names (for example install the missing dependency) and run it again.",
 		"4. Do not edit .git/info/exclude: the extension keeps /.agentrails/ and /.proofs/ out of Git. Set core.hooksPath only to a directory inside the repository (for example .githooks); any other value is refused.",
-		"5. When every section is recorded, ask the owner to run /agentrails onboard again: it runs a short Q&A and writes .agentrails/config.json.",
+		"5. When every section is recorded, ask the owner to run /agentrails onboard again: one form, preset to the recommended answers, " +
+			"asks the Q&A and the budget and exemption approvals the tests section needs, then writes .agentrails/config.json.",
 	].join("\n");
 }
 
@@ -105,19 +105,64 @@ async function listed(run: Run, main: string, flag: string): Promise<string> {
 	return ran.line;
 }
 
-async function ciContexts(run: Run, main: string, path: string): Promise<string[]> {
-	const found: string[] = [];
-	for (const [endpoint, query] of [["check-runs", ".check_runs[].name"], ["status", ".statuses[].context"]] as const) {
+async function ciContexts(run: Run, main: string, path: string): Promise<CiContext[]> {
+	const found = new Map<string, CiContext>();
+	for (const [endpoint, query, source] of [["check-runs", ".check_runs[].name", "check-run"], ["status", ".statuses[].context", "status"]] as const) {
 		const result = await run.pi.exec("gh", ["api", `${path}/${endpoint}`, "--jq", query], { cwd: main, timeout: SUBPROCESS_TIMEOUT_MS });
-		if (result.code === 0 && !result.killed) found.push(...result.stdout.split("\n").map(line => line.trim()).filter(Boolean));
+		if (result.code !== 0 || result.killed) continue;
+		for (const name of result.stdout.split("\n").map(line => line.trim()).filter(Boolean)) if (!found.has(name)) found.set(name, { name, source });
 	}
-	return [...new Set(found)];
+	return [...found.values()];
 }
 
-async function qaEnv(run: Run, at: { main: string; slug: string; branch: string }, current: QaSections | undefined): Promise<QaEnv> {
+// Dependabot opens its update PRs on dependabot/ branches; no agent wrote them, so no proof covers them.
+async function proposedPolicies(main: string, branch: string): Promise<ProposedPolicy[]> {
+	for (const name of ["dependabot.yml", "dependabot.yaml"]) {
+		if (await stat(join(main, ".github", name)).then(found => found.isFile(), () => false)) {
+			return [{ policy: { base: branch, headPrefix: "dependabot/", method: "rebase", proof: false }, why: `.github/${name} opens these PRs, and no agent wrote them` }];
+		}
+	}
+	return [];
+}
+
+type QaAt = { main: string; slug: string; branch: string };
+
+async function qaEnv(run: Run, at: QaAt, config: Pick<AgentRailsConfig, "tests" | "approvals">, current: QaSections | undefined): Promise<QaEnv> {
 	const rules = rulesList.parse(JSON.parse(await listed(run, at.main, "--list-rules"))).rules;
 	const questions = questionsList.parse(JSON.parse(await listed(run, at.main, "--list-questions"))).questions;
-	return { rules, questions, current, contexts: () => ciContexts(run, at.main, `repos/${at.slug}/commits/${at.branch}`) };
+	const needed = await neededApprovals(run.pi, run.deps.check, at.main, config.tests);
+	const pending = needed.filter(entry => !config.approvals.some(approval => approval.kind === entry.kind && approval.target === entry.target));
+	return {
+		branch: at.branch, rules, questions, current, pending, problems: [],
+		contexts: await ciContexts(run, at.main, `repos/${at.slug}/commits/${at.branch}`),
+		proposedPolicies: current === undefined ? await proposedPolicies(at.main, at.branch) : [],
+	};
+}
+
+/**
+ * Runs the Q&A until the engine accepts the config it gives, then writes it. A refusal shows the
+ * form again with the engine's problems and the owner's answers kept.
+ */
+async function answeredConfig(run: Run, main: string, base: QaBase, env: QaEnv): Promise<"written" | "cancelled" | { failure: string }> {
+	if (!run.ctx.ui.formDialog) return { failure: "this omp host cannot show forms; run /agentrails in omp's terminal UI" };
+	let next = env;
+	for (;;) {
+		const answered = await runQuestionnaire(run.ctx.ui, next);
+		if (answered === undefined) return "cancelled";
+		const approvals = await signedApprovals(run, main, answered);
+		if (approvals instanceof Error) return { failure: `the owner's GitHub login is needed for approvedBy and ${approvals.message}` };
+		const written = await writeConfig(run.pi, run.deps.check, main, withQa({ ...base, approvals: [...base.approvals, ...approvals] }, answered.sections));
+		if (written.ok) return "written";
+		next = { ...next, current: answered.sections, problems: written.problems };
+	}
+}
+
+async function signedApprovals(run: Run, main: string, answered: QaResult): Promise<AgentRailsConfig["approvals"] | Error> {
+	if (!answered.approved.length) return [];
+	const login = await githubLogin(run.pi, main);
+	if (login instanceof Error) return login;
+	const approvedAt = new Date().toISOString();
+	return answered.approved.map(entry => ({ kind: entry.kind, target: entry.target, reason: `${entry.detail}; approved in the agent-rails Q&A`, approvedBy: login, approvedAt }));
 }
 
 /** The Q&A sections of a config, to prefill /agentrails configure. */
@@ -128,34 +173,35 @@ export function qaSections(config: AgentRailsConfig): QaSections {
 	return sections;
 }
 
-/** config with the Q&A's sections; gates.audit follows commands.audit, and afterMerge is dropped when the owner declined it. */
-export function withQa(config: AgentRailsConfig, qa: QaSections): AgentRailsConfig {
-	const { afterMerge: _previous, ...rest } = config;
+type QaBase = Omit<AgentRailsConfig, keyof QaSections>;
+
+/** base with the Q&A's sections; gates.audit follows commands.audit, and afterMerge is dropped when the owner declined it. */
+export function withQa(base: QaBase, qa: QaSections): AgentRailsConfig {
+	const { afterMerge: _previous, ...rest }: QaBase & { afterMerge?: AfterMerge } = base;
 	const next: AgentRailsConfig = {
-		...rest, autonomy: qa.autonomy, ci: qa.ci, gates: { ...qa.gates, audit: config.commands.audit !== undefined },
+		...rest, autonomy: qa.autonomy, ci: qa.ci, gates: { ...qa.gates, audit: base.commands.audit !== undefined },
 		judgments: qa.judgments, mergePolicies: qa.mergePolicies,
 	};
 	if (qa.afterMerge) next.afterMerge = qa.afterMerge;
 	return next;
 }
 
-function onboardedConfig(at: { slug: string; branch: string }, draft: Draft, qa: QaSections): { config: AgentRailsConfig } | { lacking: string } {
+function draftBase(at: { slug: string; branch: string }, draft: Draft): { base: QaBase } | { lacking: string } {
 	const { commands, checkers, structure, houseStyle, tests } = draft.sections;
 	const proofs = draft.skills["setup-repo-proofs"];
 	const guidance = draft.skills["test-guidance"];
 	if (!commands || !checkers || !structure || !houseStyle || !tests || !proofs || !guidance) return { lacking: draftGaps(draft).join(", ") };
-	const typedCommands = engineChecked<Commands>(commands);
-	const base: AgentRailsConfig = {
-		schemaVersion: 1, repo: { slug: at.slug, defaultBranch: at.branch },
-		onboarding: {
-			completedAt: new Date().toISOString(), questionnaireVersion: QUESTIONNAIRE_VERSION,
-			skills: { "setup-repo-proofs": proofs, "test-guidance": guidance },
+	return {
+		base: {
+			schemaVersion: 1, repo: { slug: at.slug, defaultBranch: at.branch },
+			onboarding: {
+				completedAt: new Date().toISOString(), questionnaireVersion: QUESTIONNAIRE_VERSION,
+				skills: { "setup-repo-proofs": proofs, "test-guidance": guidance },
+			},
+			commands: engineChecked<Commands>(commands), checkers, structure, houseStyle: engineChecked<{ version: number }>(houseStyle), tests,
+			exceptions: draft.exceptions, approvals: draft.approvals,
 		},
-		autonomy: qa.autonomy, ci: qa.ci, gates: { ...qa.gates, audit: false }, judgments: {}, mergePolicies: [],
-		commands: typedCommands, checkers, structure, houseStyle: engineChecked<{ version: number }>(houseStyle), tests,
-		exceptions: draft.exceptions, approvals: draft.approvals,
 	};
-	return { config: withQa(base, qa) };
 }
 
 async function offerHooksPath(run: Run, main: string): Promise<string | undefined> {
@@ -177,15 +223,15 @@ async function startOnboarding(run: Run, state: Located, slug: string, gaps: str
 async function finishOnboarding(run: Run, state: Located, slug: string, draft: Draft): Promise<void> {
 	const branch = await defaultBranch(run, state.main);
 	if (branch === undefined) return say(run.ctx, "Agent rails: cannot read origin's default branch; run git remote set-head origin --auto, then retry.", "error");
-	const qa = await runQuestionnaire(run.ctx.ui, await qaEnv(run, { main: state.main, slug, branch }, undefined));
-	if (qa === undefined) return say(run.ctx, "Agent rails: onboarding Q&A cancelled; nothing was written.");
-	const assembled = onboardedConfig({ slug, branch }, draft, qa);
+	const assembled = draftBase({ slug, branch }, draft);
 	if ("lacking" in assembled) return say(run.ctx, `Agent rails: cannot finish onboarding: the draft still lacks ${assembled.lacking}.`, "error");
 	if (state.kind === "invalid" && !await run.ctx.ui.confirm("Replace the invalid config?", state.problems.join("\n"))) {
 		return say(run.ctx, "Agent rails: the invalid config was kept; nothing was written.");
 	}
-	const written = await writeConfig(run.pi, run.deps.check, state.main, assembled.config);
-	if (!written.ok) return say(run.ctx, `Agent rails: the onboarding config was refused:\n${written.problems.join("\n")}`, "error");
+	const env = await qaEnv(run, { main: state.main, slug, branch }, assembled.base, undefined);
+	const outcome = await answeredConfig(run, state.main, assembled.base, env);
+	if (outcome === "cancelled") return say(run.ctx, "Agent rails: onboarding Q&A cancelled; nothing was written.");
+	if (outcome !== "written") return say(run.ctx, `Agent rails: the onboarding config was not written: ${outcome.failure}`, "error");
 	await deleteDraft(run.pi, state.main);
 	run.deps.session(run.ctx).onboarding.delete(state.main);
 	const hooks = await offerHooksPath(run, state.main);
@@ -226,12 +272,10 @@ async function configure(run: Run): Promise<void> {
 	const config = await configurable(state, run.ctx);
 	if (config === undefined) return;
 	const at = { main: state.main, slug: config.repo.slug, branch: config.repo.defaultBranch };
-	const qa = await runQuestionnaire(run.ctx.ui, await qaEnv(run, at, qaSections(config)));
-	if (qa === undefined) return say(run.ctx, "Agent rails: configure cancelled; nothing was written.");
-	const next = withQa(config, qa);
-	next.onboarding = { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION };
-	const written = await writeConfig(run.pi, run.deps.check, state.main, next);
-	say(run.ctx, written.ok ? `Agent rails: ${config.repo.slug} config updated (${state.path}).` : `Agent rails: the configured config was refused:\n${written.problems.join("\n")}`, written.ok ? "info" : "error");
+	const base = { ...config, onboarding: { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION } };
+	const outcome = await answeredConfig(run, state.main, base, await qaEnv(run, at, config, qaSections(config)));
+	if (outcome === "cancelled") return say(run.ctx, "Agent rails: configure cancelled; nothing was written.");
+	say(run.ctx, outcome === "written" ? `Agent rails: ${config.repo.slug} config updated (${state.path}).` : `Agent rails: the config was not written: ${outcome.failure}`, outcome === "written" ? "info" : "error");
 }
 
 async function outsideWorkTrees(run: Run, target: string): Promise<string | undefined> {

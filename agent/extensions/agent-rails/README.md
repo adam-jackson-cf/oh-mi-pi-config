@@ -18,9 +18,11 @@ Restart omp sessions after the extension changes: running sessions keep the old 
 ## Use
 
 In an omp session inside a repository with a GitHub origin, run `/agentrails onboard`: the agent
-runs the setup skills and records each section. Run `/agentrails onboard` again to answer a short
-Q&A that writes `.agentrails/config.json`. The rails run from the first `/agentrails onboard` in a
-session; an invalid config refuses ordinary work until the owner fixes it.
+runs the setup skills and records each section. Run `/agentrails onboard` again to answer one form,
+preset to the recommended answers, that also asks for the budget and exemption approvals the tests
+section needs, then writes `.agentrails/config.json`; a refused config shows the form again with
+the engine's problems. The rails run from the first `/agentrails onboard` in a session; an invalid
+config refuses ordinary work until the owner fixes it.
 
 The owner types these lines in the main session to write exceptions and approvals:
 

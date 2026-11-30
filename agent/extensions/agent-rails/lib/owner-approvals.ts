@@ -71,16 +71,22 @@ type OwnerApprovalsApi = Pick<ExtensionAPI, "exec" | "on">;
 // logins: the owner's GitHub login by session, read once per session; a failed read is not kept, so the next line retries.
 type Run = { pi: OwnerApprovalsApi; deps: OwnerApprovalsDeps; ctx: OnboardingContext; logins: Map<string, string> };
 
-async function ownerLogin(run: Run): Promise<string | Error> {
-	const session = run.ctx.sessionManager.getSessionId();
-	const known = run.logins.get(session);
-	if (known !== undefined) return known;
-	const result = await run.pi.exec("gh", ["api", "user", "--jq", ".login"], { cwd: run.ctx.cwd, timeout: SUBPROCESS_TIMEOUT_MS });
+/** The GitHub login gh is signed in as, which approvedBy records; an Error says why it cannot be read. */
+export async function githubLogin(pi: Pick<ExtensionAPI, "exec">, cwd: string): Promise<string | Error> {
+	const result = await pi.exec("gh", ["api", "user", "--jq", ".login"], { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
 	const login = result.stdout.trim();
 	if (result.code !== 0 || result.killed || !/^[A-Za-z0-9-]+$/.test(login)) {
 		return new Error(`gh api user failed${result.killed ? " (killed)" : ` (exit ${result.code})`}: ${(result.stderr || result.stdout).trim()}`);
 	}
-	run.logins.set(session, login);
+	return login;
+}
+
+async function ownerLogin(run: Run): Promise<string | Error> {
+	const session = run.ctx.sessionManager.getSessionId();
+	const known = run.logins.get(session);
+	if (known !== undefined) return known;
+	const login = await githubLogin(run.pi, run.ctx.cwd);
+	if (!(login instanceof Error)) run.logins.set(session, login);
 	return login;
 }
 
