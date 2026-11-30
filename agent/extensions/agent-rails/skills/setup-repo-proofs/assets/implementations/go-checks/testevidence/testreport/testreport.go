@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -135,7 +136,7 @@ func convert(found *suite) (testSuite, bool) {
 			converted.Failures++
 			failed = true
 		case "skip":
-			item.Skipped = &failure{Message: "skipped", Text: test.output.String()}
+			item.Skipped = &failure{Message: skipReason(test.output.String()), Text: test.output.String()}
 			converted.Skipped++
 		case "":
 			item.Failure = &failure{Message: "no result", Text: test.output.String()}
@@ -153,6 +154,24 @@ func convert(found *suite) (testSuite, bool) {
 	}
 	converted.Tests = len(converted.Cases)
 	return converted, converted.Tests > 0
+}
+
+var logEntry = regexp.MustCompile(`^    \S+\.go:\d+:(?: (.*))?$`)
+
+func skipReason(output string) string {
+	var reason []string
+	for _, line := range strings.Split(output, "\n") {
+		if found := logEntry.FindStringSubmatch(line); found != nil {
+			reason = []string{found[1]}
+		} else if reason != nil && strings.HasPrefix(line, "        ") {
+			reason = append(reason, strings.TrimSpace(line))
+		}
+	}
+	message := strings.TrimSpace(strings.Join(reason, "\n"))
+	if message == "" {
+		return "skipped"
+	}
+	return message
 }
 
 func seconds(value float64) string {

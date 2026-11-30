@@ -10,9 +10,9 @@ A claim declares its points in `proofs.toml` ([validator contract](validator-con
 
 The check entrypoint is the one repo command (for example `make check`) that the hook and every CI job run and canaries run through.
 With no existing runner, setup adds one in the native language ([design principles](design-principles.md), principle 10) taking a CI
-job name, tier selectors and fixture paths as arguments, as the checks home's entry module ([structure and naming](structure-and-naming.md)):
-Go `cmd/check`, Python `__main__.py` run as `<package manager> run python -m <package>`; a Makefile only when the repo already
-depends on make, as a one-line call to it. The validator's own claim runs the shipped validator instead
+job name, tier selectors and fixture paths as arguments, as the checks home's entrypoint in its language pack's form ([structure and
+naming](structure-and-naming.md) "Verification code"), run through the repo's package manager when it has one; a Makefile only when
+the repo already depends on make, as a one-line call to it. The validator's own claim runs the shipped validator instead
 ([validator contract](validator-contract.md)), and a `later` point runs its own job command. `GIT.required-checks` makes the host
 require every claim's CI status ([host protection](host-protection.md)), so deleting a job or the validator blocks merges.
 

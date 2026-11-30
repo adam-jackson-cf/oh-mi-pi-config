@@ -3,15 +3,22 @@
   "extensions": [
     ".sh",
     ".bash",
-    ".zsh"
+    ".zsh",
+    ".bats"
   ],
   "file": [],
   "directory": [],
   "fixed_files": [],
   "fixed_folders": [],
   "ignored_folders": [],
-  "test_patterns": [],
-  "test_like_patterns": [],
+  "test_patterns": [
+    "*.bats",
+    "test_*.sh",
+    "*_test.sh"
+  ],
+  "test_like_patterns": [
+    "test*.sh"
+  ],
   "placement": {
     "root": "tests",
     "test_data_dirs": [

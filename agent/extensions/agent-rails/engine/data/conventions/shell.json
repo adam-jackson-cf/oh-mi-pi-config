@@ -4,7 +4,16 @@
     "extensions": {
       ".sh": "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html",
       ".bash": "https://www.gnu.org/software/bash/manual/bash.html",
-      ".zsh": "https://zsh.sourceforge.io/Doc/Release/Files.html"
+      ".zsh": "https://zsh.sourceforge.io/Doc/Release/Files.html",
+      ".bats": "https://bats-core.readthedocs.io/en/stable/writing-tests.html"
+    },
+    "test_patterns": {
+      "*.bats": "https://bats-core.readthedocs.io/en/stable/writing-tests.html",
+      "test_*.sh": "xSolutions365/skills PR #45, setup-repo-proofs assets/conventions/shell.json",
+      "*_test.sh": "https://github.com/kward/shunit2#-quickstart"
+    },
+    "test_like_patterns": {
+      "test*.sh": "xSolutions365/skills PR #45, setup-repo-proofs assets/conventions/shell.json"
     },
     "placement": {
       "root": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping",
@@ -19,16 +28,16 @@
   },
   "convention_notes": [
     "Extensions select this pack; shells do not require an extension or a casing convention.",
-    "No universal shell test discovery or beside-code placement convention is imposed; test layout uses harness defaults."
+    "Bats files and test_*.sh or *_test.sh scripts are discovered as tests; they sit under the tests root, never beside code."
   ],
-  "extensions": [".sh", ".bash", ".zsh"],
+  "extensions": [".sh", ".bash", ".zsh", ".bats"],
   "file": [],
   "directory": [],
   "fixed_files": [],
   "fixed_folders": [],
   "ignored_folders": [],
-  "test_patterns": [],
-  "test_like_patterns": [],
+  "test_patterns": ["*.bats", "test_*.sh", "*_test.sh"],
+  "test_like_patterns": ["test*.sh"],
   "sources": [
     "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html"
   ],

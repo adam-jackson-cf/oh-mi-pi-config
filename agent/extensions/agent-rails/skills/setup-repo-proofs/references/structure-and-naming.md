@@ -29,16 +29,29 @@ Judgment no check can make lives in the installed structure guidance skill ([age
 ## Verification code
 
 - Setup's checkers, check entrypoint and shipped validator form one owner, the checks home: an existing checker package, else
-  `gate/` at the repository root (a package, or for Go a tools module); never the product package or a flat scripts folder.
+  `gate/` at the repository root in the implementation language Step 2 recorded; never the product package or a flat scripts
+  folder. A runtime principle 10 adds for what the native language cannot parse (the validator in a shell-only repository) lives
+  in the same checks home under its responsibility. Rule: `STRUCT.folder-placement`.
+- Inside it, one sub-package per responsibility named for the rules it owns (structure, language quality, test evidence,
+  dependency, proof, in the pack's form below); code two responsibilities read sits at the checks home root.
+  Rule: `STRUCT.sibling-isolation`.
+- The check entrypoint is the one file the hook, CI and canaries name; it calls every other runnable checker.
   Rule: `STRUCT.folder-placement`.
-- Inside it, one sub-package per responsibility named for the rules it owns (`structure`, `python_quality`, `test_evidence`,
-  `dependency`, `proof`); code two responsibilities read sits at the package root. Rule: `STRUCT.sibling-isolation`.
-- The check entrypoint is the package's `__main__.py` (Go: `cmd/check`), the one file the hook, CI and canaries name.
-  Rule: `STRUCT.folder-placement`.
-- A checker module is named for what it judges in the language pack's casing (`fanout`, `lock_parity`), never with a
-  `check-` or `check_` prefix. Rule: `NAME.conventions`.
-- Checker tests sit in `<tests root>/<checks home>/<responsibility>/`, with each control's fixtures beside them in
-  `fixtures/<control>/`. Rule: `TEST.placement`.
+- A checker module is named for what it judges, never with a `check-` or `check_` prefix. Rule: `NAME.conventions`.
+- Each control's fixtures sit in `fixtures/<control>/<scenario>/` beside the checker tests that load them; in Go the checker
+  package is the control, so they sit in its `testdata/<scenario>/`.
+  Rule: `TEST.placement`.
+- Each language pack's form (checks home; entrypoint; responsibility and module names; checker tests, `<tests>` its placement `root`):
+  - Python: a `gate/` package; `gate/__main__.py`, run as `python -m gate`; `python_quality/`, `test_evidence/`,
+    `lock_parity.py`; `<tests>/gate/<responsibility>/test_<module>.py`.
+  - Go: a `gate/` tools module with its own `go.mod`; `gate/cmd/check/main.go`, other mains in `cmd/<name>/`; `goquality/`,
+    `testevidence/`, `lockparity/lock_parity.go`; `<module>_test.go` beside each package.
+  - TypeScript: a `gate/` workspace package; `gate/main.ts`, run by its `check` script; `typescript-quality/`,
+    `test-evidence/`, `lock-parity.ts`; `<module>.test.ts` beside the module.
+  - Shell: a `gate/` folder; `gate/check.sh`; `shell-quality/`, `test-evidence/`, `lock-parity.sh`;
+    `<tests>/gate/<responsibility>/<module>.bats`.
+  - A repository whose tests of that language sit elsewhere (TypeScript under `<tests>`, Python beside code) mirrors the
+    checks home there instead. Rule: `TEST.placement`.
 - A brownfield checker outside the checks home stays where it is unless the owner approves moving it as a `refactor`
   decision; every file setup adds follows this section. Rule: `STRUCT.folder-placement`.
 

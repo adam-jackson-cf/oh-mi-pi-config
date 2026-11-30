@@ -840,7 +840,7 @@
         "python": "tokenize comments and AST module/class/function docstrings",
         "other_languages": "quote-aware lexer: hash, slash/block, SQL/Lua double-dash, Haskell/Elm block, HTML/XML/Markdown block, TeX/Erlang percent, Lisp semicolon and INI/properties comments; common extensions and Dockerfile/Makefile/CMakeLists/dotfiles",
         "limits": "lexical, not a full non-Python parser; embedded languages, heredocs, regex literals and language-specific raw strings are not interpreted",
-        "exemptions": "shebang; noqa; type: ignore; pyright; fmt; ruff; isort; pylint; eslint-*; @ts-expect-error/ignore/nocheck; prettier-ignore; biome-ignore; //go: directives; nolint; SPDX-License-Identifier; markdownlint-*; vim/emacs modelines; encoding cookies; Rust #[allow] is syntax, not a comment; docstrings a repository-enforced lint rule requires (Ruff D, pydocstyle, revive exported and package-comments), whose owning tool stays the authority; the version comment after a commit-SHA action pin (uses: <action>@<sha> # <version>)"
+        "exemptions": "shebang; noqa; type: ignore; pyright; fmt; ruff; isort; pylint; eslint-*; @ts-expect-error/ignore/nocheck; prettier-ignore; biome-ignore; //go: directives; nolint; SPDX-License-Identifier; markdownlint-*; shellcheck directives; oxlint-*; TypeScript triple-slash directives (/// <reference ...>); Go example output lines (// Output:, // Unordered output:) in _test.go files; vim/emacs modelines; encoding cookies; Rust #[allow] is syntax, not a comment; docstrings a repository-enforced lint rule requires (Ruff D, pydocstyle, revive exported and package-comments), whose owning tool stays the authority; the version comment after a commit-SHA action pin (uses: <action>@<sha> # <version>)"
       },
       "summary": "Block added comments of every supported syntax, including Python docstrings; preserve tool directives."
     },
@@ -1214,7 +1214,7 @@
       "evidence_kind": "local_ci",
       "contract": {
         "reject_production_symbols_referenced_only_from_tests": true,
-        "declared_public_entry_point_exports_count_as_production_use": "package manifest entries, __all__ and package index re-exports",
+        "declared_public_entry_point_exports_count_as_production_use": "package manifest entries, __all__, package index re-exports and capitalised names of Go packages outside main and internal/",
         "reject_test_hook_names_in_production_declarations": true,
         "reject_production_reads_of_test_markers": {
           "environment": [
@@ -1301,7 +1301,8 @@
         "selector_source": "test_runner_configuration",
         "one_tier_per_file": "added and renamed test files; an existing mixed-tier file is reported as open work and never split by setup",
         "overlapping_selection_is_failure": true,
-        "unselected_test_file_is_failure": true
+        "unselected_test_file_is_failure": true,
+        "deferred_test_without_tier_selectors_exception_naming_its_test_id_or_file_is_failure": true
       },
       "summary": "Require strict, disjoint tier selectors that together select every test file."
     },
@@ -1312,7 +1313,8 @@
       "evidence_kind": "local_ci",
       "contract": {
         "input": "git_diff_against_base_ref",
-        "floor_source": "coverage_tool_configuration",
+        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov)",
+        "inline_coverage_pragmas": "Python # pragma: no cover; TypeScript istanbul, c8 and v8 ignore comments; Go and shell tools have none",
         "added_inline_coverage_pragma_is_failure": true,
         "lowered_floor_or_added_or_changed_exclusion_config_requires_approval_reference": true
       },
@@ -1959,7 +1961,7 @@
       "applicability": "conditional",
       "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": "space"
       },
       "summary": "Set shfmt indent_style to space in the repository's .editorconfig shell section."
@@ -1970,7 +1972,7 @@
       "applicability": "conditional",
       "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": 2
       },
       "summary": "Set shfmt indent_size to 2 in the repository's .editorconfig shell section."
@@ -1981,7 +1983,7 @@
       "applicability": "conditional",
       "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": true
       },
       "summary": "Set shfmt binary_next_line to true in the repository's .editorconfig shell section."
@@ -1992,7 +1994,7 @@
       "applicability": "conditional",
       "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": true
       },
       "summary": "Set shfmt switch_case_indent to true in the repository's .editorconfig shell section."
@@ -2003,7 +2005,7 @@
       "applicability": "conditional",
       "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": false
       },
       "summary": "Set shfmt function_next_line to false in the repository's .editorconfig shell section."

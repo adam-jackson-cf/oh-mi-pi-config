@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"proofschecks/testreport"
+	"gate/testevidence/testreport"
 )
 
 func main() {

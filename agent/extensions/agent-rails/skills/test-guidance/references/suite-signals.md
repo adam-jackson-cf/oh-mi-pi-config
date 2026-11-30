@@ -31,7 +31,8 @@ Name the evidence each inventory area needs, the rule group it is judged against
   index re-exports, and what tests import. `divergent` counts tests that import a name no entry point exports; importing
   an exported name through its defining module is aligned. A name is exported when a manifest entry names its module
   or the language makes it public (in `__all__`, or without `__all__` a name and module path with no leading `_`;
-  `export` in JavaScript and TypeScript; a capitalised name in Go). Calls to private names belong to Assertions and cases.
+  `export` in JavaScript and TypeScript; a capitalised name in a Go package outside `main` and `internal/`).
+  Calls to private names belong to Assertions and cases.
   Judged against: writing-tests `Writing outcome tests`.
 - **Layout and naming**: test roots and file patterns, fixtures and support folders, and the helper home any instruction
   file names. One root folder per tier (such as `tests/unit` and `tests/integration`) contradicts grouping by feature,

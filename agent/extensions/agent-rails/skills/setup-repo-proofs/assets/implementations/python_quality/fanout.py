@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Fail when Python modules have broad architectural fan-out."""
-
 from __future__ import annotations
 
 import argparse
@@ -347,7 +345,7 @@ def _root_packages(values: list[str]) -> set[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Fail when Python modules have broad architectural fan-out.")
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     parser.add_argument(
         "--source-root",

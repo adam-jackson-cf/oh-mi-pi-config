@@ -1,4 +1,4 @@
-module proofschecks
+module gate
 
 go 1.25.0
 

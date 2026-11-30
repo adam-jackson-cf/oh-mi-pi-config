@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Fail on Python scalability patterns."""
-
 from __future__ import annotations
 
 import argparse
@@ -157,7 +155,7 @@ def collect_diagnostics(repo_root: Path, paths: Sequence[str] = ()) -> list[Diag
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Fail on Python scalability patterns.")
     parser.add_argument(
         "--repo-root",
         type=Path,

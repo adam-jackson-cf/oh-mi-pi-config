@@ -3,8 +3,8 @@ package main
 import (
 	"golang.org/x/tools/go/analysis/multichecker"
 
-	"proofschecks/placeholder"
-	"proofschecks/productmocks"
+	"gate/goquality/placeholder"
+	"gate/goquality/productmocks"
 )
 
 func main() {

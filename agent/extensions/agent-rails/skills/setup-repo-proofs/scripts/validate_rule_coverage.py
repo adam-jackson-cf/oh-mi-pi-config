@@ -44,6 +44,7 @@ CONFIG_TABLES = frozenset(
         "identity_artefacts",
         "golden",
         "dependency_audit",
+        "coverage",
     }
 )
 TOP_LEVEL = (
