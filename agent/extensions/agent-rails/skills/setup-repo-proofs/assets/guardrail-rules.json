@@ -184,6 +184,7 @@
           "normalized_call_path",
           "normalized_assertion"
         ],
+        "literal_inputs_and_expected_values_kept": true,
         "compare_with": "existing_and_other_new_test_cases",
         "duplicate_fingerprint_is_failure": true,
         "diagnostic_names_both_tests_and_merge_or_remove_fix": true
@@ -201,7 +202,8 @@
         "blocking_points": [
           "installed_git_hook",
           "ci_status_required_by_host_protection",
-          "host_setting"
+          "host_setting",
+          "later_job_blocking_only_what_it_gates"
         ],
         "instructions_documentation_and_agent_rules_never_count": true,
         "point_reference_present_in_the_point_file": true,
@@ -225,7 +227,7 @@
         "parallel_aggregate_depends_on_every_tier_job": true,
         "parallel_aggregate_always_runs": true,
         "parallel_aggregate_fails_on_failed_cancelled_or_skipped_tiers": true,
-        "scope": "full_t1_and_t2_suite_on_every_push_and_pull_request",
+        "scope": "full_t1_and_t2_suite_except_deferred_t2_on_every_push_and_pull_request",
         "nonzero_exit_propagates": true,
         "every_ci_runner_calls_the_check_entrypoint": true,
         "runner_holds_registration_and_the_entrypoint_call_only": true
@@ -273,7 +275,7 @@
       "summary": "Bound non-stdlib architectural imports.",
       "reference": [
         {
-          "script": "assets/implementations/check-python-fanout.py"
+          "script": "assets/implementations/python_quality/fanout.py"
         }
       ]
     },
@@ -290,7 +292,7 @@
       "summary": "Use a tighter fan-out limit for large modules.",
       "reference": [
         {
-          "script": "assets/implementations/check-python-fanout.py"
+          "script": "assets/implementations/python_quality/fanout.py"
         }
       ]
     },
@@ -430,7 +432,7 @@
       "summary": "Class length at most 700 lines",
       "reference": [
         {
-          "script": "assets/implementations/check-python-quality.py"
+          "script": "assets/implementations/python_quality/code_rules.py"
         }
       ]
     },
@@ -445,7 +447,7 @@
       "summary": "Instance attributes at most 12",
       "reference": [
         {
-          "script": "assets/implementations/check-python-quality.py"
+          "script": "assets/implementations/python_quality/code_rules.py"
         }
       ]
     },
@@ -460,7 +462,7 @@
       "summary": "Subprocess calls stay in approved seam wrappers",
       "reference": [
         {
-          "script": "assets/implementations/check-python-quality.py"
+          "script": "assets/implementations/python_quality/code_rules.py"
         }
       ]
     },
@@ -475,7 +477,7 @@
       "summary": "Dynamic imports stay in adapter modules",
       "reference": [
         {
-          "script": "assets/implementations/check-python-quality.py"
+          "script": "assets/implementations/python_quality/code_rules.py"
         }
       ]
     },
@@ -490,7 +492,7 @@
       "summary": "Contract callables use named aliases",
       "reference": [
         {
-          "script": "assets/implementations/check-python-quality.py"
+          "script": "assets/implementations/python_quality/code_rules.py"
         }
       ]
     },
@@ -505,7 +507,7 @@
       "summary": "Collaborator contracts do not use Any",
       "reference": [
         {
-          "script": "assets/implementations/check-python-quality.py"
+          "script": "assets/implementations/python_quality/code_rules.py"
         }
       ]
     },
@@ -520,7 +522,7 @@
       "summary": "Undecodable source fails closed",
       "reference": [
         {
-          "script": "assets/implementations/check-python-quality.py"
+          "script": "assets/implementations/python_quality/code_rules.py"
         }
       ]
     },
@@ -535,7 +537,7 @@
       "summary": "Unparsable source fails closed",
       "reference": [
         {
-          "script": "assets/implementations/check-python-scalability.py"
+          "script": "assets/implementations/python_quality/scalability.py"
         }
       ]
     },
@@ -550,7 +552,7 @@
       "summary": "Nested loop and comprehension depth at most 2",
       "reference": [
         {
-          "script": "assets/implementations/check-python-scalability.py"
+          "script": "assets/implementations/python_quality/scalability.py"
         }
       ]
     },
@@ -861,7 +863,8 @@
               "Protocol methods",
               "abstract methods",
               "@overload",
-              ".pyi"
+              ".pyi",
+              "test, support and fixture paths"
             ]
           },
           "go": {
@@ -1115,7 +1118,7 @@
             "advisory_with_no_fix_version",
             "fixed_release_blocked_by_pinned_dependent"
           ],
-          "file": "repo_json_file_protected_by_owner_review",
+          "file": "repo_json_file",
           "entry_fields": [
             "advisory",
             "package",
@@ -1196,11 +1199,13 @@
       "contract": {
         "owned_code": "packages_declared_in_the_package_manifest",
         "reject_mock_stub_fake_or_runtime_patch_targets_inside_owned_code": true,
-        "allowed_substitution": "owned adapter interfaces that wrap a third party",
+        "owned_adapters_are_owned_code": true,
+        "allowed_substitution": "a substitute for an owned adapter interface that wraps a third party, passed into the code under test through a production input",
+        "runtime_patch_allowlist_forbidden": true,
         "mechanism": "adapter_source_patterns",
-        "diagnostic_names_test_target_and_public_entry_point_fix": true
+        "diagnostic_names_test_target_and_production_input_fix": true
       },
-      "summary": "Reject tests that mock, stub, fake or patch the repository's own code."
+      "summary": "Reject tests that mock, stub, fake or patch the repository's own code, adapters included; pass substitutes in."
     },
     {
       "id": "TEST.no-test-hooks",
@@ -1209,6 +1214,7 @@
       "evidence_kind": "local_ci",
       "contract": {
         "reject_production_symbols_referenced_only_from_tests": true,
+        "declared_public_entry_point_exports_count_as_production_use": "package manifest entries, __all__ and package index re-exports",
         "reject_test_hook_names_in_production_declarations": true,
         "reject_production_reads_of_test_markers": {
           "environment": [
@@ -1307,8 +1313,8 @@
       "contract": {
         "input": "git_diff_against_base_ref",
         "floor_source": "coverage_tool_configuration",
-        "added_coverage_exclusion_or_pragma_is_failure": true,
-        "lowered_floor_or_changed_exclusion_config_requires_approval_reference": true
+        "added_inline_coverage_pragma_is_failure": true,
+        "lowered_floor_or_added_or_changed_exclusion_config_requires_approval_reference": true
       },
       "summary": "Reject new coverage exclusions and unapproved floor or exclusion changes."
     },
@@ -1857,7 +1863,7 @@
             "msg": "use exec.CommandContext with a deadline so a hung process cannot stall the run"
           }
         ],
-        "mirrors": "TEST.subprocess-timeouts"
+        "extends": "TEST.subprocess-timeouts to production Go code"
       },
       "summary": "Forbid exec.Command; every process call takes a context with a deadline (exec.CommandContext)."
     },

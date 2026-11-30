@@ -14,8 +14,11 @@ Present every object this run will write, where and why, as one plan the owner s
    - under `exemplars`, each kept exemplar, each helper it needs and each design change;
    - each earlier-install file to edit or delete.
    A row's `Depends on` names the rows it needs: an exemplar its helper, a helper its design change, a pointer the index.
+   A row whose path a `proofs.toml` `[[not_applicable]]` `absent` glob matches, or that no enforced path map owns, fails the
+   repository's gate once committed: cite the entry, record it as a mechanism gap, and keep the row only when the owner
+   approves it with that gap shown.
 2. Under `## Exact text`, show the full text of every new or merged file, rule section, pointer and route line, filled
-   with the placeholder values. A merged section keeps the target file's heading level and list style.
+   with the placeholder values ([placeholders](placeholders.md)). A merged section keeps the target file's heading level and list style.
 3. Under `## Design changes`, show each production diff: the new input and its production default, which leaves current
    callers unchanged. Under `## Exemplar intents`, give each exemplar's test, pattern, rewrite route (real module first,
    then a production input, then a substitute only for an external boundary), its helper's home, and for a deletion the

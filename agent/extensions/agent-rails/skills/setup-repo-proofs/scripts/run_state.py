@@ -37,7 +37,8 @@ from typing import Any
 GUARD = """# Setup run state
 
 This folder holds working state for the setup-repo-proofs skill. Do not read or act on its contents unless you are running
-that skill or the user asks you to. It records past setup decisions, not current repository rules; the enforced rules are in
+that skill or the user asks you to. Another skill may read `state.json` only to tell whether a setup is still running
+(a `pending` decision, or an `inventory`, `dry_run` or `proposal` key). It records past setup decisions, not current repository rules; the enforced rules are in
 `proofs.toml` and the native tool, hook and CI configuration.
 """
 KEYS = {"schema", "target", "scope", "modes", "inventory", "map", "dry_run", "proposal", "decisions", "units"}
@@ -231,11 +232,11 @@ def self_test_cases() -> int:
         assert finish(repo) == ([], {"status": "incomplete", "kept": ["decisions", "schema"], "blocked_rules": [],
                                     "blocked_other": ["scope"], "unlanded": [], "open_work": []})
         rule = {"subject": "GATE.self-check", "status": "blocked", "detail": "no host protection", "date": "2026-01-02"}
-        review = {"subject": "owner-review", "status": "blocked", "detail": "single owner", "date": "2026-01-02"}
-        mixed = {"schema": 1, "decisions": [rule, review]}
+        other = {"subject": "ci-credential", "status": "blocked", "detail": "no runner credential", "date": "2026-01-02"}
+        mixed = {"schema": 1, "decisions": [rule, other]}
         (repo / ".proofs" / "state.json").write_text(json.dumps(mixed), encoding="utf-8")
         assert finish(repo) == ([], {"status": "incomplete", "kept": ["decisions", "schema"],
-                                     "blocked_rules": ["GATE.self-check"], "blocked_other": ["owner-review"],
+                                     "blocked_rules": ["GATE.self-check"], "blocked_other": ["ci-credential"],
                                      "unlanded": [], "open_work": []})
         landed: dict[str, Any] = {"schema": 1, "units": [{"control": "ruff", "status": "landed", "open_work": 0}]}
         (repo / ".proofs" / "state.json").write_text(json.dumps(landed), encoding="utf-8")

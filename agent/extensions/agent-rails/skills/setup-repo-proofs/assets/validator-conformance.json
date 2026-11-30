@@ -1007,6 +1007,78 @@
       ]
     },
     {
+      "name": "evidence kind and rule canary missing",
+      "edits": [
+        {
+          "path": [
+            "claim",
+            0,
+            "enforced_by"
+          ],
+          "value": [
+            {
+              "point": "ci",
+              "file": "ci.yml",
+              "ref": "check.sh",
+              "status": "gate"
+            }
+          ]
+        },
+        {
+          "path": [
+            "claim",
+            0,
+            "canary",
+            1
+          ],
+          "value": null
+        }
+      ],
+      "catalog": "skill",
+      "expect": [
+        "A.hook: claim check has no canary for this rule",
+        "A.hook: claim check lacks a hook enforcement point"
+      ]
+    },
+    {
+      "name": "boolean schema",
+      "edits": [
+        {
+          "path": [
+            "schema"
+          ],
+          "value": true
+        }
+      ],
+      "expect": [
+        "schema must be 1"
+      ]
+    },
+    {
+      "name": "numeric host evidence",
+      "edits": [
+        {
+          "path": [
+            "not_applicable",
+            0,
+            "evidence"
+          ],
+          "value": {
+            "command": [
+              "sh",
+              "-c",
+              "echo none"
+            ],
+            "expect": "none",
+            "host": 1
+          }
+        }
+      ],
+      "expect": [
+        "B.cond: evidence host must be true or false"
+      ]
+    },
+    {
       "name": "later evidence kind",
       "edits": [],
       "catalog": "later",

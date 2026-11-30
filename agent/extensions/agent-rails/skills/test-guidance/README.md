@@ -12,7 +12,7 @@ applies the approved plan and verifies it in the repository.
 
 - **The owner chooses the adoption.** `pointer-only` adds pointers and runbooks for missing rules only;
   `merge` puts missing rules into the agent instruction files that already hold rules on each topic; `full` makes the
-  installed runbooks the authority. `merge` is recommended when an instruction file already states testing rules.
+  installed runbooks the authority wherever a `Repository decisions` bullet settles a conflict for them. `merge` is recommended when an instruction file already states testing rules.
   Human documentation such as READMEs and docs folders is read and routed to, never edited.
 - **After setup-repo-proofs.** In a repository that uses it, run this skill after setup finishes: rules a `proofs.toml` claim
   enforces are not installed (the check is the authority), and a contradiction whose fix needs a gate change is a

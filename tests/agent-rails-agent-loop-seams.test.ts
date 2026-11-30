@@ -121,7 +121,7 @@ function ompLogs(home: string): string {
 	return readdirSync(dir).map(name => `\n--- ${name} (last 4000 characters)\n${readFileSync(join(dir, name), "utf8").slice(-4000)}`).join("");
 }
 
-// governed: the clone has a valid agent-rails config; otherwise it is not onboarded.
+// governed: the clone has a valid agent-rails config; otherwise it is outside the rails.
 async function agentRun(governed: boolean, turns: ScriptedCall[][]): Promise<Run> {
 	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-agent-loop-")));
 	const model = scriptedModel(turns);
@@ -163,17 +163,15 @@ function outcome(result: Run, index: number): ToolOutcome {
 }
 
 describe("agent-rails in the omp agent loop", () => {
-	test("a clone with no config refuses commits, pushes, merges and edits until the owner onboards it", async () => {
+	test("a clone with no config is outside the rails: commits, pushes, merges and edits run unchecked", async () => {
 		const result = await agentRun(false, [
-			[bash("git commit --allow-empty -m change")], [bash("git push origin agent/unit")],
+			[bash("git commit --allow-empty --no-verify -m change")], [bash("git push origin agent/unit")],
 			[bash(`gh pr merge 1 --rebase --match-head-commit ${head}`)], [{ name: "write", arguments: { path: "src/app.ts", content: "export const app = 1;\n" } }],
 		]);
-		for (const index of [0, 1, 2, 3]) {
-			const refused = outcome(result, index);
-			assert.ok(refused.isError && refused.text.includes("owner/repo is not onboarded (missing)") && refused.text.includes("/agentrails onboard"), refused.text);
-		}
-		assert.deepEqual(result.branches.toSorted(), ["main"]);
-		assert.equal(result.ghCalled, false);
+		for (const index of [0, 1, 3]) assert.equal(outcome(result, index).isError, false, outcome(result, index).text);
+		for (const index of [0, 1, 2, 3]) assert.ok(!outcome(result, index).text.includes("Agent rails"), outcome(result, index).text);
+		assert.deepEqual(result.branches.toSorted(), ["agent/unit", "main"]);
+		assert.equal(result.ghCalled, true, "the merge reached gh unchecked");
 	}, runTimeout);
 
 	test("a governed clone blocks a hook bypass and a default-branch push, and pushes the agent branch", async () => {
@@ -196,8 +194,8 @@ describe("agent-rails in the omp agent loop", () => {
 		assert.equal(result.ghCalled, true, "the merge policy comes from the PR's base and head");
 	}, runTimeout);
 
-	test("eval cannot commit or push around the rails, whether or not the clone is onboarded", async () => {
-		for (const governed of [false, true]) {
+	test("eval cannot commit or push around the rails in an onboarded clone", async () => {
+		for (const governed of [true]) {
 			const result = await agentRun(governed, [
 				[{ name: "eval", arguments: { language: "js", code: "await (await commit.draft()).commit('change', { noVerify: true })" } }],
 				[{ name: "eval", arguments: { language: "py", code: "sh('git push origin HEAD:main')" } }],

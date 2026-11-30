@@ -10,10 +10,12 @@ Read this when adding or changing a T2 boundary test or journey.
 
 ## Running real processes
 
-- Launch the product as the skill's boundary launch line states.
+- Launch the product as the skill's boundary launch line states. When that line names a lever, a journey drives the
+  product only through the lever and sits in a file matching the journey pattern it names; no other test calls the lever.
 - Put a positive timeout on every process call and async wait in shared fixtures too.
 - Give each test its own data directory and ports. Never drive a shared user instance.
 - Probe a required environment in the first test that needs it, never at collection, so a missing environment fails instead of skipping.
+  When the lever's doctor prints its blocked-infrastructure marker, fail with that marker in the message.
 
 ## Choosing what to run
 

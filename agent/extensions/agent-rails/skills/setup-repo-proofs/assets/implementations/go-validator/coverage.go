@@ -116,10 +116,11 @@ func covered(id string, row table, owners []owner) []string {
 	if match.claim != nil && match.claim.broken {
 		return nil
 	}
+	var problems []string
 	if problem := fit(id, row, match); problem != "" {
-		return []string{problem}
+		problems = append(problems, problem)
 	}
-	return ruleCanary(id, row, match)
+	return append(problems, ruleCanary(id, row, match)...)
 }
 
 func ruleCanary(id string, row table, match owner) []string {

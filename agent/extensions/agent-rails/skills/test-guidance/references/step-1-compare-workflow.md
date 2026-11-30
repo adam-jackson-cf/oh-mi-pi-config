@@ -11,8 +11,9 @@ Record, from files alone, which approach rules the repository states, contradict
    the searches run. Read files and search only; run no test, install or build command in this step.
 2. Read every rule in the runbook templates under `assets/templates/installed/references/` and the index template's
    `Every task` section. Mark each rule `enforced`, `stated`, `contradicted` or `missing` as [placement](placement.md) defines,
-   checking every file `## Homes` lists as stating testing rules. A rule a `proofs.toml` claim or an enforced check (a CI
-   job, hook or lint config that fails on breaking it) holds is `enforced`. A claim or check holds a rule only when its check
+   checking every file `## Homes` lists as stating testing rules. A rule a `proofs.toml` claim or an enforced check (an installed
+   hook, a CI job whose status branch protection requires, or a host setting, that runs it and fails on breaking it; a lint
+   config counts only through one of these) holds is `enforced`. A claim or check holds a rule only when its check
    tests every prohibition or requirement in that rule's bullet (cite the check's `path:line`); a tier-selector claim holds
    no design rule. A rule an enforced check contradicts is a mechanism gap (cite the check). Cite the repository `path:line`
    for each enforced, stated or contradicted rule.

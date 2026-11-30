@@ -534,7 +534,7 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		async askFirstCommand(event: ToolEvent, cwd: string): Promise<string | undefined> {
 			return event.toolName === "bash" ? privilegedCommand(event.input.command, cwd, deps.askFirst) : undefined;
 		},
-		/** in-scope before an ask or a privileged command the rails can see, in any Git repository. */
+		/** in-scope before an ask or a privileged command the rails can see, in any Git repository a tool call the rails run for reaches. */
 		async scopeReason(event: ToolEvent, input: ScopeInput, ctx: ExtensionContext): Promise<string | undefined> {
 			const cwd = event.input.cwd ?? ctx.cwd;
 			const { question, command } = await scopeSubject(event, input, ctx, cwd);

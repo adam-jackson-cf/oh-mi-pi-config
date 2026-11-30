@@ -22,11 +22,15 @@ Define how the repository's tiers, tags, budgets and deferrals are recorded, sel
   pytest-timeout or `go test -timeout` value): each is a hang guard. Record the source. A limit a check enforces
   is a repository fact: never propose changing it. Otherwise Step 2 asks the owner, with defaults of 2 minutes for T1
   and 15 minutes for T2. T3 has no budget.
-- **Deferrals.** A test whose design tier's run would break that tier's budget, after its cost is fixed, is deferred to the next schedule as writing-tests
-  states. Record each existing one: a test that is T1 or T2 by design but runs only on a later schedule (a release or on-demand job, or a marker every
+- **Deferrals.** A test is deferred to the next schedule, as writing-tests states, when its design tier's run would break that tier's
+  budget after its cost is fixed, or when a T2 test needs a service, container or credential that the tier's run environment (the
+  commit hook or a required CI job) lacks.
+  Record each existing one: a test that is T1 or T2 by design but runs only on a later schedule (a release or on-demand job, or a marker every
   earlier command excludes), with the repository's stated reason or `reason not recorded`. Running a deferred test later is not a conflict; a marker naming
-  speed alone still is. Under `merge` or `full`, adding the `deferred` tag to those test files is an optional row, default no; a deferral's reason, cost and
-  the budget it breaks go in its Deferral decisions bullet, or in the record a check reads, never in a comment. Never defer a test or lift a deferral
+  speed alone still is. Under `merge` or `full`, adding the `deferred` tag to those test files is an optional row, default no; a deferral's reason,
+  and its cost and
+  the budget it breaks or the environment it needs and the point that lacks it, go in its Deferral decisions bullet, or in the record a
+  check reads or a `proofs.toml` `[[exception]]`, never in a comment. Never defer a test or lift a deferral
   without the owner.
 - **Tier commands.** When no single invocation selects every test of a tier, the tier line records the run form of the
   selection Step 3 collected (the same selector without the collect-only option); when only a list of files or packages,
@@ -44,8 +48,10 @@ Define how the repository's tiers, tags, budgets and deferrals are recorded, sel
   <job, or "job not recorded">.`; with no selector running it, Tier facts record a mechanism gap and the line states no command.
   A tier with no tests reads `- T<n>: no tests yet; ask the user where the first one goes.`
   A per-test limit a check enforces adds `; per test <limit> (<check>)` to its tier's line. When a check reads approved
-  deferrals from a record, add `- Deferral approvals: recorded in <path> as <entry form>.`
+  deferrals from a record, or a `proofs.toml` `[[exception]]` holds them, add `- Deferral approvals: recorded in <path> as <entry form>.`
 - **Deferral decisions.** Each deferral adds a `Repository decisions` bullet: `- Deferred T<n>: <path> (<reason>; <cost>
-  against the <budget> budget); runs with <job>; approved <date, or "existing repository choice">.` When a check reads
-  approved deferrals from a record, the approval, reason, cost and the budget it breaks go there in that record's form, and the bullet reads
+  against the <budget> budget,
+  or needs <environment> that <point> lacks); runs with <job>; approved <date, or "existing repository choice">.` When a check reads
+  approved deferrals from a record, or a `proofs.toml` `[[exception]]` holds them, the approval, reason, and cost and budget or
+  environment go there in that record's form, and the bullet reads
   `- Deferred T<n>: <path>; runs with <job>; approval in <path>.`

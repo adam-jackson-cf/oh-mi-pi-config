@@ -91,7 +91,7 @@ TOOL_CONFIGS = (
     "vitest.config.*", "jest.config.*", ".prettierrc*", "prettier.config.*", ".prettierignore",
     ".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json", ".shellcheckrc",
     "shellcheckrc", ".editorconfig", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml",
-    ".gitleaks.toml", ".gitleaksignore", ".markdownlint*", "CODEOWNERS", "renovate.json",
+    ".gitleaks.toml", ".gitleaksignore", ".markdownlint*", "renovate.json",
     "dependabot.yml",
 )
 PYTHON_LOCK = "*requirements*.lock"

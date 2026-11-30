@@ -6,10 +6,12 @@ A test framework without an adapter gets one. An adapter does only these six thi
 
 1. **Run report.** Emit a JUnit XML report for every tier run.
 2. **Tier listing.** List collected test IDs per tier without running them, using the test runner's tier selectors. Collect static
-   test cases from source: each case's ID, a fingerprint of its normalised calls and assertions, and its behaviour name.
+   test cases from source: each case's ID, a fingerprint of its normalised calls and assertions (literal inputs and expected values kept),
+   and its behaviour name.
 3. **T1 guard.** Block process creation and network connections across T1 setup, call and teardown, including swallowed errors.
 4. **Source patterns.** Supply ast-grep (or equivalent) rules for the framework's mock, patch, skip, focus, retry and seed idioms.
-   Owned code means the packages the package manifest declares. Also report production symbols only tests use.
+   Owned code means the packages the package manifest declares. Also report production symbols only tests use, counting what a declared public entry
+   point exports (manifest entry, `__all__`, package index re-export) as production use.
 5. **Mutation tool.** When Step 2 maps `TEST.mutation-sensitivity` as applicable, convert the pinned mutation tool's results (for Vitest, Stryker JSON
    reports) to a shared report (mutant, file, line span, status); otherwise the adapter pins no mutation tool. Unknown statuses and malformed locations
    fail; ignored, pending and tool-error mutants stay incomplete, never killed.

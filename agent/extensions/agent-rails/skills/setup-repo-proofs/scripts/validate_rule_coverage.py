@@ -463,7 +463,7 @@ def _exclusion(root: Path, value: object, index: int, *, live: bool) -> dict[str
     evidence = _table(evidence, owner, "evidence", {"command", "expect", "host"})
     command = _argv(evidence.get("command"), owner, "evidence command")
     expect = _text(evidence.get("expect"), owner, "evidence expect")
-    if evidence.get("host", False) not in {True, False}:
+    if type(evidence.get("host", False)) is not bool:
         raise CoverageError(f"{owner}: evidence host must be true or false")
     if live or not evidence.get("host", False):
         result = _run(command, root, owner, 60)
@@ -507,7 +507,7 @@ def _shape(proofs: dict[str, Any]) -> list[str]:
     errors = [
         f"unknown top-level key: {key}" for key in sorted(proofs.keys() - TOP_LEVEL)
     ]
-    if proofs.get("schema") != 1:
+    if type(proofs.get("schema")) is not int or proofs["schema"] != 1:
         errors.append("schema must be 1")
     errors += [
         f"{key} must be a table"

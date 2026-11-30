@@ -1,7 +1,3 @@
-// Command proofsvalidator fails when a repository's proofs.toml claims are not enforced and proven.
-//
-// It is a port of the proofs validator; its behaviour is the shipped-validator contract, and the
-// conformance cases prove it.
 package main
 
 import (
@@ -145,7 +141,6 @@ func load(proofsPath, catalogPath string) (table, table, error) {
 	return proofs, found, nil
 }
 
-// normalised turns the TOML decoder's typed arrays of tables into plain lists, as JSON decoding gives them.
 func normalised(value any) any {
 	switch found := value.(type) {
 	case map[string]any:

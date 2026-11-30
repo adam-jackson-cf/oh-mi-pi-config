@@ -7,7 +7,8 @@ disable-model-invocation: true
 
 # Workflow
 
-Supporting references: [suite-signals](references/suite-signals.md), [placement](references/placement.md), [tiers](references/tiers.md)
+Supporting references: [suite-signals](references/suite-signals.md), [placement](references/placement.md),
+[placeholders](references/placeholders.md), [tiers](references/tiers.md)
 
 ### Step 0: Map the repository's testing homes
 
@@ -31,7 +32,7 @@ Supporting references: [suite-signals](references/suite-signals.md), [placement]
 
 ### Step 3: Run the baseline in place
 
-- **Purpose**: Record each tier's selection, and the full suite results when the plan can change code.
+- **Purpose**: Record each tier's selection, and the T1 and T2 results under `merge`, `full` or breadth `exemplars`.
 - Workflow: [references/step-3-baseline-workflow.md](references/step-3-baseline-workflow.md)
 
 ### Step 4: Sign the implementation plan

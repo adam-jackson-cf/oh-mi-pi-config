@@ -2,7 +2,7 @@
 
 The catalogue's tool rows (`RUFF`, `MYPY`, `TSC`, `OXLINT`, `PRETTIER`, `GOLANGCI`, `SHELLCHECK`, `SHFMT`) hold every setting,
 limit and third-party-type rule; `scripts/propose_tool_configs.py` renders all but the `PRETTIER` version pin. Target values (Python version, first-party
-packages, source roots, the Go module path) come from the target repository.
+packages, source roots, the Go module path, Go tier build tags for `run.build-tags`) come from the target repository.
 
 ## Applying a family
 
@@ -10,6 +10,8 @@ packages, source roots, the Go module path) come from the target repository.
    extensionless file starts with a shell shebang or setup ships a native shell hook ([design
    principles](design-principles.md), principle 10). `propose_tool_configs.py` proposes shell configs only for tracked `.sh` and `.bash`
    files; for shipped extensionless scripts write `.shellcheckrc` and the `.editorconfig` shfmt sections (`[.githooks/*]`) by hand.
+   ShellCheck cannot parse zsh: each tracked `.zsh` script is a Step 5 owner decision (port it to `sh` or `bash`, or exclude it
+   with a reason).
 2. Run `python3 <skill>/scripts/propose_tool_configs.py --repo <clone> --out <candidate root>/proposed` (expect exit 0;
    exit 2 means `--out` lies inside the clone). Its JSON report lists `proposed` configs (written only where the tool has none),
    `kept` configs, and `unproposed` entries: values it cannot derive (no `requires-python`, no package, no Go module) and catalogue

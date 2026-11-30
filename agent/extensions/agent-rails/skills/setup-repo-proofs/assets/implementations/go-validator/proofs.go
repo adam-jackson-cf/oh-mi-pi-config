@@ -18,7 +18,6 @@ type validation struct {
 	errors []string
 }
 
-// guard records a check's finding and reports whether the check passed.
 func (v *validation) guard(err error) bool {
 	if err != nil {
 		v.errors = append(v.errors, err.Error())
@@ -168,7 +167,6 @@ func relativePaths(value any) bool {
 
 const selfCheck = "GATE.self-check"
 
-// selfChecked reports whether a claim covering GATE.self-check names a ci point.
 func selfChecked(claims []*claim) bool {
 	for _, entry := range claims {
 		if !anyMatch(selfCheck, entry.rules) {
@@ -419,7 +417,6 @@ func hostShape(value any, claimID string) (table, error) {
 	return host, nil
 }
 
-// claimParts collects control, point and canary problems so the claim's rules still count as claimed.
 func (v *validation) claimParts(found table, entry *claim) []string {
 	var problems []string
 	note := func(err error) {

@@ -45,13 +45,14 @@ Supporting references: [design-principles](references/design-principles.md), [va
 
 ### Step 5: Approve scope, tier and plan
 
-- **Purpose**: Make the owner's explicit decisions the boundary before any target write.
-- **STOP**: Gates every target write on the owner's choice of scope and tier and approval of exact paths, fix classes and merge/replace decisions.
+- **Purpose**: Make the owner's explicit decisions the boundary before any target write beyond `.proofs/` and its exclude entry.
+- **STOP**: Gates every such target write on the owner's choice of scope and tier and approval of exact paths, fix classes and merge/replace decisions.
 - Workflow: [references/step-5-approval-workflow.md](references/step-5-approval-workflow.md)
 
 ### Step 6: Land approved units
 
 - **Purpose**: Land the skeleton, then one unit per control with its claim, canaries and the fixes for its approved gated files.
+- List each installed agent-skill line a new claim now enforces as a follow-up to refresh that skill.
 - Workflow: [references/step-6-apply-workflow.md](references/step-6-apply-workflow.md)
 
 ### Step 7: Prove and report completion

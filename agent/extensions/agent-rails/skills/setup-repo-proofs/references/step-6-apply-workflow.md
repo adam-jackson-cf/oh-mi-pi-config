@@ -31,6 +31,7 @@ Land the approved skeleton and units, each with only its approved fixes, keeping
      edit a frozen record (Step 0) or a path it pins is never the recommendation: prepare one that leaves that path unchanged (keep the called
      signature and handle the error inside the callee), and offer the edit only as an option the owner names in their own words. Never
      rewrite ADRs. Removing existing comments runs the tests after removal and fixes the code a comment kept a linter quiet for.
+   - host protection, last (action 8).
    A unit lands without a further question only when its re-measure shows zero findings in its gated files, no regression against the
    Step 1 baseline and no edit outside the approved paths and classes; otherwise ask the action 1 question. A `hold` unit does not land.
    Units that share a file land in order, each rebased on the one before. A target with a hosting remote lands each unit as its own PR,
@@ -41,19 +42,20 @@ Land the approved skeleton and units, each with only its approved fixes, keeping
 5. Save the approved `proofs.toml` at the repo root in the skeleton; each unit adds its claim. Write approval fields only as the owner stated them.
 6. Wire the hook, CI, validator and later-job points the chosen tier includes per [gate wiring](gate-wiring.md).
    When a tier's selector or command changes, update every instruction file and installed agent skill that states the old
-   one in the same change, as an approved Step 5 path.
+   one in the same change, as an approved Step 5 path. List each installed agent-skill line that states a rule a new claim now
+   enforces in the result as a follow-up to refresh that skill.
    The Full tier wires a hook, and a CI point where Step 0 recorded a CI provider, even in a documentation-only repository.
-7. Ship the validator at an approved repo path and file name (the repo's own naming and wrapper rules decide the name; every
-   reference uses it); never ship the catalogue or anything from `.proofs/`. The repo's own formatter may reformat it; after
+7. Ship the validator in the checks home's `proof` responsibility (Python `gate/proof/validator.py`, Go
+   `<tools module>/validator/`) unless Step 5 approved another path, named in the language pack's casing; every reference uses it.
+   Never ship the catalogue or anything from `.proofs/`. The repo's own formatter may reformat it; after
    formatting, run `python3 <skill>/scripts/check_validator_conformance.py -- <shipped validator command>` (expect exit 0;
    [validator contract](validator-contract.md)). Include budget, growth and duplicate checks in the appropriate runner tiers.
-8. In the last unit, once every claim's CI status exists, configure approved protection on the resolved default branch to require every claim's CI status
-   and, when Step 5 approved owner review with a
-   reviewing identity other than the pull request author, code-owner review;
+8. In the host-protection unit, once every claim's CI status exists, configure approved protection on the resolved default branch
+   to require every claim's CI status;
    enable auto-merge and rebase-merge where the host supports them. Record the read-back query as the `host` claim and run it live.
    Handle a refusal per [host protection](host-protection.md). Never change protection to make a canary pass.
-9. Write owner review only as [host protection](host-protection.md) allows; otherwise it stays a named blocker.
-10. Install positive and negative canaries and checker tests near their owner as ordinary repo code. Edit contributor and
+9. Install positive and negative canaries and checker tests near their owner (`<tests root>/<checks home>/<responsibility>/`,
+    fixtures beside them) as ordinary repo code. Edit contributor and
     application-user documentation only at the Step 5 approved paths, separately; write the structure guidance skill, its pointer
     and its link only when the chosen tier includes it ([agent guidance](agent-guidance.md)); ledgers, changelogs and decision logs
     change only where the owner approved that entry. No written file names a path outside the repository. Inspect the

@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from python_quality_scope import (
+from .scope import (
     Diagnostic,
     discover_maintained_python_files,
     repo_relative_path,

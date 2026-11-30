@@ -2,8 +2,8 @@
 
 ## Objective
 
-Run, in the target, exactly the commands the plan needs: tier selection always, and the full suite only when the plan can
-change code.
+Run, in the target, exactly the commands the plan needs: tier selection always, and T1 and T2 under `merge`, `full` or breadth
+`exemplars`.
 
 ## Required actions
 
@@ -22,7 +22,7 @@ change code.
    subtests or cases generated at run time are noted beside it, never added. Replace the Step 1 test counts of migration
    candidates with collected tests.
 3. When `## Decisions` holds `merge`, `full` or breadth `exemplars`, run T1 and T2 once with those invocations,
-   disabling result caching (for example `go test -count=1`), and the static checks from `Commands and checks`.
+   disabling result caching (for example `go test -count=1`), and the static checks from `## Commands and checks` in `inventory.md`.
    Record pass and fail counts and wall time under `## Baseline`, and a check that cannot run as `not run: <error>`.
    Otherwise run no tier: Step 5 runs each command the installed text states.
 4. Never run T3.

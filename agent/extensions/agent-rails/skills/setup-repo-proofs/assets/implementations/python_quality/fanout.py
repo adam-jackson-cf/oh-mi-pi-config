@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from python_quality_scope import (
+from .scope import (
     discover_unexcluded_python_files,
     is_excluded_relpath,
     is_importlib_import_module_call,

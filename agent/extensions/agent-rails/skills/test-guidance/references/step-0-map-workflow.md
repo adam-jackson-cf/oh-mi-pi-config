@@ -21,8 +21,10 @@ Establish the Git target and record where the repository already keeps its testi
 5. Record the stack from manifests and lock files: languages, package manager, test runner, and the documented or
    lockfile dependency install command, and each cache folder the test, lint or build commands write, with its command.
    When the root holds a `proofs.toml` (the repository's enforced verification claims), record its tier selectors,
-   `[test_budget]`, `[[exception]]` entries and the rules its claims enforce, as enforced facts. When `.proofs/state.json` in
-   any path `git worktree list` reports holds a `pending` decision, a verification setup is still running: delete `<notes>`, end the run and say
+   `[test_budget]`, `[[exception]]` and `[[not_applicable]]` entries, the path maps its structure checks read, and the rules its
+   claims enforce, as enforced facts. When `.proofs/state.json` in
+   any path `git worktree list` reports holds a `pending` decision or an `inventory`, `dry_run` or `proposal` key (setup's
+   `run_state.py finish` deletes those three), a verification setup is still running: delete `<notes>`, end the run and say
    this skill runs after it finishes.
 6. Record under `## Homes`, for each object kind in [placement](placement.md), its named home with the instruction-file
    `path:line`, else its observed home with example paths, else `none` with the searches run. Include every other file

@@ -19,6 +19,8 @@ export type SessionDeps = {
 	reviewsPath: string;
 	/** The real path of the Git common dir of the repository holding cwd (git-paths.ts). */
 	commonDir(cwd: string): Promise<string>;
+	/** Whether any rail runs for the repository holding cwd (index.ts railsOn): the rails are opt-in per repository. */
+	railsOn(ctx: ExtensionContext, cwd: string): Promise<boolean>;
 	/** Whether the repository holding cwd is governed (a config the engine accepted); throws OriginError when its scope cannot be resolved. */
 	governed(ctx: ExtensionContext, cwd: string): Promise<boolean>;
 	/** Whether cwd is inside a Git repository: in-scope runs there, whatever its config state. */
@@ -149,7 +151,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		const session = sessionFor(ctx);
 		await replay(ctx, session);
 		const root = await repoRoot(ctx.cwd);
-		if (!root) return;
+		if (!root || !await deps.railsOn(ctx, root)) return;
 		const content = await readHandoff(root);
 		if (content !== null) session.handoff = { root, content, injected: false };
 		session.reviewError = undefined;
@@ -353,7 +355,9 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		approval: "write",
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const root = await repoRoot(ctx.cwd);
-			const text = root ? `Agent rails: handoff written to ${await writeHandoff(pi, root, handoffParams.parse(params).content)}.` : "Agent rails: handoff needs a Git worktree.";
+			const text = !root ? "Agent rails: handoff needs a Git worktree."
+				: !await deps.railsOn(ctx, root) ? "Agent rails: handoff needs a repository the rails run for (onboarded with /agentrails onboard)."
+				: `Agent rails: handoff written to ${await writeHandoff(pi, root, handoffParams.parse(params).content)}.`;
 			return { content: [{ type: "text" as const, text }], details: {} };
 		},
 	});

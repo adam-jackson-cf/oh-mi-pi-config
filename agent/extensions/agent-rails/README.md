@@ -1,6 +1,8 @@
 # Agent rails
 
-An omp extension that gates what agents may edit, run, commit, push and merge in each repository.
+An omp extension that gates what agents may edit, run, commit, push and merge in each repository
+that opts in. A repository opts in by having `.agentrails/config.json` in its main checkout; in any
+other repository the extension does nothing.
 
 ## Install
 
@@ -17,7 +19,8 @@ Restart omp sessions after the extension changes: running sessions keep the old 
 
 In an omp session inside a repository with a GitHub origin, run `/agentrails onboard`: the agent
 runs the setup skills and records each section. Run `/agentrails onboard` again to answer a short
-Q&A that writes `.agentrails/config.json`; until then the rails refuse ordinary work there.
+Q&A that writes `.agentrails/config.json`. The rails run from the first `/agentrails onboard` in a
+session; an invalid config refuses ordinary work until the owner fixes it.
 
 The owner types these lines in the main session to write exceptions and approvals:
 
