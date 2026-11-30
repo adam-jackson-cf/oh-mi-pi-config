@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// Go-specific behaviour the shared conformance cases cannot reach: how the TOML decoder types values.
-
 func write(t *testing.T, dir, name, text string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {

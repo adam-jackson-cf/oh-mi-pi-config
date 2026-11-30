@@ -7,8 +7,8 @@ Usage:
 
 For every catalogue rule it searches the text files 'git ls-files --cached' lists (the index: untracked files never
 count; .proofs/ excluded) for the rule ID, for each tool identifier its contract names (selector, rule, linter,
-formatter) and for the name of each reference checker script (check-python-fanout.py gives python-fanout and
-python_fanout); an identifier of four characters or fewer matches only as a quoted string ("F", 'B'). MYPY rules also
+formatter) and for the name of each reference checker module (python_quality/fanout.py gives python_quality/fanout
+and python_quality.fanout); an identifier of four characters or fewer matches only as a quoted string ("F", 'B'). MYPY rules also
 match mypy config files (mypy.ini, .mypy.ini, setup.cfg [mypy], pyproject.toml [tool.mypy]): the section header for a
 rule without a setting, override sections for MYPY.module-overrides, and else the lines that set the rule's setting (the
 ID tail or a setting name in its contract), plus a --<setting> flag on a line naming mypy. PRETTIER rules match
@@ -100,9 +100,8 @@ def checker_names(row: dict[str, Any]) -> list[str]:
     for item in row.get("reference", []):
         script = item.get("script") if isinstance(item, dict) else None
         if isinstance(script, str):
-            stem = PurePosixPath(script).stem
-            core = stem.removeprefix("check-") if "-" in stem.removeprefix("check-") else stem
-            found += [core, core.replace("-", "_")]
+            path = PurePosixPath(script)
+            found += [f"{path.parent.name}/{path.stem}", f"{path.parent.name}.{path.stem}"]
     return found
 
 
@@ -229,7 +228,7 @@ def self_test_cases() -> int:
                          "[mypy-yaml.*]\nignore_missing_imports = True\n"),
             "pyproject.toml": '[tool.ruff]\nline-length = 100\n[tool.mypy]\nfollow_untyped_imports = true\n',
             "scripts/gate.sh": "mypy --warn-unused-ignores src\nruff check --strict\n"
-                               "python3 scripts/check-python-fanout.py --max 10\n",
+                               "uv run python -m gate.python_quality.fanout --max 10\n",
             ".prettierrc": '{"proseWrap": "preserve"}\n',
             "package.json": '{"devDependencies": {"prettier": "3.3.3"}}\n',
             "frozen/pins.json": '{"rule": "NAME.conventions", "tool": "prettier"}\n',
@@ -253,7 +252,7 @@ def self_test_cases() -> int:
                 {"id": "MYPY.module-overrides", "contract": {"unscoped_exceptions_forbidden": True}},
                 {"id": "MYPY.package-coverage", "contract": {}},
                 {"id": "FANOUT.general", "contract": {"max_non_stdlib_dependencies": 10},
-                 "reference": [{"script": "assets/implementations/check-python-fanout.py"}]},
+                 "reference": [{"script": "assets/implementations/python_quality/fanout.py"}]},
                 {"id": "PRETTIER.version", "contract": {"single_exact_repository_pin": True}}]
         catalog.write_text(json.dumps({"rules": rows}), encoding="utf-8")
         report = evidence(repo, catalog, ["frozen/**", "missing/**"])
@@ -274,7 +273,7 @@ def self_test_cases() -> int:
         assert places("MYPY.module-overrides") == [("mypy.ini", 5)], places("MYPY.module-overrides")
         assert places("MYPY.package-coverage") == [("mypy.ini", 1), ("pyproject.toml", 3)]
         assert places("FANOUT.general") == [("scripts/gate.sh", 3)], places("FANOUT.general")
-        assert "python-fanout" in rules["FANOUT.general"]["terms"]
+        assert "python_quality.fanout" in rules["FANOUT.general"]["terms"]
         assert places("PRETTIER.version") == [(".prettierrc", 0), ("package.json", 1)], places("PRETTIER.version")
     print("self-test ok")
     return 0

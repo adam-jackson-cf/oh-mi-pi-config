@@ -12,11 +12,9 @@ Without host protection (a refusing host, or a tier that sets none), no CI statu
 and every rule whose claim's only point is `ci` as left unenforced, and the result reports each as a blocker. With no CI point,
 the same holds for every `local_ci` rule, `GATE.self-check` included.
 
-Owner review: `CODEOWNERS` entries naming the owner for `proofs.toml`, the validator, CI workflow files,
-the check entrypoint, the hook config and every owner-only path
-(the dependency-audit exception file included), written only when the owner approved those entries and the owner identity at Step 5.
-It blocks only when host protection requires code-owner review, which Step 6 sets when Step 5 approved it and recorded a reviewing identity other
-than the pull request author (the `host` claim's `expect` then includes `"require_code_owner_reviews":true`); without that, report owner
-review as a blocker and treat no path as protected. A pull request's author cannot approve it, so for a single owner Step 5 records
-whether the owner reviews from a separate identity or owner review stays a blocker. Once protected, agents never edit owner-only
-paths or their protection, except to write exception entries the owner approved, in a pull request the owner reviews.
+Control files are `proofs.toml`, the validator, CI workflow files, the check entrypoint, the hook config and every owner-only
+path (the dependency-audit exception file included). Agents never edit them or the branch protection, except in a change the
+owner approved at Step 5 or Step 6, and they write exception entries only as the owner approved them. Required statuses gate
+these changes, not human review: every claim's CI status and the validator's own status (`GATE.self-check`) block a merge
+that breaks a claim. A required status proves only the claims `proofs.toml` still holds; it does not stop a change that removes a claim.
+The skill never writes `CODEOWNERS` entries or requires code-owner review.

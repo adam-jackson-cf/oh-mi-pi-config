@@ -32,7 +32,8 @@
     "test_data_dirs": [
       "__snapshots__",
       "golden",
-      "goldens"
+      "goldens",
+      "testdata"
     ],
     "fixtures_dir": "fixtures",
     "support_dir": "support",

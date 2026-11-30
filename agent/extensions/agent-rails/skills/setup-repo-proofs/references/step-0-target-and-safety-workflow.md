@@ -16,7 +16,8 @@ Establish a safe, reproducible target, its rollout scope and the setup modes bef
 3. Record the rollout scope as the `pending` decision `scope`, whose `detail` is the draft scope: the scope or paths the request names, else
    `whole` (every Git-owned file). The other scopes are `changed` (files added or changed since a base ref;
    ask for the base ref only when it cannot be resolved) and `paths` (owner-selected repo-relative paths).
-   Step 4 measures every scope and recommends one; the owner chooses at Step 5. No fix is prepared before that choice.
+   Step 4 measures every scope and recommends one; the owner chooses at Step 5. No fix lands before that choice; Step 4 drafts fixes only in the clone,
+   for its trial and replay.
 4. Record candidate scope exclusions only for generated, vendored and fixture paths, and for frozen study or evaluation records
    principle 9 protects (frozen: a digest pins it, or a tracked instruction file or its own README declares it unchanged), each
    with origin evidence. Pass each to every script that takes `--exclude`; the scripts report excluded counts separately.

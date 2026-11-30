@@ -33,8 +33,15 @@
       "id": "boundary-fake-allowed",
       "rule": "TEST.no-self-mocking",
       "evidence": "source",
-      "situation": "a test fakes only an owned adapter interface that wraps a third party",
+      "situation": "a test passes a substitute for an owned adapter interface that wraps a third party into the code under test through a production input",
       "expect": "clean"
+    },
+    {
+      "id": "self-mocking-adapter-patch",
+      "rule": "TEST.no-self-mocking",
+      "evidence": "source",
+      "situation": "a test runtime-patches an owned adapter function that wraps a third party",
+      "expect": "finding"
     },
     {
       "id": "unapproved-static-skip",
@@ -89,7 +96,7 @@
       "id": "production-test-hook-parameter",
       "rule": "TEST.no-test-hooks",
       "evidence": "source",
-      "situation": "owned production code declares a parameter that exists only for tests",
+      "situation": "owned production code declares a parameter whose name marks it as test-only",
       "expect": "finding"
     },
     {

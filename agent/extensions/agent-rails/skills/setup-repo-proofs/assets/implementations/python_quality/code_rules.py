@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TypeGuard
 
-from python_quality_scope import (
+from .scope import (
     Diagnostic,
     discover_maintained_python_files,
     is_importlib_import_module_call,

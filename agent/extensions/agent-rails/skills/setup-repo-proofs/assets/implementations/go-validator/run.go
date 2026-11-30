@@ -31,7 +31,6 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// run starts argv in root and waits at most timeout; a command that cannot start or finish is a finding.
 func run(command []string, root, owner string, timeout time.Duration) (result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

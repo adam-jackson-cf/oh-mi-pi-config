@@ -24,11 +24,13 @@ It needs Git and a POSIX `sh`.
   `--structure-only`, `--live-host-query`. Any other argument is a usage error.
 - `--catalog` is for skill runs: every catalogue ID matches exactly one claim pattern or exclusion, an `always` rule is never
   excluded, and each covering claim has the point its `evidence_kind` needs. The shipped validator runs without it.
-- `--structure-only` checks every field and path without running canaries, the hook check or host queries: planning evidence, never proof.
+- `--structure-only` checks every field and path without running canaries or the hook check; command-evidence exclusions
+  still run, and host queries run only with `--live-host-query`: planning evidence, never proof.
 - Exit 0 prints `proofs PASS`, `proofs PASS_WITH_APPROVED_EXCLUSIONS` (any `[[not_applicable]]`) or `proofs STRUCTURE_ONLY`, each
   followed by `: <n> claims, <n> exclusions`, preceded by `proofs HOST_NOT_QUERIED: <ids>` when host checks were not run live.
 - Exit 1 prints every error, sorted, one per line as `proofs FAIL: <error>` on standard error. Each error starts with its owner
-  (claim id, `validator`, `hooks`, the excluded rule, `exception[<n>]`); an unparsable file reports
+  (claim id, `validator`, `hooks`, the excluded rule, `exception[<n>]`); file-level errors (unknown key, schema, scope,
+  dependency_audit, no claims) start with that key, and catalogue-coverage errors with the rule ID or pattern; an unparsable file reports
   `cannot read proofs file: <name>: <parser message>`, the parser message being the language's own.
 - Exit 2: the root is not a directory (`proofs FAIL: target root is missing`) or the arguments are invalid.
 - It writes nothing, follows symlinks only inside the root and runs every command with the root as its working directory.
@@ -63,7 +65,7 @@ argv arrays. Only these top-level keys are allowed:
     its own (a `proofs.toml` with `[hooks]` when a claim names a hook point, and one claim covering `GATE.self-check` whose
     control, `ci` point and canary files exist), and the violating fixture differs only in an `enforced_by` `ref` its file lacks.
   - The validator's own claim covers `GATE.self-check`; its `ci` point's `ref` is the workflow's check entrypoint call that runs the
-    shipped validator (the native port's command on a non-Python target). When any claim has a `ci` point, a claim covering
+    shipped validator (which runs the native port on a non-Python target). When any claim has a `ci` point, a claim covering
     `GATE.self-check` must have one too (`validator: no claim with a ci point covers GATE.self-check`); Step 7 confirms its `ref` runs
     the shipped validator.
   - A host claim replaces `control`, `enforced_by` and canaries with `[claim.host]`: an argv `command` naming
@@ -77,10 +79,13 @@ argv arrays. Only these top-level keys are allowed:
 - `[[exception]]`: an owner-approved exception for a repo checker: `rule`, `path` (a glob, or the test ID `<file>::<name>` for a
   rule that judges individual tests), `reason`, `approved_by`, `expires` (a quoted `YYYY-MM-DD` date; the validator fails once the
   UTC date passes it) and optional `check` (one sub-check of the rule).
+  A deferral is a `TEST.tier-selectors` exception whose `path` is the deferred test; its `reason` names the job that runs it and
+  the budget it breaks or the environment it needs.
   Third-party tool suppressions stay in the tool's config.
 - Settings with no native home, each a table read only by the repo checker that needs it; omit any the target does not use:
   `[structure]` (tiers, import package, source root, owners, ownership areas), `[layout]` (support and fixtures folders, test file
-  patterns), `[test_budget]` (approved limits per machine), `[python_quality]` (the adapted Python reference checkers'
+  patterns; never a list of owned names tests may patch),
+  `[test_budget]` (approved limits per machine), `[python_quality]` (the adapted Python reference checkers'
   per-target constants), `[surface]`
   (the lever's command, doctor marker and directory arguments, the feature map path, the journey pattern), `[identity_artefacts]`
   (path to the reason test-only work never changes it), `[golden]` (golden-file globs and the change-record file) and

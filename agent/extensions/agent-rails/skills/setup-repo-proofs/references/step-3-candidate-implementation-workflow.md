@@ -13,7 +13,8 @@ Build complete, runnable target-stack controls and prove each with canaries outs
    control with findings cannot pass the hook: never commit it, add fixes or loosen it. Keep its files uncommitted in its own linked
    worktree of the clone, prove its canaries and unit tests there through the check entrypoint with fixture paths, and leave its
    findings for Step 4 to measure; Step 6 commits it in its unit with its fixes. Before work splits across agents or clones, settle
-   the shared contract by committing a stub checker at the checker home through the clone's full existing gate, so the repo's own
+   the shared contract by committing a stub checker at the checks home ([structure and naming](structure-and-naming.md) "Verification code") through the
+   clone's full existing gate, so the repo's own
    rules for new files (the Step 1 baseline list) are known; name the helper modules a checker may import. Join parallel work by
    rebase, rerunning the hook on every commit, never by cherry-pick outside it. Check every proposed move against the candidate
    rules before recommending it. Commit candidate work through the candidate hook once it is installed in the clone and the clone
@@ -28,7 +29,8 @@ Build complete, runnable target-stack controls and prove each with canaries outs
    - the repo checker lacks the rule, scopes it narrower, baselines it or misses files: add the fix to that control's `grow` change;
    - the repo checker's own exception or setting accepts the code: the repo checker is the authority, so drop the candidate setting.
    Zero findings on both sides shows no gap but not coverage; coverage comes from Step 2's rule-ID evidence.
-   Draft each `grow` change in the repo's own style, with tests for every added rule.
+   Draft each `grow` change in the repo's own style inside the files it changes; a file it adds goes in the checks home,
+   with tests for every added rule.
 5. Draft `proofs.toml` in the candidate tree per the [validator contract](validator-contract.md) schema, `[scope]` `whole` until Step 5
    chooses: the skeleton first, then one claim per control,
    its enforcement points and canaries, the validator's own claim, the `[hooks]` check, approved exclusions and exceptions (each exception with its
@@ -42,16 +44,17 @@ Build complete, runnable target-stack controls and prove each with canaries outs
    nothing into the repo tree, including bytecode and caches.
 8. Draft the enforcement wiring per [gate wiring](gate-wiring.md): a check-only runner with tier selectors, one hook entry, the CI
    jobs calling the check entrypoint, and the validator as its own CI job. Draft host settings for `GIT.required-checks` with a live
-   readback plan, and owner review per [host protection](host-protection.md).
+   readback plan per [host protection](host-protection.md).
 9. For every applicable rule, prepare compliant and violating fixtures: the intended checker accepts the positive and rejects the
    negative, naming the rule ID. Cover valid/forbidden edges, correct/wrong destinations and names, below/over budget reports,
    named/generic test names, distinct/duplicate fingerprints, matched/divergent entrypoints, working/bypassed hook failures
    and protected/unprotected host settings. A rule that needs a base ref or repo-wide state gets a canary command that builds that
    scenario in a temporary repository from the fixture and runs the checker through the check entrypoint there. A checker's unit tests
-   read the same fixtures, so each rule has one set of proof inputs, and its canary still runs through the check entrypoint. Keep every fixture
-   under one canary fixtures directory at the destination the repository's own placement checks accept (the one their
-   diagnostic names), recorded at its principle 3 home ([design principles](design-principles.md)) and excluded from
-   every checker's routine scan as an evidenced fixture path; prove each violating canary still fails when passed
+   read the same fixtures, so each rule has one set of proof inputs, and its canary still runs through the check entrypoint. Keep each control's
+   fixtures beside the checker tests that load them (`<tests root>/<checks home>/<responsibility>/fixtures/<control>/`), unless
+   the repository's own placement checks name another destination (the one their diagnostic names). Record that pattern at its
+   principle 3 home ([design principles](design-principles.md)) and exclude it from every checker's routine scan as one
+   evidenced fixture glob; prove each violating canary still fails when passed
    explicitly (a tool's forced exclusion must not pass it silently). Rules whose limits need Step 5 approval (budgets) stay
    blocked until then. Never exercise a canary by weakening real protection.
 10. Plan to ship `proofs.toml` and the validator in the recorded implementation language ([validator contract](validator-contract.md)),

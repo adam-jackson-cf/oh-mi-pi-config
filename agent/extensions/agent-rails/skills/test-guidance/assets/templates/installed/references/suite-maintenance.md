@@ -34,9 +34,10 @@ or changes the suite's run time.
 
 - Fix cost first: remove real-clock waits, bound the waiting object, isolate contention, cut steps, and remove redundant coverage
   and wrong-tier work; never delete required coverage.
-  Without a per-test limit, a T1 test over 100 ms is a hint to look for real I/O, a real clock, an unbounded wait or excess steps.
+  Without an approved per-test budget, a T1 test over 100 ms is a hint to look for real I/O, a real clock, an unbounded wait or excess steps.
 - Keep one scenario per test, never split work to hide its cost, and give test parallelism one owner (no nested worker pools).
-- Recheck each deferral when its test or its tier's budget changes, and ask the user to lift it once the test fits.
+- Recheck each deferral when its test, its tier's budget or its tier's run environment changes, or its approval expires.
+  Ask the user to lift it once the test fits and its tier's environment provides what it needs.
 
 ## Reporting
 

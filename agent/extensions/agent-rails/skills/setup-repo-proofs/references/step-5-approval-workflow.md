@@ -2,7 +2,7 @@
 
 ## Objective
 
-Make the owner's scope, tier, path and ownership decisions the boundary before any target write.
+Make the owner's scope, tier, path and ownership decisions the boundary before any target write beyond `.proofs/` and its exclude entry.
 
 ## Required actions
 
@@ -40,7 +40,7 @@ Make the owner's scope, tier, path and ownership decisions the boundary before a
      instead on a host that refuses protection) plus the rules [host protection](host-protection.md) leaves
      unenforced for an unprotected branch or no CI point. This is a narrower rule set, not a relabel.
    - `Full`: every applicable rule and recommendation, including CI points with their statuses, the validator as its own CI job,
-     host protection requiring every claim's status where supported, owner review per [host protection](host-protection.md),
+     host protection requiring every claim's status where supported ([host protection](host-protection.md)),
      and the structure guidance skill ([agent guidance](agent-guidance.md)).
      On a host that refuses protection, also list the rules it leaves unenforced in Full.
    In `adopt` mode both tiers include every `grow` change for the controls they enable; neither keeps a duplicate checker or widens
@@ -48,7 +48,8 @@ Make the owner's scope, tier, path and ownership decisions the boundary before a
 6. Write each tier's candidate tree and its Step 6 units (ordered, each with its control, paths and landing state) to `state.json` `proposal` ([run
    state](run-state.md)) and run `run_state.py check`. A tier whose files differ (`proofs.toml` included) has its own candidate root, so each tier's
    settings are exact. Nothing else is written into the target before approval.
-7. Ask the owner to choose a scope and tier and approve exact candidate paths, settings and merge/replace decisions, in one message with two questions: the
+7. Ask the owner to choose a scope and tier and approve exact candidate paths,
+   settings and merge/replace decisions, in one message with two questions (three when Step 4 drafted dependency-audit exception entries): the
    scope, with the Step 4 views as options and the recommended one first; and a question containing "verification setup" with options "Full with recommended
    defaults", "Minimal with recommended defaults" and "Revise". It says whether each tier includes the structure guidance skill and offers adding it to
    Minimal or dropping it from Full, naming the `SKILL.metadata` checker and canaries it adds when the repository has no other agent skills, and lists its
@@ -59,9 +60,8 @@ Make the owner's scope, tier, path and ownership decisions the boundary before a
    message asks the [dependency audit](dependency-audit.md) question about them. **STOP** until the owner replies; elapsed time is not approval.
 8. Record approvals only as the owner stated them, in `state.json` `decisions`: the scope, budget limits, coverage floors, exclusions, exceptions (each with
    a reason and an `expires` date, recommended six months from approval), conditional-rule exclusions (`approved_by` in `proofs.toml` `[[not_applicable]]`),
-   the owner identity, entries for owner review and, for a single owner, the separate reviewing identity or that owner review stays a blocker. A tier answer
-   states the owner identity as the origin repository owner and approves the recommended `CODEOWNERS` entries and `approved_by` values (`<identity>,
-   <date>`); it never states a separate reviewing identity. Record as a `blocked` decision whose `subject` is the rule ID
+   and the owner identity. A tier answer states the owner identity as the origin repository owner and approves the recommended `approved_by` values
+   (`<identity>, <date>`). Record as a `blocked` decision whose `subject` is the rule ID
    (Step 7 checks against them) each rule ID the chosen tier leaves unenforced, each rule whose control is `blocked: not built`,
    and each rule of a `hold` control (with its finding count).
    An approved `changed` or `paths` scope lists the claims of its `land narrowed` controls in `proofs.toml` `[scope]` `claims`.

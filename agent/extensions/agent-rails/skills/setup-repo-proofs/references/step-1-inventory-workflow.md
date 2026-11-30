@@ -20,7 +20,9 @@ with rule-ID evidence for every claim.
    budgets or deferrals, with its path and line, so Step 6 updates it when a selector or command changes.
    For [agent guidance](agent-guidance.md), record the agent skills folder and any location an instruction file names for it,
    sections whose headings name structure, layout or architecture, whether `CLAUDE.md` or `.claude/` exists, any earlier install,
-   each CLI, API or app entry point path, the root folders holding run-time data, and any glossary path an instruction file names.
+   each CLI, API or app entry point path,
+   the root folders holding operator- or user-edited data,
+   the package folders holding data their package loads at run time, and any glossary path an instruction file names.
 3. Separate documentation for application users from contributor/developer documentation.
    Mark mixed files and identify the owning source for each repeated rule.
 4. Read tracked formatter, linter, type checker, package/lock, hook, test, CI, release and bespoke-check configuration.
@@ -46,17 +48,19 @@ with rule-ID evidence for every claim.
 8. Map the third-party boundary (principle 7): dependencies the code imports, the owned adapter each is reached through,
    vendored or generated paths with origin evidence, and every in-repo stub, copy or shim of third-party code. Record whether each
    checker and type checker reaches third-party code and how it excludes it, owned code importing a third party outside its adapter,
-   tests replacing a third party rather than an owned interface, and upstream workarounds outside an adapter.
+   tests replacing a third party rather than an owned interface, tests that runtime-patch an owned adapter instead of passing a
+   substitute in, and upstream workarounds outside an adapter.
 9. Map the dependency audit: every lock file and manifest the inventory lists, with its ecosystem and the audit that covers it
    (source line) or `absent`, and for a manifest the lock that pins it. Record as a gap each way the audit misses the
-   `SECURITY.dependency-audit` contract, and any exception file with whether owner review protects it.
+   `SECURITY.dependency-audit` contract, and any exception file with the checker that reads it.
 10. Mark each discovered control `active`, `manual`, `proposed`, `stale` or `unverified`. `active` needs a deterministic point
     that runs the control and blocks on failure (principle 6). Distinguish tracked assets from dirty or untracked work.
 11. Capture rule conflicts, duplicated ownership, tool-config drift and unsupported platforms with file references and observed
     command results. Avoid reading protected content or printing secrets.
 12. Record the baseline: in a clean clone under the candidate root, run the existing check entrypoint and test suite and record pass
-    or fail per check and per test ID to `state.json` `inventory` `baseline`. Record the existing rules a new file in the planned checker
-    home must pass (structure, naming, subprocess or import rules), so Step 3 builds against them. Step 4 compares with this baseline.
+    or fail per check and per test ID to `state.json` `inventory` `baseline`. Record the checks home ([structure and naming](structure-and-naming.md)
+    "Verification code"), each existing checker outside it, and the existing rules a new file there must pass (structure, naming, subprocess or import rules),
+    so Step 3 builds against them. Step 4 compares with this baseline.
 13. Present an inventory table: audience, owner, enforcement mode, source, invocation trigger, stack applicability and current proof.
     Write it to `state.json` `inventory` and run `run_state.py check --repo <target>` (expect exit 0).
 

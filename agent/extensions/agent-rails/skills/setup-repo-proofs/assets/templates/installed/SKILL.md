@@ -7,26 +7,36 @@ description: "Use when adding, moving, renaming or restructuring code, folders o
 
 ## Precedence
 
-- This repository's instruction files take precedence; this skill fills the gaps they leave.
-- `{{check_command}}` enforces the structure and naming rules a check can judge.
-  Fix what it reports; never restate, weaken or bypass it.
-- The `Repository decisions` below record this repository's choices and override the sections above them.
+- `{{check_command}}` enforces the structure and naming rules a check can judge, and wins over any text,
+  this skill's and the instruction files' alike. Fix what it reports; never restate, weaken or bypass it.
+- This repository's instruction files (`AGENTS.md`, `CLAUDE.md`) and its other agent skills take precedence over the rest
+  of this skill; this skill fills the gaps they leave.
+- The `Repository decisions` below record this repository's choices and override this skill's other sections;
+  they never override a check.
 
 ## Repository facts
 
-- Tier order and owners: `{{layout_config}}`.
+- Layer (code tier) order and owners: `{{layout_config}}`.
 - Entry points: {{entry_points}}.
 - Run-time data: {{runtime_data}}.
 - Glossary: {{glossary}}.
 
 ## Placement
 
-- Group by owner (capability or domain), never by technical kind; one folder is one ownership unit.
+- Group code by owner (capability or domain), never by technical kind (`models/`, `services/`, `handlers/`);
+  one folder is one ownership unit.
+- These are not kind folders: dependency tiers, catalogue folders of same-kind items addressed by name, and folders a
+  language, framework or tool fixes by name (`cmd/`, `internal/`, `__tests__/`, a skill's `references/`).
+  Group by owner inside them.
+- Test, fixture and test-support placement are outside this skill; the repository's testing guidance owns them.
 - Kind folders are not owners: new behaviour (retry, caching) gets a source-root capability folder.
 - Files jointly implementing one concept go in a folder named for it (`audit/`).
 - Merge units with overlapping responsibilities into one owner; no near-duplicates.
-- Run-time data (definitions, configuration, templates) lives in a root folder outside the code package.
-- A CLI or API entry point is the package's interface and lives in its top tier.
+- Data operators or users edit (definitions, settings, templates) lives in a root folder outside the code package.
+- Data the code loads from its own package at run time (SQL, schemas, bundled templates) sits inside that package,
+  so it ships with it.
+- Test data (fixture files, golden files) is not run-time data; the testing guidance places it.
+- A CLI or API entry point is the package's interface and lives in its top code tier.
 - A finished-product consumer (dashboard, report tool) gets its own root folder and is never imported.
 - Reference another part by explicit path, never via search order, shadowing or a fallback location.
 - Every instance of one kind shares one layout; older instances change only in a restructure.

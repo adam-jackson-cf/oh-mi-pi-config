@@ -10,9 +10,10 @@ A claim declares its points in `proofs.toml` ([validator contract](validator-con
 
 The check entrypoint is the one repo command (for example `make check`) that the hook and every CI job run and canaries run through.
 With no existing runner, setup adds one in the native language ([design principles](design-principles.md), principle 10) taking a CI
-job name, tier selectors and fixture paths as arguments: for Go a `cmd/check` package in the tools module, for Python a script run through the
-repo's package manager; a Makefile only when the repo already depends on make. The validator's own claim runs the shipped validator
-instead ([validator contract](validator-contract.md)), and a `later` point runs its own job command. `GIT.required-checks` makes the host
+job name, tier selectors and fixture paths as arguments, as the checks home's entry module ([structure and naming](structure-and-naming.md)):
+Go `cmd/check`, Python `__main__.py` run as `<package manager> run python -m <package>`; a Makefile only when the repo already
+depends on make, as a one-line call to it. The validator's own claim runs the shipped validator instead
+([validator contract](validator-contract.md)), and a `later` point runs its own job command. `GIT.required-checks` makes the host
 require every claim's CI status ([host protection](host-protection.md)), so deleting a job or the validator blocks merges.
 
 ## Events
@@ -24,8 +25,9 @@ Which tests each event runs, and where timing blocks, is [test evidence](test-ev
 2. Push and pull request: CI runs the check entrypoint plus CI's tests, and the validator job, on every push and pull request.
 3. Merge: every required status is green on the exact head, whoever posts it.
 4. Later jobs: the tests that run outside the hook and CI points run on a repository event the repository chooses (a release, a tag, a
-   manual dispatch) or on a schedule, as a process separate from commit work. A later job blocks only what it gates (a release); its status
-   is never a required merge status. A claim it enforces (`TEST.mutation-sensitivity`) names it as a `later` point.
+   manual dispatch), on a schedule, or on pull requests for deferred tests whose environment only it provides, as a process
+   separate from commit work. A later job blocks only what it gates (a release); its status is never a required merge status.
+   A claim it enforces (`TEST.mutation-sensitivity`) names it as a `later` point.
 
 ## Scope and diff base
 
@@ -37,12 +39,10 @@ remote-tracking ref (`origin/main`) so it resolves in CI and local clones; CI ch
 The check entrypoint resolves `<base>` to a commit (`git rev-parse <base>^{commit}`) before it enters any snapshot or temporary clone,
 where a remote-tracking ref does not resolve. Every check, including one that reads whole files, lists the same event's files:
 the index at commit (`git ls-files --cached`, reading staged content) and the checked-out head in CI.
-A tool that discovers files on disk (mypy package or `files` mode, pytest `testpaths`, a directory argument) is passed the listed
-files explicitly and keeps only findings in them; a tool that cannot take a file list is a Step 2 design conflict with a recommended
-change, never silently kept.
-Under `changed`, for the claims `[scope]` `claims` names, the check entrypoint gates the added, modified and renamed files against that base: it passes
-them whole to
-file-based tools, runs package-based tools (golangci-lint, go vet, `go/analysis` checkers) on the packages holding them, and keeps
+A tool that discovers files on disk (mypy package or `files` mode, pytest `testpaths`, a directory argument) is passed the listed files
+explicitly and keeps only findings in them; a tool that cannot take a file list is a Step 2 design conflict, never silently kept.
+Under `changed`, for the claims `[scope]` `claims` names, the check entrypoint gates the added, modified and renamed files against that base:
+it passes them whole to file-based tools, runs package-based tools (golangci-lint, go vet, `go/analysis` checkers) on the packages holding them, and keeps
 only findings in those files. `base_ref` lives only in `proofs.toml` `[scope]`, never in a tool's own new-from-rev or merge-base
 option. A rule whose contract states its own scope (added lines, added paths, the dependency audit's whole repository) keeps it.
 Added lines and paths come from a rename-detecting diff (`git diff -M`): a renamed file's unchanged lines are not added code.

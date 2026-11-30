@@ -47,7 +47,7 @@ Prove that no applicable rule is merely named, skipped or disconnected from exec
    removed or record why nothing could be removed.
 9. Run `python3 <skill>/scripts/run_state.py finish --repo <target>` (expect exit 0; on exit 1 resolve each `pending` decision or
    placeholder it prints). It prints `complete`, or `incomplete` with the `blocked` decisions split into `blocked_rules` (subject a
-   catalogue rule ID) and `blocked_other` (owner review, for example), each unit not landed and each unit with `open_work`.
+   catalogue rule ID) and `blocked_other` (a missing CI runner credential, for example), each unit not landed and each unit with `open_work`.
    Compare action 1's missing-rule list with `blocked_rules` less each rule a `proofs.toml` claim or exclusion covers: the two are equal.
    A covered blocked rule (`GATE.self-check`, which the validator's own claim covers, when the tier sets no host protection) is reported
    as a blocker unenforced by the tier, never as missing; a `blocked_other` decision is a blocker outside the rule list.

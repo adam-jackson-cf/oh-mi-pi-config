@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// coverageError is one validation finding; check functions return it and callers collect it.
 type coverageError struct{ message string }
 
 func (e *coverageError) Error() string { return e.message }
@@ -75,7 +74,6 @@ func isInteger(value any, want int64) bool {
 	return ok && number == want
 }
 
-// matches is shell-style rule matching: * and ? wildcards and [ranges], as rule patterns use them.
 func matches(name, pattern string) bool {
 	found, err := path.Match(pattern, name)
 	return err == nil && found

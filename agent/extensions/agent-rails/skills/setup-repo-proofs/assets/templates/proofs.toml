@@ -8,8 +8,8 @@ check = ["git", "config", "--get", "core.hooksPath"]
 expect = ".githooks"
 
 [[claim]]
-id = "lint.python"
-rules = ["RUFF.*", "MYPY.*"]
+id = "lint.ruff"
+rules = ["RUFF.*"]
 control = ["pyproject.toml"]
 
 [[claim.enforced_by]]
@@ -25,15 +25,15 @@ status = "gate"
 
 [[claim.canary]]
 command = ["make", "check", "FILES={fixture}"]
-passing = "tests/canaries/lint/compliant.py"
-violating = "tests/canaries/lint/violating.py"
+passing = "tests/gate/lint/fixtures/ruff/compliant.py"
+violating = "tests/gate/lint/fixtures/ruff/violating.py"
 expect = "F401"
 timeout_seconds = 60
 
 [[claim]]
 id = "structure.paths"
-rules = ["STRUCT.dependency-direction", "STRUCT.folder-placement"]
-control = ["tools/check_structure.py"]
+rules = ["STRUCT.dependency-direction", "STRUCT.folder-placement", "STRUCT.single-owner-placement"]
+control = ["gate/structure/paths.py"]
 
 [[claim.enforced_by]]
 point = "hook"
@@ -48,22 +48,29 @@ status = "gate"
 
 [[claim.canary]]
 command = ["make", "check", "FILES={fixture}"]
-passing = "tests/canaries/structure/compliant"
-violating = "tests/canaries/structure/reversed-import"
+passing = "tests/gate/structure/fixtures/paths/compliant"
+violating = "tests/gate/structure/fixtures/paths/reversed-import"
 expect = "STRUCT.dependency-direction"
 rule = "STRUCT.dependency-direction"
 
 [[claim.canary]]
 command = ["make", "check", "FILES={fixture}"]
-passing = "tests/canaries/structure/compliant"
-violating = "tests/canaries/structure/misplaced-file"
+passing = "tests/gate/structure/fixtures/paths/compliant"
+violating = "tests/gate/structure/fixtures/paths/misplaced-file"
 expect = "STRUCT.folder-placement"
 rule = "STRUCT.folder-placement"
 
+[[claim.canary]]
+command = ["make", "check", "FILES={fixture}"]
+passing = "tests/gate/structure/fixtures/paths/compliant"
+violating = "tests/gate/structure/fixtures/paths/single-reader-shared"
+expect = "STRUCT.single-owner-placement"
+rule = "STRUCT.single-owner-placement"
+
 [[claim]]
-id = "proofs.validator"
+id = "proof.validator"
 rules = ["GATE.*"]
-control = ["tools/validate_rule_coverage.py"]
+control = ["gate/proof/validator.py"]
 
 [[claim.enforced_by]]
 point = "ci"
@@ -72,9 +79,9 @@ ref = "make proofs"
 status = "proofs"
 
 [[claim.canary]]
-command = ["python3", "tools/validate_rule_coverage.py", "--root", "{fixture}"]
-passing = "tests/canaries/proofs/bound"
-violating = "tests/canaries/proofs/unbound"
+command = ["python3", "-m", "gate.proof.validator", "--root", "{fixture}"]
+passing = "tests/gate/proof/fixtures/validator/bound"
+violating = "tests/gate/proof/fixtures/validator/unbound"
 expect = "lacks ref"
 
 [[claim]]

@@ -45,6 +45,7 @@
     "experiments",
     "extensions",
     "fixtures",
+    "goldens",
     "problems",
     "references",
     "rules",

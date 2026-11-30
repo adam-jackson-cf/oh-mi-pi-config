@@ -40,4 +40,4 @@ A value is evidenced or `unknown`; placeholders (`TBD`, `TODO`, `n/a`, `<...>`) 
 A rerun inventories the repo fresh and re-derives each prior `pending` decision at the step that raised it: it replaces the entry
 with the same `subject` when the evidence still supports it and deletes it when it no longer does, so each subject has one entry.
 Other prior decisions are re-confirmed with the owner at Step 5.
-Step 6 moves each lasting decision to a tracked home (`proofs.toml`, a native config or `CODEOWNERS`).
+Step 6 moves each lasting decision to a tracked home (`proofs.toml` or a native config).

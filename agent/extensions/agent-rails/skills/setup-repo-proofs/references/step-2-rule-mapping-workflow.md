@@ -54,16 +54,19 @@ Translate every catalogue rule into an exact target-stack enforcement obligation
    never an accepted state.
 10. Every Step 1 boundary finding is a `grow` fix: delete in-repo stubs, copies and shims of third-party code and any checker
     exemption for them; scope a checker that reaches third-party code to owned files; move third-party imports and upstream workarounds
-    into the owned adapter, citing the upstream issue; make tests replace the owned interface.
+    into the owned adapter, citing the upstream issue; make tests pass a substitute for the owned
+    interface in through a production input, never patch it.
 11. Order the build list: the skeleton (`proofs.toml`, the validator, the hook entry, the CI validator job), then each `add` and `grow`
     control in dependency order. Build every rule with a shipped implementation for the stack: a tool row of a family that applies, a
     catalogue `reference` script or a [Go implementations](../assets/implementations/go.md) checker for the target's language. A rule
     may stay unbuilt only when none exists for the stack and building one exceeds this run; it is `blocked: not built` with that reason,
     listed at action 12, setup then ends `incomplete` and a rerun resumes at Step 3. Record deviations as unresolved decisions, not
-    passes. Reuse existing ownership, naming and runner policies.
+    passes. Reuse existing ownership and runner policies. Existing names bind only existing files: every added path meets
+    `NAME.conventions` and the checks home ([structure and naming](structure-and-naming.md) "Verification code"); moving existing
+    checkers into it is a `refactor` decision at action 12, never required.
     Write the per-control outcome, rules, language, evidence, value homes and build order to `state.json` `map` and run `run_state.py check`.
 12. Before Step 3 builds anything, present the verification design in one message, each item with its recommendation:
-    1. the check entrypoint and each control's implementation language;
+    1. the check entrypoint, the checks home with its responsibility sub-packages, and each control's implementation language;
     2. the CI jobs and where they run;
     3. the tier mechanism;
     4. each `agent-made` control: keep, grow, or remove it so its rules become `add`;

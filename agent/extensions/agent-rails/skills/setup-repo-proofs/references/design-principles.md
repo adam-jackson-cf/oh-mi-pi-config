@@ -13,7 +13,7 @@ Every setup decision follows these principles. A choice that conflicts with one 
    evidence, rule ID by rule ID. The owning control is the authority, unless an earlier agent tool or setup run made it and the owner removes it
    (Step 2): never reshape code to satisfy a duplicate copy.
 3. **Each value has one repo-owned home.** Roots, exclusions, allowlists, tiers, budgets, floors and exceptions live in the native
-   config that uses them (tool, test-runner, coverage or hook config, CI workflow, package manifest, `CODEOWNERS`, or the map file an
+   config that uses them (tool, test-runner, coverage or hook config, CI workflow, package manifest, or the map file an
    existing repo checker already reads); a value with none of these (structure maps for a new checker, ownership areas, layout,
    per-machine budgets) lives in `proofs.toml`, and none lives in a checker's source or an external location. Never restate a value
    in a second file. Defaults grant nothing: an unset allowlist approves no path, an unset scope covers every maintained root.
@@ -27,9 +27,11 @@ Every setup decision follows these principles. A choice that conflicts with one 
    rules must exist; every other claim gates the whole repository, and the remaining findings stay reported as open work. Placement never requires moving
    existing code.
 6. **Enforcement is deterministic.** A control is enforced only when an installed hook, a CI job whose status host protection
-   requires, or a host setting runs it and blocks on failure ([gate wiring](gate-wiring.md), [host protection](host-protection.md)).
+   requires, a host setting,
+   or for a `later_job` rule a later job that blocks what it gates (a release), runs it and blocks on failure ([gate wiring](gate-wiring.md),
+   [host protection](host-protection.md)).
    Agent instructions, contributor docs and CI jobs whose status nothing requires never count as enforcement; they are `manual`.
-   Approvals work for a single owner.
+   No control requires a human review; a required status blocks merges, not a reviewer.
 7. **Verify and design only the code the repository owns.** Installed packages, vendored copies, generated clients and toolchains
    are excluded at the boundary, each by name with origin evidence; a vendored copy the repo edits is owned code.
    - Checkers list owned files from Git for the event: the index (`git ls-files --cached`) at commit and the checked-out head in CI,
@@ -38,7 +40,8 @@ Every setup decision follows these principles. A choice that conflicts with one 
      A dependency upgrade never requires regenerating files in the repo.
    - Owned code reaches a third party through an owned adapter; structure, naming and complexity rules judge that interface.
    - Tests substitute the owned adapter interface at the third-party boundary, never the third party itself and never other owned
-     code (`TEST.no-self-mocking`). Adapter tests prove how the repo uses the third party, never its own behaviour.
+     code (`TEST.no-self-mocking`). Pass the substitute in through a production input; never runtime-patch owned code, adapters
+     included. Adapter tests prove how the repo uses the third party, never its own behaviour.
      Coverage and test integrity measure owned code.
    - Fix a wrong call in owned code; keep a workaround for an upstream fault inside its adapter, citing the upstream issue.
 8. **Deterministic first; proof means outcome tests.** Use a deterministic check wherever possible and reviewer judgment only where
