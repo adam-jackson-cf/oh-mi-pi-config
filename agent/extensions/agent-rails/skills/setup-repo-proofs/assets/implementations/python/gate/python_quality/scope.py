@@ -49,6 +49,7 @@ EXCLUSION_RULES: tuple[ExclusionRule, ...] = (
     ExclusionRule("build/"),
     ExclusionRule("dist/"),
     ExclusionRule("node_modules/", anywhere=True),
+    ExclusionRule("site-packages/", anywhere=True),
     ExclusionRule("venv/", anywhere=True),
 )
 
