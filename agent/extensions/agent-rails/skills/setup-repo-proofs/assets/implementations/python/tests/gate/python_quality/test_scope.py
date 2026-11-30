@@ -95,6 +95,7 @@ class ScopeTest(unittest.TestCase):
             ("src/app/.venv/lib/site.py", ".venv/"),
             ("services/api/.mypy_cache/stub.py", ".mypy_cache/"),
             ("web/node_modules/pkg/setup.py", "node_modules/"),
+            ("vendor/lib/python3.11/site-packages/pkg/core.py", "site-packages/"),
         ):
             with self.subTest(relpath=relpath):
                 expected = scope.ExclusionRule(pattern, anywhere=True)

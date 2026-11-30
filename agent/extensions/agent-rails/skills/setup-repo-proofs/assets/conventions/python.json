@@ -32,7 +32,14 @@
     "__pycache__"
   ],
   "ignored_folders": [
-    "__pycache__"
+    "__pycache__",
+    ".venv",
+    "venv",
+    "site-packages",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache"
   ],
   "test_patterns": [
     "test_*.py",

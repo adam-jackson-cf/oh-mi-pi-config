@@ -64,6 +64,6 @@ The files carry no docstrings, which `CODE.no-comments` blocks unless the target
 docstrings that tool requires. All empty collections are configuration obligations, not completed enforcement. Copying these files
 without adaptation does not satisfy the coverage validator. Prove every applicable rule with positive and negative canaries.
 Bundled exclusions, the same rule in every pack: dependency and tool-cache folders
-(`.git/`, `.venv/`, `venv/`, `.tox/`, `__pycache__/`, the Mypy, pytest and Ruff caches, `node_modules/`) are skipped at any depth, and build
+(`.git/`, `.venv/`, `venv/`, `site-packages/`, `.tox/`, `__pycache__/`, the Mypy, pytest and Ruff caches, `node_modules/`) are skipped at any depth, and build
 output (`build/`, `dist/`, `.build/`) only at the repository root, since a nested folder of that name can be source.
 A tracked symlink is never followed, so code outside the repository is never judged.
