@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"proofschecks/testreport"
+	"gate/testevidence/testreport"
 )
 
 const stream = `{"Action":"run","Package":"shop","Test":"TestCharge"}
@@ -47,5 +47,30 @@ func TestEachTestBecomesACaseWithItsOutcome(t *testing.T) {
 func TestAnEventThatIsNotJSONFails(t *testing.T) {
 	if err := testreport.Convert(strings.NewReader("ok  \tshop\n"), &bytes.Buffer{}); err == nil {
 		t.Fatal("plain go test output must be refused")
+	}
+}
+
+func TestASkipKeepsOnlyItsOwnReason(t *testing.T) {
+	const skipped = `{"Action":"run","Package":"shop","Test":"TestLive"}
+{"Action":"output","Package":"shop","Test":"TestLive","Output":"=== RUN   TestLive\n"}
+{"Action":"output","Package":"shop","Test":"TestLive","Output":"    live_test.go:8: setup complete\n"}
+{"Action":"output","Package":"shop","Test":"TestLive","Output":"    live_test.go:9: waiting on vendor fix\n"}
+{"Action":"output","Package":"shop","Test":"TestLive","Output":"--- SKIP: TestLive (0.00s)\n"}
+{"Action":"skip","Package":"shop","Test":"TestLive","Elapsed":0}
+{"Action":"run","Package":"shop","Test":"TestBare"}
+{"Action":"output","Package":"shop","Test":"TestBare","Output":"    bare_test.go:6: \n"}
+{"Action":"output","Package":"shop","Test":"TestBare","Output":"--- SKIP: TestBare (0.00s)\n"}
+{"Action":"skip","Package":"shop","Test":"TestBare","Elapsed":0}
+{"Action":"pass","Package":"shop","Elapsed":0.1}
+`
+	var report bytes.Buffer
+	if err := testreport.Convert(strings.NewReader(skipped), &report); err != nil {
+		t.Fatal(err)
+	}
+	text := report.String()
+	for _, wanted := range []string{`<skipped message="waiting on vendor fix">`, `<skipped message="skipped">`} {
+		if !strings.Contains(text, wanted) {
+			t.Fatalf("report lacks %s:\n%s", wanted, text)
+		}
 	}
 }

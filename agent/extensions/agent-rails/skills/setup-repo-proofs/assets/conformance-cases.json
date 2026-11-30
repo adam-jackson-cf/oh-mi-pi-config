@@ -1,96 +1,174 @@
 {
-  "about": "Framework-agnostic adapter conformance spec. Every adapter implements each case as a fixture in its framework and must classify it as stated. 'evidence' names the layer the adapter produces: source (ast-grep patterns), static-cases (the static test-case collector, checked as if every test function were new), run-report (guarded run plus normalised JUnit report) or collection (collect-only IDs per tier). 'expect' is finding (the rule reports it), clean (the rule does not), or a normalised record or collected IDs the adapter must produce.",
+  "about": "Framework-agnostic adapter conformance spec. Every adapter implements each case as a fixture in its framework and must classify it as stated. 'evidence' names the layer the adapter produces: source (ast-grep patterns), static-cases (the static test-case collector, checked as if every test function were new), run-report (guarded run plus normalised JUnit report) or collection (collect-only IDs per tier). 'expect' is finding (the rule reports it), clean (the rule does not), or a normalised record or collected IDs the adapter must produce; collected IDs are given per language pack. 'forms' gives the idiom each language pack writes the case with; not_expressible means the language has no such idiom, so the case passes for that pack without a fixture. A case without 'forms' is written in every pack's own idiom.",
   "cases": [
     {
       "id": "self-mocking-dotted-target",
       "rule": "TEST.no-self-mocking",
       "evidence": "source",
       "situation": "a test patches a function of an owned package by its dotted name",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "mock.patch(\"pkg.module.function\")",
+        "typescript": "vi.mock(\"../src/owned/module\") or jest.mock",
+        "go": "not_expressible",
+        "shell": "not_expressible"
+      }
     },
     {
       "id": "self-mocking-imported-object",
       "rule": "TEST.no-self-mocking",
       "evidence": "source",
       "situation": "a test patches an attribute of an imported owned module object",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "mock.patch.object(owned_module, \"function\")",
+        "typescript": "vi.spyOn(ownedModule, \"function\") or jest.spyOn",
+        "go": "not_expressible",
+        "shell": "not_expressible"
+      }
     },
     {
       "id": "self-mocking-assignment",
       "rule": "TEST.no-self-mocking",
       "evidence": "source",
       "situation": "a test rebinds an attribute of an owned module by assignment",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "owned_module.function = fake",
+        "typescript": "ownedObject.method = fake",
+        "go": "a test assigns an owned package-level function variable (owned.Now = fake)",
+        "shell": "a test sources an owned script and redefines one of its functions"
+      }
     },
     {
       "id": "self-mocking-spec",
       "rule": "TEST.no-self-mocking",
       "evidence": "source",
       "situation": "a test builds a mock specced on an owned class",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "create_autospec(OwnedClass) or Mock(spec=OwnedClass)",
+        "typescript": "mock<OwnedClass>() or vi.mocked on an owned class",
+        "go": "a mockgen or mockery mock generated from an owned interface that wraps no third party",
+        "shell": "not_expressible"
+      }
     },
     {
       "id": "boundary-fake-allowed",
       "rule": "TEST.no-self-mocking",
       "evidence": "source",
       "situation": "a test passes a substitute for an owned adapter interface that wraps a third party into the code under test through a production input",
-      "expect": "clean"
+      "expect": "clean",
+      "forms": {
+        "python": "a fake adapter passed as a constructor or function argument",
+        "typescript": "a fake adapter passed as a constructor or function argument",
+        "go": "a fake value of the owned adapter interface passed as an argument or struct field",
+        "shell": "a fake command path passed as the script's documented argument"
+      }
     },
     {
       "id": "self-mocking-adapter-patch",
       "rule": "TEST.no-self-mocking",
       "evidence": "source",
       "situation": "a test runtime-patches an owned adapter function that wraps a third party",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "mock.patch on the adapter function",
+        "typescript": "vi.mock or vi.spyOn on the adapter module",
+        "go": "a test assigns the adapter package's function variable",
+        "shell": "a test redefines the adapter function after sourcing its script"
+      }
     },
     {
       "id": "unapproved-static-skip",
       "rule": "TEST.no-evasion",
       "evidence": "source",
       "situation": "a test carries a static skip marker with no approved exception",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "@pytest.mark.skip or unittest.skip",
+        "typescript": "it.skip, test.skip or describe.skip",
+        "go": "t.Skip as the test's first statement, with no condition",
+        "shell": "bats skip as the test's first statement"
+      }
     },
     {
       "id": "approved-static-skip",
       "rule": "TEST.no-evasion",
       "evidence": "source",
       "situation": "the same static skip is covered by a reason-backed guardrail exception for its path",
-      "expect": "clean"
+      "expect": "clean",
+      "forms": {
+        "python": "@pytest.mark.skip",
+        "typescript": "it.skip",
+        "go": "t.Skip as the test's first statement",
+        "shell": "bats skip as the test's first statement"
+      }
     },
     {
       "id": "retry-marker",
       "rule": "TEST.no-evasion",
       "evidence": "source",
       "situation": "a test is marked for automatic reruns until green",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "@pytest.mark.flaky or a rerun plugin marker",
+        "typescript": "{ retry: n } or test.retry",
+        "go": "not_expressible",
+        "shell": "BATS_TEST_RETRIES"
+      }
     },
     {
       "id": "expected-failure-marker",
       "rule": "TEST.no-evasion",
       "evidence": "source",
       "situation": "a test is marked as an expected failure",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "@pytest.mark.xfail or unittest.expectedFailure",
+        "typescript": "test.fails or it.failing",
+        "go": "not_expressible",
+        "shell": "not_expressible"
+      }
     },
     {
       "id": "property-without-seed",
       "rule": "TEST.property-seed",
       "evidence": "source",
       "situation": "a property test neither fixes nor reports its seed",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "a Hypothesis test without @seed or derandomize",
+        "typescript": "fc.assert without seed",
+        "go": "testing/quick or rapid with an unseeded source",
+        "shell": "not_expressible"
+      }
     },
     {
       "id": "property-with-seed",
       "rule": "TEST.property-seed",
       "evidence": "source",
       "situation": "a property test fixes its seed",
-      "expect": "clean"
+      "expect": "clean",
+      "forms": {
+        "python": "@seed(n) or derandomize=True",
+        "typescript": "fc.assert(..., { seed: n })",
+        "go": "quick.Config{Rand: rand.New(rand.NewSource(n))}",
+        "shell": "not_expressible"
+      }
     },
     {
       "id": "production-test-flag",
       "rule": "TEST.no-test-hooks",
       "evidence": "source",
       "situation": "owned production code branches on a test-marker environment variable",
-      "expect": "finding"
+      "expect": "finding",
+      "forms": {
+        "python": "os.environ.get(\"TESTING\")",
+        "typescript": "process.env.TESTING",
+        "go": "os.Getenv(\"TESTING\") or testing.Testing()",
+        "shell": "[ -n \"$TESTING\" ] in an owned script"
+      }
     },
     {
       "id": "production-test-hook-parameter",
@@ -163,6 +241,12 @@
       "expect": {
         "outcome": "skipped",
         "reason": "waiting on vendor fix"
+      },
+      "forms": {
+        "python": "pytest.skip(\"waiting on vendor fix\")",
+        "typescript": "ctx.skip(\"waiting on vendor fix\")",
+        "go": "t.Skip(\"waiting on vendor fix\")",
+        "shell": "bats skip \"waiting on vendor fix\""
       }
     },
     {
@@ -173,6 +257,12 @@
       "expect": {
         "outcome": "xfail",
         "reason": "known defect"
+      },
+      "forms": {
+        "python": "pytest.xfail(\"known defect\")",
+        "typescript": "test.fails, reason in its name",
+        "go": "not_expressible",
+        "shell": "not_expressible"
       }
     },
     {
@@ -209,10 +299,34 @@
       "evidence": "collection",
       "situation": "a tier selector lists exactly the tests it selects",
       "expect": {
-        "ids": [
-          "tests/test_case.py::test_fast_total"
-        ]
+        "ids": {
+          "python": "tests/test_case.py::test_fast_total",
+          "typescript": "tests/case.test.ts::fast total",
+          "go": "total/case_test.go::TestFastTotal",
+          "shell": "tests/case.bats::fast total"
+        }
       }
+    },
+    {
+      "id": "deferral-approved-by-file",
+      "rule": "TEST.tier-selectors",
+      "evidence": "collection",
+      "situation": "a test the deferred selector collects is covered by an owner-approved TEST.tier-selectors exception whose path is its file",
+      "expect": "clean"
+    },
+    {
+      "id": "deferral-approved-by-test-id",
+      "rule": "TEST.tier-selectors",
+      "evidence": "collection",
+      "situation": "a test the deferred selector collects is covered by an owner-approved TEST.tier-selectors exception whose path is its exact test ID",
+      "expect": "clean"
+    },
+    {
+      "id": "deferral-unapproved",
+      "rule": "TEST.tier-selectors",
+      "evidence": "collection",
+      "situation": "a test the deferred selector collects has no TEST.tier-selectors exception naming its test ID or its file",
+      "expect": "finding"
     }
   ]
 }

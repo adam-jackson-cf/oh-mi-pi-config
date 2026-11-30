@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-var configTables = []string{"structure", "layout", "test_budget", "python_quality", "surface", "identity_artefacts", "golden", "dependency_audit"}
+var configTables = []string{"structure", "layout", "test_budget", "python_quality", "surface", "identity_artefacts", "golden", "dependency_audit", "coverage"}
 var topLevel = append([]string{"schema", "scope", "hooks", "claim", "not_applicable", "exception"}, configTables...)
 var evidencePoints = map[string]string{"local_ci": "ci", "git_hook": "hook", "later_job": "later"}
 

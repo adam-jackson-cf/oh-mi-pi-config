@@ -51,7 +51,7 @@ Build complete, runnable target-stack controls and prove each with canaries outs
    and protected/unprotected host settings. A rule that needs a base ref or repo-wide state gets a canary command that builds that
    scenario in a temporary repository from the fixture and runs the checker through the check entrypoint there. A checker's unit tests
    read the same fixtures, so each rule has one set of proof inputs, and its canary still runs through the check entrypoint. Keep each control's
-   fixtures beside the checker tests that load them (`<tests root>/<checks home>/<responsibility>/fixtures/<control>/`), unless
+   fixtures beside the checker tests that load them, in the language pack's form ([structure and naming](structure-and-naming.md)), unless
    the repository's own placement checks name another destination (the one their diagnostic names). Record that pattern at its
    principle 3 home ([design principles](design-principles.md)) and exclude it from every checker's routine scan as one
    evidenced fixture glob; prove each violating canary still fails when passed

@@ -335,6 +335,20 @@
       "expect": []
     },
     {
+      "name": "coverage table",
+      "edits": [
+        {
+          "path": [
+            "coverage"
+          ],
+          "value": {
+            "floor": 80
+          }
+        }
+      ],
+      "expect": []
+    },
+    {
       "name": "golden must be a table",
       "edits": [
         {

@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"proofschecks/internal/fixture"
-	"proofschecks/productmocks"
+	"gate/goquality/productmocks"
+	"gate/internal/fixture"
 )
 
 const mockImport = "CODE.no-product-mocks: product code imports mock package github.com/stretchr/testify/mock; " +

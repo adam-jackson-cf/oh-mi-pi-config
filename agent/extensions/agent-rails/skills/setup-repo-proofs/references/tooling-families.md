@@ -8,8 +8,8 @@ packages, source roots, the Go module path, Go tier build tags for `run.build-ta
 
 1. A family applies when `inventory_controls.py` `languages` counts maintained files in its language, or, for shell, when a tracked
    extensionless file starts with a shell shebang or setup ships a native shell hook ([design
-   principles](design-principles.md), principle 10). `propose_tool_configs.py` proposes shell configs only for tracked `.sh` and `.bash`
-   files; for shipped extensionless scripts write `.shellcheckrc` and the `.editorconfig` shfmt sections (`[.githooks/*]`) by hand.
+   principles](design-principles.md), principle 10). `propose_tool_configs.py` proposes shell configs only for tracked `.sh`, `.bash` and
+   `.bats` files; for shipped extensionless scripts write `.shellcheckrc` and the `.editorconfig` shfmt sections (`[.githooks/*]`) by hand.
    ShellCheck cannot parse zsh: each tracked `.zsh` script is a Step 5 owner decision (port it to `sh` or `bash`, or exclude it
    with a reason).
 2. Run `python3 <skill>/scripts/propose_tool_configs.py --repo <clone> --out <candidate root>/proposed` (expect exit 0;

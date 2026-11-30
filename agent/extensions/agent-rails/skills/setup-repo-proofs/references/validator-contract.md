@@ -8,7 +8,7 @@ those claims from the repo alone. This file is the one description of that schem
 
 - Python: `scripts/validate_rule_coverage.py`, run as `python3 <path>/validate_rule_coverage.py`; standard library only, Python 3.11+.
 - Go: the [Go implementations](../assets/implementations/go.md) `go-validator/`, run as
-`go -C <tools module> run ./validator --root <path back to the repo root>` or its built binary.
+`go -C gate run ./proof/validator --root <path back to the repo root>` or its built binary.
 - Another language: a port in the implementation language Step 2 recorded. A case the language cannot express is a blocker for the
   owner, never a silent skip; a behaviour only one language has (how its TOML decoder types values) is tested in that port's own
   test idiom, never added to the shared cases. A port's third-party dependency (a TOML parser) lives in a tools module of its own,
@@ -79,8 +79,8 @@ argv arrays. Only these top-level keys are allowed:
 - `[[exception]]`: an owner-approved exception for a repo checker: `rule`, `path` (a glob, or the test ID `<file>::<name>` for a
   rule that judges individual tests), `reason`, `approved_by`, `expires` (a quoted `YYYY-MM-DD` date; the validator fails once the
   UTC date passes it) and optional `check` (one sub-check of the rule).
-  A deferral is a `TEST.tier-selectors` exception whose `path` is the deferred test; its `reason` names the job that runs it and
-  the budget it breaks or the environment it needs.
+  A deferral is a `TEST.tier-selectors` exception whose `path` is the deferred test's ID or its file; its `reason` names the job
+  that runs it and the budget it breaks or the environment it needs and the point that lacks it.
   Third-party tool suppressions stay in the tool's config.
 - Settings with no native home, each a table read only by the repo checker that needs it; omit any the target does not use:
   `[structure]` (tiers, import package, source root, owners, ownership areas), `[layout]` (support and fixtures folders, test file
@@ -88,6 +88,7 @@ argv arrays. Only these top-level keys are allowed:
   `[test_budget]` (approved limits per machine), `[python_quality]` (the adapted Python reference checkers'
   per-target constants), `[surface]`
   (the lever's command, doctor marker and directory arguments, the feature map path, the journey pattern), `[identity_artefacts]`
-  (path to the reason test-only work never changes it), `[golden]` (golden-file globs and the change-record file) and
+  (path to the reason test-only work never changes it), `[golden]` (golden-file globs and the change-record file), `[coverage]`
+  (the floor, for a coverage tool with no floor setting such as `go test -cover` or kcov) and
   `[dependency_audit]` (`excluded`, an array of `{path, origin}` tables: an exact repo-relative lock path, with no `*?[`, no `..`
   and no leading `/`, and a nonempty `origin`; the validator checks only this shape).

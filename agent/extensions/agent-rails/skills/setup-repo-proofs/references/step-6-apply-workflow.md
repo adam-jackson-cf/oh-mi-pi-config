@@ -45,8 +45,8 @@ Land the approved skeleton and units, each with only its approved fixes, keeping
    one in the same change, as an approved Step 5 path. List each installed agent-skill line that states a rule a new claim now
    enforces in the result as a follow-up to refresh that skill.
    The Full tier wires a hook, and a CI point where Step 0 recorded a CI provider, even in a documentation-only repository.
-7. Ship the validator in the checks home's `proof` responsibility (Python `gate/proof/validator.py`, Go
-   `<tools module>/validator/`) unless Step 5 approved another path, named in the language pack's casing; every reference uses it.
+7. Ship the validator in the checks home's `proof` responsibility (Python `gate/proof/validator.py`, Go `gate/proof/validator/`,
+   a TypeScript port `gate/proof/validator.ts`) unless Step 5 approved another path; every reference uses it.
    Never ship the catalogue or anything from `.proofs/`. The repo's own formatter may reformat it; after
    formatting, run `python3 <skill>/scripts/check_validator_conformance.py -- <shipped validator command>` (expect exit 0;
    [validator contract](validator-contract.md)). Include budget, growth and duplicate checks in the appropriate runner tiers.
@@ -54,8 +54,8 @@ Land the approved skeleton and units, each with only its approved fixes, keeping
    to require every claim's CI status;
    enable auto-merge and rebase-merge where the host supports them. Record the read-back query as the `host` claim and run it live.
    Handle a refusal per [host protection](host-protection.md). Never change protection to make a canary pass.
-9. Install positive and negative canaries and checker tests near their owner (`<tests root>/<checks home>/<responsibility>/`,
-    fixtures beside them) as ordinary repo code. Edit contributor and
+9. Install positive and negative canaries and checker tests near their owner, in the language pack's form
+    ([structure and naming](structure-and-naming.md) "Verification code"), fixtures beside them, as ordinary repo code. Edit contributor and
     application-user documentation only at the Step 5 approved paths, separately; write the structure guidance skill, its pointer
     and its link only when the chosen tier includes it ([agent guidance](agent-guidance.md)); ledgers, changelogs and decision logs
     change only where the owner approved that entry. No written file names a path outside the repository. Inspect the

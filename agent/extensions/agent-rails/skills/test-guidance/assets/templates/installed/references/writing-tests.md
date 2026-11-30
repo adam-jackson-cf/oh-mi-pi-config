@@ -65,7 +65,7 @@ Read this when writing, changing, moving or deleting a test.
 - Supply time, randomness, IDs, process runners and external clients through production inputs. An input with a production default
   is a production input; adding one is a design change to justify in the PR. Never add test-only flags, variables or hooks to production code.
   Code nothing in production calls and no declared entry point exports (manifest entry, `__all__`, package index
-  re-export) is unused: report it instead of adding inputs to it.
+  re-export, a capitalised name in a Go package outside `main` and `internal/`) is unused: report it instead of adding inputs to it.
 - Count fixed steps instead of sleeping. For a threshold the change touches, cover the step before it and the step at it;
   drive injected clocks with values exact in binary (integers, halves, quarters).
 - Put a positive timeout on every process call and wait, on the object that waits, not only on the test.

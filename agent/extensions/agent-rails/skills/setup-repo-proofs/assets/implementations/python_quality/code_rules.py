@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Validate Python class shape and seam boundary rules."""
-
 from __future__ import annotations
 
 import argparse

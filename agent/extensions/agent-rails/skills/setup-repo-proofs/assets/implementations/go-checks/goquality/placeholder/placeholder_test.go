@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"proofschecks/internal/fixture"
-	"proofschecks/placeholder"
+	"gate/goquality/placeholder"
+	"gate/internal/fixture"
 )
 
 func TestPlaceholderBodiesAreReported(t *testing.T) {

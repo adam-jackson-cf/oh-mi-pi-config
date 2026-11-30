@@ -12,7 +12,8 @@ They are reference implementations, not drop-in files. Copy the package into the
 The module-level constants are the per-target settings. Before application,
 move every one the target needs into `proofs.toml` `[python_quality]` (design principle 3: no value lives in a checker's source),
 make the adapted copies read that table with `tomllib`, preserve their nesting, import-count and threshold semantics,
-and own them as ordinary repo code with their own tests:
+and own them as ordinary repo code with their own tests. They carry no docstrings, which `CODE.no-comments` blocks unless the
+target enforces Ruff `D` or pydocstyle; then add the docstrings that tool requires:
 
 - `scope.py`: maintained roots and, where relevant, skill roots; at least one is required. Add exclusions only
   for documented non-maintained paths; generic build, dependency and tool-cache exclusions are bundled.

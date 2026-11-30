@@ -761,7 +761,8 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
             config["formatters"]["settings"] = {"goimports": {"local-prefixes": [module[1]]}}
             return to_yaml(config), None
         propose("golangci-lint", ".golangci.yml", go_config)
-    if any(PurePosixPath(path).suffix in (".sh", ".bash") for path in paths):
+    shell_suffixes = sorted({PurePosixPath(path).suffix for path in paths} & {".sh", ".bash", ".bats"})
+    if shell_suffixes:
         rc = [f"enable={name}" for name in data["shellcheck"]["enable"]]
         rc.extend(f"{key}={setting_text(value)}" for key, value in data["shellcheck"].items()
                   if key != "enable")
@@ -774,7 +775,7 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
             text = (repo / ".editorconfig").read_text(encoding="utf-8")
             for key, value in shfmt["settings"].items():
                 if any(editor_values(text, f"script{suffix}").get(key) != setting_text(value)
-                       for suffix in (".sh", ".bash")):
+                       for suffix in shell_suffixes):
                     missing("shfmt", f".editorconfig lacks SHFMT.{key}: {setting_text(value)}")
     return files, report
 
@@ -903,7 +904,7 @@ def self_test() -> None:
             '"2"', '"yes"', '"a: b"', '"-x"', '"1.24"', "example.com/x", "10", "true"]
         assert not (out / ".golangci.json").exists()
         assert "enable=check-set-e-suppressed\n" in (out / ".shellcheckrc").read_text()
-        assert "[*.{sh,bash}]\nindent_style = space\n" in (out / ".editorconfig").read_text()
+        assert "[*.{sh,bash,bats}]\nindent_style = space\n" in (out / ".editorconfig").read_text()
         (repo / "tsconfig.json").write_text('{"extends":"./base.json"}')
         (repo / "base.json").write_text('{"compilerOptions":{"strict":true,},}')
         (repo / "eslint.config.js").write_text("export default [];\n")
@@ -913,6 +914,13 @@ def self_test() -> None:
         assert {"tool": "oxlint", "path": "eslint.config.js"} in report["kept"]
         assert not any("TSC.strict:" in item["reason"] for item in report["unproposed"])
         assert any("SHFMT.indent_size" in item["reason"] for item in report["unproposed"])
+        bats_only = root / "bats-only"
+        (bats_only / "tests").mkdir(parents=True)
+        git(bats_only, "init", "-q")
+        (bats_only / "tests/release.bats").write_text("@test \"release\" {\n  true\n}\n")
+        report = staged(bats_only, root / "bats-out", [], None)
+        assert {"tool": "shellcheck", "path": ".shellcheckrc"} in report["proposed"], report
+        assert {"tool": "shfmt", "path": ".editorconfig"} in report["proposed"], report
         workspace = root / "workspace"
         for folder in ("dashboard", "web/src", "tools"):
             (workspace / folder).mkdir(parents=True)
