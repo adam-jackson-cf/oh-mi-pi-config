@@ -51,7 +51,8 @@ Every setup decision follows these principles. A choice that conflicts with one 
 9. **History keeps its wording.** ADRs and frozen, digest-pinned study or evaluation records are never rewritten by setup.
 10. **Shipped controls use the target's native language.** Checkers, the check entrypoint, hooks, CI scripts and the shipped
     validator use a runtime the target already depends on (its product, toolchain or maintained code). Another runtime ships only
-    when no native language can carry the mechanism (a shell- or docs-only repository, a language without the parsing a rule needs)
+    when no native language can carry the mechanism (a shell- or docs-only repository, a language without the parsing a rule needs;
+    then Python with the standard library only, or Go when the repository already has a Go toolchain)
     or when the owner approves it at Step 5 with a recorded reason. A language family applies because the target maintains code
     in that language, never because setup shipped some; the one exception is a native shell hook setup ships,
     which brings in `SHELLCHECK.*` and `SHFMT.*`. The skill's own scripts stay in Python and run from the skill.

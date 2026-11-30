@@ -23,6 +23,7 @@ while IFS= read -r -d '' -u 3 lock; do
         --progress-spinner off || status=$?
       ;;
     go.sum) (cd -- "$directory" && go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...) || status=$? ;;
+    package-lock.json | npm-shrinkwrap.json) (cd -- "$directory" && npm audit --package-lock-only) || status=$? ;;
     *)
       printf 'No dependency auditor for %s.\n' "$lock" >&2
       status=1

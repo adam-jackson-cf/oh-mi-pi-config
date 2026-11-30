@@ -8,7 +8,9 @@ Usage:
 For every catalogue rule it searches the text files 'git ls-files --cached' lists (the index: untracked files never
 count; .proofs/ excluded) for the rule ID, for each tool identifier its contract names (selector, rule, linter,
 formatter) and for the name of each reference checker module (python_quality/fanout.py gives python_quality/fanout
-and python_quality.fanout); an identifier of four characters or fewer matches only as a quoted string ("F", 'B'). MYPY rules also
+and python_quality.fanout; Go's goquality/placeholder/placeholder.go gives goquality/placeholder;
+TypeScript and shell scripts also match by file name, placeholder.ts); an identifier of four
+characters or fewer matches only as a quoted string ("F", 'B'). MYPY rules also
 match mypy config files (mypy.ini, .mypy.ini, setup.cfg [mypy], pyproject.toml [tool.mypy]): the section header for a
 rule without a setting, override sections for MYPY.module-overrides, and else the lines that set the rule's setting (the
 ID tail or a setting name in its contract), plus a --<setting> flag on a line naming mypy. PRETTIER rules match
@@ -101,7 +103,12 @@ def checker_names(row: dict[str, Any]) -> list[str]:
         script = item.get("script") if isinstance(item, dict) else None
         if isinstance(script, str):
             path = PurePosixPath(script)
-            found += [f"{path.parent.name}/{path.stem}", f"{path.parent.name}.{path.stem}"]
+            if path.suffix == ".go":
+                found.append(f"{path.parent.parent.name}/{path.parent.name}")
+            elif path.suffix in (".ts", ".sh"):
+                found += [f"{path.parent.name}/{path.stem}", path.name]
+            else:
+                found += [f"{path.parent.name}/{path.stem}", f"{path.parent.name}.{path.stem}"]
     return found
 
 
@@ -229,6 +236,8 @@ def self_test_cases() -> int:
             "pyproject.toml": '[tool.ruff]\nline-length = 100\n[tool.mypy]\nfollow_untyped_imports = true\n',
             "scripts/gate.sh": "mypy --warn-unused-ignores src\nruff check --strict\n"
                                "uv run python -m gate.python_quality.fanout --max 10\n",
+            "gate/cmd/check/main.go": 'package main\n\nimport "example.com/gate/goquality/placeholder"\n',
+            "gate/typescript-quality/main.ts": 'import { productMockFindings } from "./product-mocks.ts";\n',
             ".prettierrc": '{"proseWrap": "preserve"}\n',
             "package.json": '{"devDependencies": {"prettier": "3.3.3"}}\n',
             "frozen/pins.json": '{"rule": "NAME.conventions", "tool": "prettier"}\n',
@@ -252,7 +261,11 @@ def self_test_cases() -> int:
                 {"id": "MYPY.module-overrides", "contract": {"unscoped_exceptions_forbidden": True}},
                 {"id": "MYPY.package-coverage", "contract": {}},
                 {"id": "FANOUT.general", "contract": {"max_non_stdlib_dependencies": 10},
-                 "reference": [{"script": "assets/implementations/python_quality/fanout.py"}]},
+                 "reference": [{"script": "assets/implementations/python/gate/python_quality/fanout.py"}]},
+                {"id": "CODE.no-placeholder-bodies", "contract": {},
+                 "reference": [{"script": "assets/implementations/go/gate/goquality/placeholder/placeholder.go"}]},
+                {"id": "CODE.no-product-mocks", "contract": {},
+                 "reference": [{"script": "assets/implementations/typescript/gate/typescript-quality/product-mocks.ts"}]},
                 {"id": "PRETTIER.version", "contract": {"single_exact_repository_pin": True}}]
         catalog.write_text(json.dumps({"rules": rows}), encoding="utf-8")
         report = evidence(repo, catalog, ["frozen/**", "missing/**"])
@@ -273,6 +286,8 @@ def self_test_cases() -> int:
         assert places("MYPY.module-overrides") == [("mypy.ini", 5)], places("MYPY.module-overrides")
         assert places("MYPY.package-coverage") == [("mypy.ini", 1), ("pyproject.toml", 3)]
         assert places("FANOUT.general") == [("scripts/gate.sh", 3)], places("FANOUT.general")
+        assert places("CODE.no-placeholder-bodies") == [("gate/cmd/check/main.go", 3)], places("CODE.no-placeholder-bodies")
+        assert places("CODE.no-product-mocks") == [("gate/typescript-quality/main.ts", 1)], places("CODE.no-product-mocks")
         assert "python_quality.fanout" in rules["FANOUT.general"]["terms"]
         assert places("PRETTIER.version") == [(".prettierrc", 0), ("package.json", 1)], places("PRETTIER.version")
     print("self-test ok")

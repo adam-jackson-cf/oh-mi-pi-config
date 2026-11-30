@@ -3,6 +3,7 @@
 ## Interface
 
 A test framework without an adapter gets one. An adapter does only these six things; per-repo values come from native configs and `proofs.toml`.
+[Language packs](language-packs.md) names each pack's selector, collect-only command, JUnit source and T1 guard.
 
 1. **Run report.** Emit a JUnit XML report for every tier run.
 2. **Tier listing.** List collected test IDs per tier without running them, using the test runner's tier selectors. Collect static

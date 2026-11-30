@@ -47,8 +47,10 @@ Name the evidence each inventory area needs, the rule group it is judged against
   boundary is not one), error prose matched in full, expected values copied from implementation output, and duplicates
   (same call path, same input class, same assertion). Judged against: writing-tests `Choosing cases`, `Writing outcome tests`.
 - **Self-mocking and test hooks**: patches of the repository's own modules (`mock.patch("<own package>`,
-  `monkeypatch.setattr(<own module>`, `vi.mock('./`, `jest.mock('../`, aliased own-package paths), and production code
-  that reads test-only flags or variables (`TESTING`, `PYTEST_CURRENT_TEST`, `NODE_ENV === 'test'`). Judged against:
+  `monkeypatch.setattr(<own module>`, `vi.mock('./`, `jest.mock('../`, aliased own-package paths; Go tests assigning an owned
+  package-level function variable such as `now = func()`; Bats tests redefining a function of a sourced owned script or putting
+  a fake of an owned script on `PATH`), and production code that reads test-only flags or variables (`TESTING`,
+  `PYTEST_CURRENT_TEST`, `NODE_ENV === 'test'`, Go `testing.Testing()`, shell `$BATS_TEST_FILENAME`). Judged against:
   index `Every task`.
 - **Production inputs**: how time, randomness, IDs, process runners and external clients reach code (`time.time`,
   `datetime.now`, `Date.now`, `setTimeout`, `time.Now`, `random`, `uuid`, `subprocess`), and tests that sleep or read

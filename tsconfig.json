@@ -35,6 +35,8 @@
   "exclude": [
     "**/node_modules/**",
     "agent/extensions/orca-*.ts",
+    "agent/extensions/agent-rails/skills/setup-repo-proofs/**",
+    "agent/extensions/agent-rails/skills/test-guidance/**",
     "agent/skills/omp-config-optimise/experiments/*/fixtures/**",
     "tests/fixtures/**"
   ]

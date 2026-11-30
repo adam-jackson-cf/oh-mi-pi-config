@@ -752,13 +752,17 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
     if sources or scripts:
         propose("oxlint", ".oxlintrc.json", lambda: (
             json.dumps(data["oxlint"], indent=2) + "\n", None))
-    if "go.mod" in kept_paths:
+    go_mods = sorted(path for path in kept_paths if PurePosixPath(path).name == "go.mod")
+    if go_mods:
         def go_config() -> tuple:
-            module = re.search(r"^module\s+(\S+)", (repo / "go.mod").read_text(), re.MULTILINE)
-            if module is None:
-                return None, "go.mod declares no module path"
+            modules = []
+            for go_mod in go_mods:
+                module = re.search(r"^module\s+(\S+)", (repo / go_mod).read_text(), re.MULTILINE)
+                if module is None:
+                    return None, f"{go_mod} declares no module path"
+                modules.append(module[1])
             config = json.loads(json.dumps(data["golangci"]))
-            config["formatters"]["settings"] = {"goimports": {"local-prefixes": [module[1]]}}
+            config["formatters"]["settings"] = {"goimports": {"local-prefixes": modules}}
             return to_yaml(config), None
         propose("golangci-lint", ".golangci.yml", go_config)
     shell_suffixes = sorted({PurePosixPath(path).suffix for path in paths} & {".sh", ".bash", ".bats"})
@@ -914,6 +918,13 @@ def self_test() -> None:
         assert {"tool": "oxlint", "path": "eslint.config.js"} in report["kept"]
         assert not any("TSC.strict:" in item["reason"] for item in report["unproposed"])
         assert any("SHFMT.indent_size" in item["reason"] for item in report["unproposed"])
+        nested_go = root / "nested-go"
+        (nested_go / "gate").mkdir(parents=True)
+        git(nested_go, "init", "-q")
+        (nested_go / "gate/go.mod").write_text("module example.com/shop/gate\n")
+        report = staged(nested_go, root / "nested-go-out", [], None)
+        assert {"tool": "golangci-lint", "path": ".golangci.yml"} in report["proposed"], report
+        assert "- example.com/shop/gate\n" in (root / "nested-go-out/.golangci.yml").read_text()
         bats_only = root / "bats-only"
         (bats_only / "tests").mkdir(parents=True)
         git(bats_only, "init", "-q")

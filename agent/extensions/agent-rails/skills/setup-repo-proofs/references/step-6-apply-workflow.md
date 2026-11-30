@@ -7,7 +7,7 @@ Land the approved skeleton and units, each with only its approved fixes, keeping
 ## Required actions
 
 1. Recheck target Git status and the approved base ref. Use an isolated worktree or equivalent reversible checkout when unrelated
-   work or overlapping edits exist. Re-run `validate_rule_coverage.py --structure-only` from the current skill on the approved
+   work or overlapping edits exist. Re-run the Python validator (`proof/validator.py`) with `--structure-only` from the current skill on the approved
    candidate; when the skill changed since Step 5 and the candidate no longer passes, fix it and show the owner the difference.
    Commit each change linearly (rebase, never a merge commit) through the hook the target has installed at that point, never with
    hooks disabled ([design principles](design-principles.md), principle 4); the skeleton installs the candidate hook and is committed

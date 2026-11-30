@@ -129,6 +129,7 @@ class SkillReferenceTests(unittest.TestCase):
                 assert path in tool["ruff"]["extend-exclude"]
                 assert f"^{path}/" in tool["mypy"]["exclude"]
                 assert f"{path}/*" in tool["coverage"]["run"]["omit"]
+                assert f"*/{path}/*" in tool["coverage"]["run"]["omit"]
                 assert f"':(exclude,glob){path}/**'" in gates
 
     def test_core_skill_references_resolve_locally(self) -> None:
@@ -144,7 +145,9 @@ class SkillReferenceTests(unittest.TestCase):
             *(
                 path
                 for path in PACKAGE_SKILLS.rglob("*")
-                if path.suffix in {".md", ".py", ".html"} and path.is_file()
+                if path.suffix in {".md", ".py", ".html"}
+                and path.is_file()
+                and "fixtures" not in path.parts
             ),
         }
         references: defaultdict[tuple[str, str, str], set[str]] = defaultdict(set)

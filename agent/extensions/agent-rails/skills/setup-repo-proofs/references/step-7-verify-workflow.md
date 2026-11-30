@@ -6,7 +6,8 @@ Prove that no applicable rule is merely named, skipped or disconnected from exec
 
 ## Required actions
 
-1. Run `python3 <skill>/scripts/validate_rule_coverage.py --root <worktree> --catalog <skill>/assets/guardrail-rules.json --live-host-query`. Expect exit 0
+1. Run `python3 <skill>/assets/implementations/python/gate/proof/validator.py --root <worktree>
+   --catalog <skill>/assets/guardrail-rules.json --live-host-query`. Expect exit 0
    printing `proofs PASS` or `proofs PASS_WITH_APPROVED_EXCLUSIONS`. On exit 1, report each error naming a rule ID Step 5 recorded as `blocked` (left
    unenforced by the chosen tier, not built, or held) as a blocker; fix every other error and rerun. Run the shipped validator with `--root` naming the
    repo root (no catalogue) the same way, and its conformance run (`python3 <skill>/scripts/check_validator_conformance.py -- <shipped validator command>`,

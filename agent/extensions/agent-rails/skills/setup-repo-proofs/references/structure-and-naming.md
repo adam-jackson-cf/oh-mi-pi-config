@@ -57,7 +57,9 @@ Judgment no check can make lives in the installed structure guidance skill ([age
 
 ## Naming
 
-- Folder and module names are singular lowercase nouns for their concept or tier (`capability`, `engine`). Rule: `NAME.conventions`.
+- Folder and module names are singular nouns for their concept or tier (`capability`, `engine`), in the pack's casing.
+  A pack with no `file` or `directory` casing (TypeScript, shell, Go files) imposes none: the target's naming patterns come from
+  the casing its existing files of that language share, recorded at Step 5 as the check's setting. Rule: `NAME.conventions`.
 - Plurals name only a catalogue of same-kind items addressed by name (house-style `catalogue_plurals`). Rule: `NAME.conventions`.
 - No grab-bag or status words (house-style `banned_words`); shared code goes in the lowest tier, named for its content.
   Rule: `NAME.conventions`.

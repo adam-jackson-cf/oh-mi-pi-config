@@ -94,6 +94,16 @@ class LanguagePackTests(unittest.TestCase):
                 assert not conventions.placement(path)["beside_code"]
         assert "testdata" in conventions.placement("clock/read.go")["test_data_dirs"]
 
+    def test_typescript_module_extensions_and_jest_folders_are_recognised(self) -> None:
+        for path in ("account/__tests__/balance.mts", "account/__tests__/balance.cjs"):
+            with self.subTest(path=path):
+                assert any(
+                    name_matches(path, pattern)
+                    for pattern in conventions.test_patterns(path)
+                )
+        assert conventions.fixed_folder("account/check.ts", "__mocks__")
+        assert conventions.fixed_folder("account/check.ts", "__fixtures__")
+
     def test_installed_dependency_names_are_not_judged(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             for path in ("node_modules/common/BadName.ts", "vendor/common/BadName.go"):

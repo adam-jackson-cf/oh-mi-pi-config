@@ -5,6 +5,8 @@ output grammar and exception file. The repo always owns the audit (`keep` or `gr
 Agents draft exception entries only from the evidence below; the owner approves the exact entries as one decision
 (Step 5, or the report in item 5 below), and only approved entries are written, each with its `expires` date. Excluded
 fixture, vendored and frozen paths live in `proofs.toml` `[dependency_audit]` `excluded`, one exact path each with its origin.
+With no existing auditor, the default is `osv-scanner` (JSON output) over every lock, wrapped by the audit checker that prints the
+contract's lines; an ecosystem tool (`pip-audit`, `npm audit`, `govulncheck`) runs only through the same wrapper.
 
 ## Responding to findings
 

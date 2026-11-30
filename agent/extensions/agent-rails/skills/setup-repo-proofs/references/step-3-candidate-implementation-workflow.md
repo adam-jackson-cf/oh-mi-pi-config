@@ -22,7 +22,8 @@ Build complete, runnable target-stack controls and prove each with canaries outs
    principle 4).
 2. Propose native tool configs per [tooling families](tooling-families.md) into `<candidate root>/proposed`.
 3. Write each checker in the implementation language Step 2 recorded, adapting the reference for that language
-   ([Python](../assets/implementations/python.md), [Go](../assets/implementations/go.md)); another language maps
+   ([Python](../assets/implementations/python/guide.md), [Go](../assets/implementations/go/guide.md),
+   [TypeScript](../assets/implementations/typescript/guide.md), [shell](../assets/implementations/shell/guide.md)); another language maps
    the catalogue semantics to its own. Empty allowlists grant nothing.
 4. In `grow` and `adopt` work, run each candidate checker and the repo's existing checker on the same clone. Sort every finding
    one reports and the other passes:
@@ -59,7 +60,7 @@ Build complete, runnable target-stack controls and prove each with canaries outs
    blocked until then. Never exercise a canary by weakening real protection.
 10. Plan to ship `proofs.toml` and the validator in the recorded implementation language ([validator contract](validator-contract.md)),
     never the catalogue. Render the candidate files into the temporary clone, then run
-    `python3 <skill>/scripts/validate_rule_coverage.py --root <temporary clone> --proofs <candidate root>/proofs.toml
+    `python3 <skill>/assets/implementations/python/gate/proof/validator.py --root <temporary clone> --proofs <candidate root>/proofs.toml
     --catalog <skill>/assets/guardrail-rules.json --structure-only` against the draft. Never invent CI execution, fixture invocation
     or host settings.
 11. Draft contributor commands where [gate wiring](gate-wiring.md) puts the install command, separate from application-user guidance.
