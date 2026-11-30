@@ -80,6 +80,20 @@ class LanguagePackTests(unittest.TestCase):
         assert conventions.fixed_folder("account/check.ts", "__tests__")
         assert conventions.fixed_folder("clock/read.go", "testdata")
 
+    def test_shell_tests_are_discovered_under_the_tests_root(self) -> None:
+        for path in (
+            "tests/release.bats",
+            "tests/test_release.sh",
+            "tests/release_test.sh",
+        ):
+            with self.subTest(path=path):
+                assert any(
+                    name_matches(path, pattern)
+                    for pattern in conventions.test_patterns(path)
+                )
+                assert not conventions.placement(path)["beside_code"]
+        assert "testdata" in conventions.placement("clock/read.go")["test_data_dirs"]
+
     def test_installed_dependency_names_are_not_judged(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             for path in ("node_modules/common/BadName.ts", "vendor/common/BadName.go"):

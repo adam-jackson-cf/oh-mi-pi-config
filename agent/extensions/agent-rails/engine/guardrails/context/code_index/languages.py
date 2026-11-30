@@ -24,6 +24,7 @@ GRAMMARS = {
     ".go": "go",
     ".sh": "bash",
     ".bash": "bash",
+    ".bats": "bash",
     ".zsh": "bash",
 }
 CODE_PACKS = ("python", "typescript", "go", "shell")
