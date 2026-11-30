@@ -328,10 +328,10 @@ def test_one_failing_audit_fails_the_step_after_every_lock_is_audited(
 
 def test_a_lock_no_auditor_reads_fails_the_audit(checkout: Any) -> None:
     root, env = checkout
-    track(root, env, "web/package-lock.json")
+    track(root, env, "web/pnpm-lock.yaml")
     code, output, _ = run(root, env, "scripts/audit-dependencies.sh")
     assert code == 1
-    assert "No dependency auditor for web/package-lock.json." in output
+    assert "No dependency auditor for web/pnpm-lock.yaml." in output
 
 
 def test_the_commit_tier_blocks_on_the_dependency_audit(checkout: Any) -> None:

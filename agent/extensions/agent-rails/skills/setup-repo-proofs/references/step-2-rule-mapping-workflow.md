@@ -58,7 +58,7 @@ Translate every catalogue rule into an exact target-stack enforcement obligation
     interface in through a production input, never patch it.
 11. Order the build list: the skeleton (`proofs.toml`, the validator, the hook entry, the CI validator job), then each `add` and `grow`
     control in dependency order. Build every rule with a shipped implementation for the stack: a tool row of a family that applies, a
-    catalogue `reference` script or a [Go implementations](../assets/implementations/go.md) checker for the target's language. A rule
+    catalogue `reference` script or a [Go implementations](../assets/implementations/go/guide.md) checker for the target's language. A rule
     may stay unbuilt only when none exists for the stack and building one exceeds this run; it is `blocked: not built` with that reason,
     listed at action 12, setup then ends `incomplete` and a rerun resumes at Step 3. Record deviations as unresolved decisions, not
     passes. Reuse existing ownership and runner policies. Existing names bind only existing files: every added path meets

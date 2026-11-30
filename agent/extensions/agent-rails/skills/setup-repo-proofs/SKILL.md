@@ -11,18 +11,18 @@ Supporting references: [design-principles](references/design-principles.md), [va
 [tooling-families](references/tooling-families.md), [structure-and-naming](references/structure-and-naming.md),
 [test-evidence](references/test-evidence.md), [test-adapter](references/test-adapter.md), [dependency-audit](references/dependency-audit.md),
 [gate-wiring](references/gate-wiring.md), [host-protection](references/host-protection.md), [run-state](references/run-state.md),
-[agent-guidance](references/agent-guidance.md)
+[agent-guidance](references/agent-guidance.md), [language-packs](references/language-packs.md)
 
 ### Step 0: Set target and safety boundary
 
-- **Purpose**: Establish the Git checkout, stack, draft rollout scope (whole, changed or selected paths), exclusions, setup modes and protected work.
+- **Purpose**: Establish the Git checkout, stack, draft rollout scope, exclusions, setup modes and protected work.
 - Where this skill is silent, use judgement: keep existing content, make no irreversible write,
   ask the user once when the choice changes the outcome, and state the choice in the result.
 - Workflow: [references/step-0-target-and-safety-workflow.md](references/step-0-target-and-safety-workflow.md)
 
 ### Step 1: Inventory existing controls and record a baseline
 
-- **Purpose**: Separate deterministically enforced checks from instructions and documentation, with rule-ID, lock-file and manifest
+- **Purpose**: Separate enforced checks from instructions and documentation, with rule-ID, lock-file and manifest
   evidence, and record the existing check entrypoint's result per check and per test.
 - Workflow: [references/step-1-inventory-workflow.md](references/step-1-inventory-workflow.md)
 

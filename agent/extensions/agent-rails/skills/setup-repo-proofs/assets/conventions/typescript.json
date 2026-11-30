@@ -27,7 +27,9 @@
   ],
   "fixed_folders": [
     "__tests__",
-    "node_modules"
+    "node_modules",
+    "__mocks__",
+    "__fixtures__"
   ],
   "ignored_folders": [
     "node_modules"
@@ -56,9 +58,50 @@
     "*/__tests__/*.ts",
     "*/__tests__/*.tsx",
     "*/__tests__/*.js",
-    "*/__tests__/*.jsx"
+    "*/__tests__/*.jsx",
+    "__tests__/*.mts",
+    "*/__tests__/*.mts",
+    "__tests__/*.cts",
+    "*/__tests__/*.cts",
+    "__tests__/*.mjs",
+    "*/__tests__/*.mjs",
+    "__tests__/*.cjs",
+    "*/__tests__/*.cjs"
   ],
-  "test_like_patterns": [],
+  "test_like_patterns": [
+    "*_test.ts",
+    "*_test.tsx",
+    "*_test.mts",
+    "*_test.cts",
+    "*_test.js",
+    "*_test.jsx",
+    "*_test.mjs",
+    "*_test.cjs",
+    "*.tests.ts",
+    "*.tests.tsx",
+    "*.tests.mts",
+    "*.tests.cts",
+    "*.tests.js",
+    "*.tests.jsx",
+    "*.tests.mjs",
+    "*.tests.cjs",
+    "*_spec.ts",
+    "*_spec.tsx",
+    "*_spec.mts",
+    "*_spec.cts",
+    "*_spec.js",
+    "*_spec.jsx",
+    "*_spec.mjs",
+    "*_spec.cjs",
+    "*.specs.ts",
+    "*.specs.tsx",
+    "*.specs.mts",
+    "*.specs.cts",
+    "*.specs.js",
+    "*.specs.jsx",
+    "*.specs.mjs",
+    "*.specs.cjs"
+  ],
   "placement": {
     "root": "tests",
     "test_data_dirs": [

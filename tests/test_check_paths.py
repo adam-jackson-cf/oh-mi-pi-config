@@ -103,8 +103,14 @@ class CheckPathsTests(unittest.TestCase):
                     self.check(path), path, f"rename test files to {pattern}"
                 )
 
-    def test_named_tests_and_non_source_fixtures_pass(self) -> None:
-        paths = ("tests/test_feature.py", "tests/feature.test.ts", "tests/fixture.json")
+    def test_named_tests_fixtures_and_imported_skill_layouts_pass(self) -> None:
+        paths = (
+            "tests/test_feature.py",
+            "tests/feature.test.ts",
+            "tests/fixture.json",
+            "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/python/tests/test_scope.py",
+            "agent/extensions/agent-rails/skills/test-guidance/assets/main.test.ts",
+        )
         for path in paths:
             self.file(path, allowed=True)
         self.assert_clean(self.check(*paths))

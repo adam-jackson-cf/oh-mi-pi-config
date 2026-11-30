@@ -105,7 +105,7 @@
           "match": "the whole nonempty parent token sequence occurs contiguously and in order anywhere in the child directory name or file stem token sequence",
           "tokens": "split on underscores, hyphens, dots, ASCII lowercase-or-digit to uppercase boundaries, and acronym-to-capitalized-word boundaries; discard empty tokens and compare case-insensitively",
           "files": "the final path segment uses its house-style stem (before the first dot, except dotfiles)",
-          "conventions": "language convention packs exempt Python __init__.py and __main__.py and Go package filenames from parent repetition; other exceptions require an owner-approved reason in proofs.toml exceptions",
+          "conventions": "language convention packs exempt Python __init__.py and __main__.py and Go package filenames from parent repetition; other exceptions require an owner-approved reason in proofs.toml exceptions; TypeScript role-suffix files (billing/billing.service.ts) are not exempt: name them for the role (billing/service.ts)",
           "check": "child-repeats-parent",
           "whole_words_only": "a single-token parent counts as a whole word in a longer child (audit/log_audit), never as a substring (rail/railways); partial or reordered multi-token parents do not count"
         }
@@ -163,6 +163,9 @@
           },
           "go": {
             "behavior_name": "top-level test function name without Test, split at underscores and lower-to-upper case boundaries; subtest names are parameter rows"
+          },
+          "shell": {
+            "behavior_name": "Bats @test name"
           }
         },
         "one_name_per_function_covers_parameter_rows": true,
@@ -275,7 +278,7 @@
       "summary": "Bound non-stdlib architectural imports.",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/fanout.py"
+          "script": "assets/implementations/python/gate/python_quality/fanout.py"
         }
       ]
     },
@@ -292,7 +295,7 @@
       "summary": "Use a tighter fan-out limit for large modules.",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/fanout.py"
+          "script": "assets/implementations/python/gate/python_quality/fanout.py"
         }
       ]
     },
@@ -386,7 +389,7 @@
       "contract": {
         "value": "True"
       },
-      "summary": "Enforce strict typing behavior or target-language equivalent."
+      "summary": "Enforce strict typing behavior."
     },
     {
       "id": "MYPY.warn_unused_ignores",
@@ -396,7 +399,7 @@
       "contract": {
         "value": "True"
       },
-      "summary": "Enforce warn_unused_ignores typing behavior or target-language equivalent."
+      "summary": "Enforce warn_unused_ignores typing behavior."
     },
     {
       "id": "PARITY.lock-version",
@@ -405,7 +408,8 @@
       "evidence_kind": "local_ci",
       "contract": {
         "tracked_lockfile": true,
-        "version_sync": true
+        "version_sync": true,
+        "applies_when": "a manifest whose own version its lock records: package.json with its manager's lock, or pyproject.toml with uv.lock; go.sum records no module version, so Go has none"
       },
       "summary": "Fail when package metadata and lockfile versions drift."
     },
@@ -417,9 +421,10 @@
       "contract": {
         "applies_when": "the repo has a JavaScript or TypeScript toolchain (a tracked package.json)",
         "single_exact_repository_pin": true,
-        "tracked_markdown_yaml": true
+        "tracked_markdown_yaml": true,
+        "tracked_javascript_typescript_source": "unless a kept Biome or dprint config already formats it"
       },
-      "summary": "In a repo with a JavaScript or TypeScript toolchain, pin and invoke Prettier for maintained Markdown and YAML."
+      "summary": "In a repo with a JavaScript or TypeScript toolchain, pin and invoke Prettier for maintained Markdown, YAML and JavaScript or TypeScript source."
     },
     {
       "id": "PYQ200",
@@ -432,7 +437,7 @@
       "summary": "Class length at most 700 lines",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/code_rules.py"
+          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
         }
       ]
     },
@@ -447,7 +452,7 @@
       "summary": "Instance attributes at most 12",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/code_rules.py"
+          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
         }
       ]
     },
@@ -457,12 +462,13 @@
       "applicability": "conditional",
       "evidence_kind": "local_ci",
       "contract": {
-        "approved_subprocess_wrapper_map_required": true
+        "approved_subprocess_wrapper_map_required": true,
+        "languages": "python only; Go subprocess calls are GOLANGCI forbidigo exec.Command, and TypeScript has no counterpart"
       },
       "summary": "Subprocess calls stay in approved seam wrappers",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/code_rules.py"
+          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
         }
       ]
     },
@@ -472,12 +478,13 @@
       "applicability": "conditional",
       "evidence_kind": "local_ci",
       "contract": {
-        "dynamic_import_adapter_allowlist_required": true
+        "dynamic_import_adapter_allowlist_required": true,
+        "languages": "python only; Go has no dynamic imports, and TypeScript has no dynamic-import rule"
       },
       "summary": "Dynamic imports stay in adapter modules",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/code_rules.py"
+          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
         }
       ]
     },
@@ -492,7 +499,7 @@
       "summary": "Contract callables use named aliases",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/code_rules.py"
+          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
         }
       ]
     },
@@ -507,7 +514,7 @@
       "summary": "Collaborator contracts do not use Any",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/code_rules.py"
+          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
         }
       ]
     },
@@ -522,7 +529,7 @@
       "summary": "Undecodable source fails closed",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/code_rules.py"
+          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
         }
       ]
     },
@@ -537,7 +544,7 @@
       "summary": "Unparsable source fails closed",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/scalability.py"
+          "script": "assets/implementations/python/gate/python_quality/scalability.py"
         }
       ]
     },
@@ -552,7 +559,7 @@
       "summary": "Nested loop and comprehension depth at most 2",
       "reference": [
         {
-          "script": "assets/implementations/python_quality/scalability.py"
+          "script": "assets/implementations/python/gate/python_quality/scalability.py"
         }
       ]
     },
@@ -564,7 +571,7 @@
       "contract": {
         "value": "space"
       },
-      "summary": "Enforce the indent-style formatting behavior or equivalent."
+      "summary": "Enforce the indent-style formatting behavior."
     },
     {
       "id": "RUFF.FORMAT.line-ending",
@@ -574,7 +581,7 @@
       "contract": {
         "value": "auto"
       },
-      "summary": "Enforce the line-ending formatting behavior or equivalent."
+      "summary": "Enforce the line-ending formatting behavior."
     },
     {
       "id": "RUFF.FORMAT.quote-style",
@@ -584,7 +591,7 @@
       "contract": {
         "value": "double"
       },
-      "summary": "Enforce the quote-style formatting behavior or equivalent."
+      "summary": "Enforce the quote-style formatting behavior."
     },
     {
       "id": "RUFF.IGNORES",
@@ -623,7 +630,7 @@
       "contract": {
         "value": true
       },
-      "summary": "Enforce the combine-as-imports import-order behavior or equivalent."
+      "summary": "Enforce the combine-as-imports import-order behavior."
     },
     {
       "id": "RUFF.ISORT.force-single-line",
@@ -633,7 +640,7 @@
       "contract": {
         "value": false
       },
-      "summary": "Enforce the force-single-line import-order behavior or equivalent."
+      "summary": "Enforce the force-single-line import-order behavior."
     },
     {
       "id": "RUFF.ISORT.known-first-party",
@@ -644,7 +651,7 @@
         "target_maintained_first_party_package_names_required": true,
         "equivalent": "Ruff src lists every maintained import root, so its packages are first-party by default; known-first-party names only import roots src cannot list, read from the kept config or the owner, never guessed"
       },
-      "summary": "Enforce the known-first-party import-order behavior or equivalent."
+      "summary": "Enforce the known-first-party import-order behavior."
     },
     {
       "id": "RUFF.ISORT.split-on-trailing-comma",
@@ -654,7 +661,7 @@
       "contract": {
         "value": true
       },
-      "summary": "Enforce the split-on-trailing-comma import-order behavior or equivalent."
+      "summary": "Enforce the split-on-trailing-comma import-order behavior."
     },
     {
       "id": "RUFF.LIMIT.max-args",
@@ -665,7 +672,7 @@
         "selector": "PLR0913",
         "value": 5
       },
-      "summary": "Enable the Ruff PLR0913 rule with the max-args limit or target-language equivalent."
+      "summary": "Enable the Ruff PLR0913 rule with the max-args limit."
     },
     {
       "id": "RUFF.LIMIT.max-branches",
@@ -676,7 +683,7 @@
         "selector": "PLR0912",
         "value": 12
       },
-      "summary": "Enable the Ruff PLR0912 rule with the max-branches limit or target-language equivalent."
+      "summary": "Enable the Ruff PLR0912 rule with the max-branches limit."
     },
     {
       "id": "RUFF.LIMIT.max-locals",
@@ -687,7 +694,7 @@
         "selector": "PLR0914",
         "value": 15
       },
-      "summary": "Enable the Ruff PLR0914 rule with the max-locals limit or target-language equivalent."
+      "summary": "Enable the Ruff PLR0914 rule with the max-locals limit."
     },
     {
       "id": "RUFF.LIMIT.max-positional-args",
@@ -698,7 +705,7 @@
         "selector": "PLR0917",
         "value": 5
       },
-      "summary": "Enable the Ruff PLR0917 rule with the max-positional-args limit or target-language equivalent."
+      "summary": "Enable the Ruff PLR0917 rule with the max-positional-args limit."
     },
     {
       "id": "RUFF.LIMIT.max-public-methods",
@@ -709,7 +716,7 @@
         "selector": "PLR0904",
         "value": 20
       },
-      "summary": "Enable the Ruff PLR0904 rule with the max-public-methods limit or target-language equivalent."
+      "summary": "Enable the Ruff PLR0904 rule with the max-public-methods limit."
     },
     {
       "id": "RUFF.LIMIT.max-returns",
@@ -720,7 +727,7 @@
         "selector": "PLR0911",
         "value": 6
       },
-      "summary": "Enable the Ruff PLR0911 rule with the max-returns limit or target-language equivalent."
+      "summary": "Enable the Ruff PLR0911 rule with the max-returns limit."
     },
     {
       "id": "RUFF.LIMIT.max-statements",
@@ -731,7 +738,7 @@
         "selector": "PLR0915",
         "value": 50
       },
-      "summary": "Enable the Ruff PLR0915 rule with the max-statements limit or target-language equivalent."
+      "summary": "Enable the Ruff PLR0915 rule with the max-statements limit."
     },
     {
       "id": "RUFF.ROOT.exclude",
@@ -808,7 +815,7 @@
       "contract": {
         "selector": "A"
       },
-      "summary": "Enable the Ruff A rule selector or target-language equivalent."
+      "summary": "Enable the Ruff A rule selector."
     },
     {
       "id": "RUFF.SELECT.B",
@@ -818,7 +825,7 @@
       "contract": {
         "selector": "B"
       },
-      "summary": "Enable the Ruff B rule selector or target-language equivalent."
+      "summary": "Enable the Ruff B rule selector."
     },
     {
       "id": "RUFF.SELECT.C4",
@@ -828,7 +835,7 @@
       "contract": {
         "selector": "C4"
       },
-      "summary": "Enable the Ruff C4 rule selector or target-language equivalent."
+      "summary": "Enable the Ruff C4 rule selector."
     },
     {
       "id": "CODE.no-comments",
@@ -874,10 +881,41 @@
               "_test.go files",
               "declarations without a body"
             ]
+          },
+          "typescript": {
+            "mechanism": "TypeScript compiler API",
+            "bodies": "a function, method or arrow function whose whole body is one throw of an Error whose message is placeholder text (todo, tbd, not implemented, not yet implemented, unimplemented, implement me)",
+            "exemptions": [
+              "declaration files (.d.ts)",
+              "abstract methods",
+              "overload signatures",
+              "test, support and fixture paths"
+            ]
+          },
+          "shell": {
+            "mechanism": "awk scan of function definitions",
+            "bodies": "a function whose whole body is :, true, or one echo or printf of placeholder text, optionally followed by a nonzero exit or return",
+            "exemptions": [
+              "test, support and fixture paths"
+            ]
           }
         }
       },
-      "summary": "Block whole-function placeholder bodies, excluding declarations."
+      "summary": "Block whole-function placeholder bodies, excluding declarations.",
+      "reference": [
+        {
+          "script": "assets/implementations/python/gate/python_quality/placeholder.py"
+        },
+        {
+          "script": "assets/implementations/go/gate/goquality/placeholder/placeholder.go"
+        },
+        {
+          "script": "assets/implementations/typescript/gate/typescript-quality/placeholder.ts"
+        },
+        {
+          "script": "assets/implementations/shell/gate/shell-quality/placeholder.sh"
+        }
+      ]
     },
     {
       "id": "CODE.no-product-mocks",
@@ -923,10 +961,25 @@
               "github.com/maxbrunsfeld/counterfeiter"
             ],
             "product_code": "files not ending in _test.go, outside the declared support packages"
+          },
+          "shell": {
+            "libraries": [],
+            "limits": "shell has no mock library; a fake command on PATH is judged by TEST.no-self-mocking"
           }
         }
       },
-      "summary": "Keep mock libraries and mock calls out of product code."
+      "summary": "Keep mock libraries and mock calls out of product code.",
+      "reference": [
+        {
+          "script": "assets/implementations/python/gate/python_quality/product_mocks.py"
+        },
+        {
+          "script": "assets/implementations/go/gate/goquality/productmocks/productmocks.go"
+        },
+        {
+          "script": "assets/implementations/typescript/gate/typescript-quality/product-mocks.ts"
+        }
+      ]
     },
     {
       "id": "RUFF.SELECT.S110",
@@ -936,7 +989,7 @@
       "contract": {
         "selector": "S110"
       },
-      "summary": "Enable Ruff S110 (try-except-pass) or target-language equivalent."
+      "summary": "Enable Ruff S110 (try-except-pass)."
     },
     {
       "id": "RUFF.SELECT.BLE001",
@@ -946,7 +999,7 @@
       "contract": {
         "selector": "BLE001"
       },
-      "summary": "Enable Ruff BLE001 (blind-except) or target-language equivalent."
+      "summary": "Enable Ruff BLE001 (blind-except)."
     },
     {
       "id": "RUFF.SELECT.SIM105",
@@ -956,7 +1009,7 @@
       "contract": {
         "selector": "SIM105"
       },
-      "summary": "Enable Ruff SIM105 (suppressible-exception) or target-language equivalent."
+      "summary": "Enable Ruff SIM105 (suppressible-exception)."
     },
     {
       "id": "RUFF.SELECT.E",
@@ -966,7 +1019,7 @@
       "contract": {
         "selector": "E"
       },
-      "summary": "Enable the Ruff E rule selector or target-language equivalent."
+      "summary": "Enable the Ruff E rule selector."
     },
     {
       "id": "RUFF.SELECT.F",
@@ -976,7 +1029,7 @@
       "contract": {
         "selector": "F"
       },
-      "summary": "Enable the Ruff F rule selector or target-language equivalent."
+      "summary": "Enable the Ruff F rule selector."
     },
     {
       "id": "RUFF.SELECT.I",
@@ -986,7 +1039,7 @@
       "contract": {
         "selector": "I"
       },
-      "summary": "Enable the Ruff I rule selector or target-language equivalent."
+      "summary": "Enable the Ruff I rule selector."
     },
     {
       "id": "RUFF.SELECT.N",
@@ -996,7 +1049,7 @@
       "contract": {
         "selector": "N"
       },
-      "summary": "Enable the Ruff N rule selector or target-language equivalent."
+      "summary": "Enable the Ruff N rule selector."
     },
     {
       "id": "RUFF.SELECT.PGH",
@@ -1006,7 +1059,7 @@
       "contract": {
         "selector": "PGH"
       },
-      "summary": "Enable the Ruff PGH rule selector or target-language equivalent."
+      "summary": "Enable the Ruff PGH rule selector."
     },
     {
       "id": "RUFF.SELECT.PT",
@@ -1016,7 +1069,7 @@
       "contract": {
         "selector": "PT"
       },
-      "summary": "Enable the Ruff PT rule selector or target-language equivalent."
+      "summary": "Enable the Ruff PT rule selector."
     },
     {
       "id": "RUFF.SELECT.SIM",
@@ -1026,7 +1079,7 @@
       "contract": {
         "selector": "SIM"
       },
-      "summary": "Enable the Ruff SIM rule selector or target-language equivalent."
+      "summary": "Enable the Ruff SIM rule selector."
     },
     {
       "id": "RUFF.SELECT.UP",
@@ -1036,7 +1089,7 @@
       "contract": {
         "selector": "UP"
       },
-      "summary": "Enable the Ruff UP rule selector or target-language equivalent."
+      "summary": "Enable the Ruff UP rule selector."
     },
     {
       "id": "RUFF.SELECT.W",
@@ -1046,7 +1099,7 @@
       "contract": {
         "selector": "W"
       },
-      "summary": "Enable the Ruff W rule selector or target-language equivalent."
+      "summary": "Enable the Ruff W rule selector."
     },
     {
       "id": "RUFF.SETTING.mccabe.max-complexity",
@@ -1057,7 +1110,7 @@
         "selector": "C901",
         "value": 10
       },
-      "summary": "Enable the Ruff C901 rule with the max-complexity limit or target-language equivalent."
+      "summary": "Enable the Ruff C901 rule with the max-complexity limit."
     },
     {
       "id": "RUFF.SETTING.target-version",
@@ -1067,7 +1120,7 @@
       "contract": {
         "target_supported_python_version_required": true
       },
-      "summary": "Preserve the target-version setting or target-language equivalent."
+      "summary": "Preserve the target-version setting."
     },
     {
       "id": "SECURITY.dependency-audit",
@@ -1228,7 +1281,8 @@
             "Bun.env",
             "import.meta.env",
             "os.Getenv",
-            "os.LookupEnv"
+            "os.LookupEnv",
+            "$NAME and ${NAME} reads in owned shell scripts"
           ],
           "loaded_modules": [
             "sys.modules.get",
@@ -1313,8 +1367,8 @@
       "evidence_kind": "local_ci",
       "contract": {
         "input": "git_diff_against_base_ref",
-        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov)",
-        "inline_coverage_pragmas": "Python # pragma: no cover; TypeScript istanbul, c8 and v8 ignore comments; Go and shell tools have none",
+        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov)",
+        "inline_coverage_pragmas": "Python # pragma: no cover and configured exclude_lines or exclude_also patterns; TypeScript istanbul, c8 and v8 ignore comments; Go go-test-coverage // coverage-ignore comments; shell kcov --exclude-line and --exclude-region markers and bashcov # :nocov: blocks; plain go test -cover has none",
         "added_inline_coverage_pragma_is_failure": true,
         "lowered_floor_or_added_or_changed_exclusion_config_requires_approval_reference": true
       },
@@ -2018,7 +2072,8 @@
       "contract": {
         "exact_package_manager_pin": true,
         "lock_matches_package_manager": true,
-        "foreign_lockfiles_forbidden": true
+        "foreign_lockfiles_forbidden": true,
+        "applies_when": "a tracked package.json (pin: packageManager, lock of that manager) or a uv project (pin: [tool.uv] required-version, lock: uv.lock); Go modules and shell have no package manager to pin"
       },
       "summary": "Declare one exact packageManager pin and commit only that manager's lockfile."
     }

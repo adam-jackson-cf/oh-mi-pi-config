@@ -29,9 +29,11 @@ packages, source roots, the Go module path, Go tier build tags for `run.build-ta
 ## Beyond the tool rows
 
 - `STRUCT.dependency-direction` can be carried by an import-direction tool: import-linter layers (`propose_tool_configs.py`
-  with `--tiers core,cli --import-package <package>`) or golangci-lint `depguard` rules written from the approved tiers.
-- `PYQ`, `PYS` and `FANOUT` are Python families from the [Python implementations](../assets/implementations/python.md); without maintained
+  with `--tiers core,cli --import-package <package>`), dependency-cruiser `forbidden` rules or golangci-lint `depguard` rules
+  written from the approved tiers. [Language packs](language-packs.md) gives each pack's tools for the rules no tool row covers,
+  and which families JavaScript-only code brings.
+- `PYQ`, `PYS` and `FANOUT` are Python families from the [Python implementations](../assets/implementations/python/guide.md); without maintained
   Python each is a `[[not_applicable]]` exclusion with `{absent = ["*.py", "*.pyi"]}`, plus `":(exclude)<path>"` for a shipped
   Python validator, which these families never judge. Go bespoke rules come from the
-  [Go implementations](../assets/implementations/go.md). A stack outside these packs maps the catalogue semantics to its own tools.
+  [Go implementations](../assets/implementations/go/guide.md). A stack outside these packs maps the catalogue semantics to its own tools.
 - `assets/conventions/tooling.json` lists ecosystem fixed files; naming checks never flag one.

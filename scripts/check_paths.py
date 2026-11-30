@@ -98,9 +98,20 @@ def ignored_paths(repo: Path, paths: list[str]) -> set[str]:
     return {os.fsdecode(path) for path in ignored.stdout.split(b"\0") if path}
 
 
+IMPORTED_SKILLS = (
+    "agent/extensions/agent-rails/skills/setup-repo-proofs/",
+    "agent/extensions/agent-rails/skills/test-guidance/",
+)
+
+
 def layout_error(repo: Path, path: str) -> str | None:
-    """Why the file at ``path`` breaks the test layout, or None."""
+    """Why the file at ``path`` breaks the test layout, or None.
+
+    Imported upstream skills keep their own layout: they are copied verbatim, as every gate treats them.
+    """
     file = Path(path)
+    if path.startswith(IMPORTED_SKILLS):
+        return None
     if not (repo / file).is_file() and not (repo / file).is_symlink():
         return None
     is_test = file.name.endswith(".test.ts") or (

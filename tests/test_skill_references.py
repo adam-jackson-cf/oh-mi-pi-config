@@ -144,7 +144,9 @@ class SkillReferenceTests(unittest.TestCase):
             *(
                 path
                 for path in PACKAGE_SKILLS.rglob("*")
-                if path.suffix in {".md", ".py", ".html"} and path.is_file()
+                if path.suffix in {".md", ".py", ".html"}
+                and path.is_file()
+                and "fixtures" not in path.parts
             ),
         }
         references: defaultdict[tuple[str, str, str], set[str]] = defaultdict(set)

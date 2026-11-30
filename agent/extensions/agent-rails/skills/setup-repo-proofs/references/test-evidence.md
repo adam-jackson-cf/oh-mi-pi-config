@@ -22,7 +22,8 @@ A test framework without an adapter gets one per [test adapter](test-adapter.md)
   owner-approved `proofs.toml` `[[exception]]` whose `path` is the test ID or its file, never in a comment. A T1/T2-by-design test only a
   release or on-demand job runs is an existing deferral, not T3.
 - `TEST.tier-selectors`: `deferred` has its own selector; the runner config declares the tags; hook and CI commands hold the selection expression; no checker's
-  source holds either. Reuse the repo's mechanism (markers, projects, build tags, a package map a gate reads), else the tags
+  source holds either. Reuse the repo's mechanism (markers, projects, build tags, Bats tags, a package map a gate reads;
+  [language packs](language-packs.md)), else the tags
   above; a speed-only name (`slow`, `fast`) is a Step 5 conflict over the name. Until
   Step 5 decides, the draft tiers each such test by what it drives, and the pending decision's default replaces the marker with those tags.
 - An existing mixed-tier file (`TEST.tier-selectors`) takes the highest tier any of its tests needs (T2 when one starts a process).

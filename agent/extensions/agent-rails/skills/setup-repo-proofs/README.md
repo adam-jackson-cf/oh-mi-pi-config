@@ -25,16 +25,30 @@ Principles:
   It enforces nothing.
 - Run it before test-guidance, which then treats `proofs.toml` as settled.
 
-Requirements: Git and Python 3.11+ for the bundled scripts; `gh` (optional) for branch protection; Go 1.24+ for the Go implementations.
-
 | Path | What it holds |
 | --- | --- |
 | `assets/guardrail-rules.json` | The rule catalogue |
 | `assets/templates/` | The `proofs.toml` template, the structure guidance skill and its pointer (`agents/root-section.md`) |
 | `assets/conventions/` | Language, tooling and house-style packs |
-| `assets/implementations/` | Adaptable Python and Go checkers and the Go validator port, with a guide per language |
+| `assets/implementations/` | One folder per language pack in its checks-home layout: checkers, validator, tests and a `guide.md` |
 | `assets/validator-conformance.json`, `assets/conformance-cases.json` | Cases every validator port and test adapter must pass |
-| `scripts/` | Inventory, rule-evidence, scope, tool-config, run-state and validator scripts |
+| `scripts/` | Inventory, rule-evidence, scope, tool-config, run-state and validator-conformance scripts |
+
+**Requirements.** To run the skill: Git and Python 3.11+ (standard library only) for the bundled scripts and the Python validator the skill runs,
+and `gh` (optional) for branch protection. Nothing else is installed to run it.
+
+To run or test a language pack's reference implementation, only for a target that uses that pack
+(each pack's `guide.md` lists the same):
+
+| Pack | Run the checkers and validator | Run their tests |
+| --- | --- | --- |
+| Python | Python 3.11+, standard library only | `python3 -m unittest`, standard library only |
+| Go | Go 1.25+; `golang.org/x/tools` and `github.com/BurntSushi/toml` come through the pack's `go.mod` | `go test ./...` |
+| TypeScript | Node 22.18+ and `npm install` in the pack's `gate/` (`typescript`, `smol-toml`) | `node --test`, no extra package |
+| Shell | Bash 4+, `awk` and Git; the validator is the Python or Go one | Bats (`bats-core`) |
+
+Tools the skill proposes for a target (Ruff, mypy, oxlint, golangci-lint, ShellCheck, shfmt, osv-scanner) are pinned and installed in
+that target through its own package manager, never by the person running the skill.
 
 ## When to use it
 

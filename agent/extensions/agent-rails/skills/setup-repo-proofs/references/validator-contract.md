@@ -6,13 +6,17 @@ those claims from the repo alone. This file is the one description of that schem
 
 ## Implementations
 
-- Python: `scripts/validate_rule_coverage.py`, run as `python3 <path>/validate_rule_coverage.py`; standard library only, Python 3.11+.
-- Go: the [Go implementations](../assets/implementations/go.md) `go-validator/`, run as
-`go -C gate run ./proof/validator --root <path back to the repo root>` or its built binary.
-- Another language: a port in the implementation language Step 2 recorded. A case the language cannot express is a blocker for the
-  owner, never a silent skip; a behaviour only one language has (how its TOML decoder types values) is tested in that port's own
-  test idiom, never added to the shared cases. A port's third-party dependency (a TOML parser) lives in a tools module of its own,
-  never the product's, and the dependency audit covers its lock.
+- Python: the [Python implementations](../assets/implementations/python/guide.md) `gate/proof/validator.py`, run as
+  `python3 <path>/validator.py`; standard library only, Python 3.11+. The skill runs this file itself.
+- Go: the [Go implementations](../assets/implementations/go/guide.md) `gate/proof/validator/`, run as
+  `go -C gate run ./proof/validator --root <path back to the repo root>` or its built binary.
+- TypeScript: the [TypeScript implementations](../assets/implementations/typescript/guide.md) `gate/proof/validator.ts`, run as
+  `node gate/proof/validator.ts --root .`.
+- Shell, or another language: the Python or Go validator under principle 10 ([language packs](language-packs.md)
+  "Reference implementations"), else a port in the implementation language Step 2 recorded. A case the language cannot express is a
+  blocker for the owner, never a silent skip; a behaviour only one language has (how its TOML decoder types values) is tested in
+  that port's own test idiom, never added to the shared cases. A port's third-party dependency (a TOML parser) lives in the checks
+  home's own manifest and lock, never the product's, and the dependency audit covers that lock.
 
 Prove a port with `python3 <skill>/scripts/check_validator_conformance.py -- <validator command>`, naming the validator by absolute
 path or a command on `PATH` (each case runs in a temporary directory); expect exit 0 and `conformance ok: <n> cases`.
@@ -85,8 +89,8 @@ argv arrays. Only these top-level keys are allowed:
 - Settings with no native home, each a table read only by the repo checker that needs it; omit any the target does not use:
   `[structure]` (tiers, import package, source root, owners, ownership areas), `[layout]` (support and fixtures folders, test file
   patterns; never a list of owned names tests may patch),
-  `[test_budget]` (approved limits per machine), `[python_quality]` (the adapted Python reference checkers'
-  per-target constants), `[surface]`
+  `[test_budget]` (approved limits per machine), `[python_quality]` (the settings the Python reference
+  checkers read), `[surface]`
   (the lever's command, doctor marker and directory arguments, the feature map path, the journey pattern), `[identity_artefacts]`
   (path to the reason test-only work never changes it), `[golden]` (golden-file globs and the change-record file), `[coverage]`
   (the floor, for a coverage tool with no floor setting such as `go test -cover` or kcov) and

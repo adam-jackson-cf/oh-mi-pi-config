@@ -21,7 +21,8 @@ Read this when writing, changing, moving or deleting a test.
   required CI job lacks, ask the user to defer it: it keeps its design tag, adds the tag `deferred` and runs on the next schedule
   (a deferred T1 with T2 before merge, a deferred T2 by hand, on a schedule, as a release gate or in a later job that provides
   what it needs), tagged for example `pytestmark = [pytest.mark.boundary, pytest.mark.deferred]`, a `.boundary.deferred.test.ts`
-  name or a Go `//go:build boundary && deferred` line. Never defer a test, or remove a deferral, without the user. Record the
+  name, a Go `//go:build boundary && deferred` line or a Bats `# bats test_tags=boundary,deferred` line.
+  Never defer a test, or remove a deferral, without the user. Record the
   approval, its reason, and the budget it breaks or the environment it needs and the point that lacks it, where the skill's deferral approvals line says,
   else as a Repository decisions
   bullet in the skill; never in a comment.
