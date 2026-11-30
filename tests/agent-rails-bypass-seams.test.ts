@@ -12,7 +12,7 @@ import {
 type Harness = ReturnType<typeof harness>;
 const other = "b".repeat(40);
 
-// governed: the repository has a valid agent-rails config; otherwise it is not onboarded and only the fixed guards decide.
+// governed: the repository has a valid agent-rails config; otherwise it is outside the rails and nothing is checked.
 async function withHarness(governed: boolean, body: (h: Harness) => Promise<void>): Promise<void> {
 	const h = harness();
 	try {
@@ -59,7 +59,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		}
 	}));
 
-	test("git options and variables that retarget the repository, config or hooks are refused", () => withHarness(false, async h => {
+	test("git options and variables that retarget the repository, config or hooks are refused", () => withHarness(true, async h => {
 		for (const command of [
 			"git --git-dir=/x/.git push origin agent/test:main", "git --git-dir /x/.git push", "GIT_DIR=/x/.git git push origin agent/test:main",
 			"GIT_WORK_TREE=/x git commit -m x", "git --work-tree=/x commit -m x", "git -c include.path=/tmp/x.cfg commit -m x",
@@ -70,7 +70,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		]) await assertRefused(h, "bash", { command });
 	}));
 
-	test("persistent Git config, remote and ref writes that steer the rails are refused", () => withHarness(false, async h => {
+	test("persistent Git config, remote and ref writes that steer the rails are refused", () => withHarness(true, async h => {
 		for (const command of [
 			"git config core.hooksPath /dev/null", "git config --global core.hooksPath x", "git config alias.pm 'push origin HEAD:main'",
 			"git config remote.pushDefault evil", "git config include.path /tmp/x", "git config --unset core.hooksPath", "git config set core.hooksPath x",
@@ -85,7 +85,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		]) await assertAllowed(h, "bash", { command });
 	}));
 
-	test("commands that create commits or run git outside git commit and git push are refused", () => withHarness(false, async h => {
+	test("commands that create commits or run git outside git commit and git push are refused", () => withHarness(true, async h => {
 		for (const command of [
 			"git commit-tree HEAD^{tree} -m x", "git fast-import < stream", "git replay --onto main a..b", "git subtree push --prefix=d origin main",
 			"git filter-branch --tree-filter true", "git rebase -x 'git commit --amend --no-verify --no-edit' HEAD~1",
@@ -108,7 +108,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		await assertRefused(h, "bash", { command: "git push origin" }, "default branch");
 	}));
 
-	test("gh aliases, extensions, settings writes and API writes outside PR conversation are refused", () => withHarness(false, async h => {
+	test("gh aliases, extensions, settings writes and API writes outside PR conversation are refused", () => withHarness(true, async h => {
 		for (const command of [
 			"gh alias set mm 'pr merge'", "gh mm 3", "gh extension install x/y", "gh repo set-default o/r", "gh repo edit --default-branch x",
 			"gh secret set X", "gh auth token", "gh api 'repos/o/r/pulls/1/merge#' -X PUT", "gh api -X PUT repos/o/r/contents/x -f branch=main",
@@ -166,7 +166,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		await assertRefused(h, "bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` }, 'required CI context "gate" is FAILURE');
 	}));
 
-	test("agent tools cannot write the review state, live extension, harness config or Git config", () => withHarness(false, async h => {
+	test("agent tools cannot write the review state, live extension, harness config or Git config", () => withHarness(true, async h => {
 		const extension = dirname(railsConfig);
 		for (const path of [
 			h.options.reviewsPath ?? "", join(extension, "rails.yml"), join(extension, "index.ts"),
@@ -176,7 +176,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		await assertRefused(h, "bash", { command: "chmod -x .git/hooks/pre-commit" }, "writes near rail state");
 	}));
 
-	test("agents never write a repository's agent-rails config, through any tool; reads pass", () => withHarness(false, async h => {
+	test("agents never write a repository's agent-rails config, through any tool; reads pass", () => withHarness(true, async h => {
 		h.config();
 		await assertRefused(h, "write", { path: h.repoConfigPath, content: "x" }, "agents read it but never write it");
 		await assertRefused(h, "write", { path: join(h.root, ".agentrails", "other.json"), content: "x" }, "agents read it but never write it");
@@ -196,7 +196,21 @@ describe("agent-rails closes routes around the bash rails", () => {
 		h.rawConfig(saved);
 		await assertAllowed(h, "bash", { command: "git commit -m x" });
 		h.unconfigure();
-		await assertRefused(h, "bash", { command: "git push origin agent/test" }, "owner/repo is not onboarded (missing)");
+		await assertAllowed(h, "bash", { command: "git push origin agent/test" });
+	}));
+
+	test("a repository with no config is outside the rails: guards, edits and session pins are all skipped", () => withHarness(false, async h => {
+		const settings = h.api.pi.settings;
+		lookup("commit.enabled")?.override(settings, true);
+		await h.emit("session_start");
+		assert.equal(lookup("commit.enabled")?.get(settings), true, "no pinned settings for a session outside the rails");
+		for (const command of [
+			"git --git-dir=/x/.git push origin agent/test:main", "git config core.hooksPath /dev/null", "git commit-tree HEAD^{tree} -m x",
+			"gh alias set mm 'pr merge'", "git push origin agent/test:main", "git commit -n -m x", "ssh nuc uptime",
+		]) await assertAllowed(h, "bash", { command });
+		await assertAllowed(h, "eval", { language: "py", code: "sh(\"git commit --no-verify -m x\")" });
+		await assertAllowed(h, "write", { path: join(h.root, "existing.ts"), content: "x" });
+		assert.deepEqual(h.errors, []);
 	}));
 
 	test("an origin rewrite during a session refuses git actions", () => withHarness(true, async h => {
@@ -205,7 +219,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		await assertRefused(h, "bash", { command: "git commit -m x" }, "origin remote");
 	}));
 
-	test("eval cannot commit, run git or gh, or launch omp", () => withHarness(false, async h => {
+	test("eval cannot commit, run git or gh, or launch omp", () => withHarness(true, async h => {
 		for (const code of [
 			"sh(\"git commit --no-verify -m x\")", "import subprocess\nsubprocess.run(['git', 'push', 'origin', 'HEAD:main'])",
 			"d = await commit.draft()\nawait d.commit('msg', no_verify=True)", "await (await commit.draft()).commit('m')",
@@ -217,7 +231,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 		}
 	}));
 
-	test("session start pins the omp settings behind the eval commit, github push, branch-merge and handler-timeout routes", () => withHarness(false, async h => {
+	test("session start pins the omp settings behind the eval commit, github push, branch-merge and handler-timeout routes", () => withHarness(true, async h => {
 		const settings = h.api.pi.settings;
 		for (const id of ["commit.enabled", "github.enabled"]) lookup(id)?.override(settings, true);
 		lookup("task.isolation.merge")?.override(settings, "branch");

@@ -399,18 +399,34 @@ describe("review on restart", () => {
 		} finally { h.cleanup(); rmSync(configDir, { recursive: true, force: true }); }
 	});
 
-	test("a repository that is not governed only notifies and stores the new revision", async () => {
+	test("a repository being onboarded only notifies and stores the new revision", async () => {
 		const h = harness();
 		try {
+			await h.onboard();
 			await changedExtension(h);
+			await h.onboard();
 			await h.emit("session_start");
 			assert.ok(h.notes.some(note => note.includes("the agent-rails extension changed")), h.notes.join("; "));
 			assert.equal(await prompt(h, "work"), undefined);
 			assert.equal(await h.call("bash", { command: "git switch -c agent/next" }), undefined, "no review holds Git writes");
 			h.setSession("again");
+			await h.onboard();
 			h.notes.length = 0;
 			await h.emit("session_start");
 			assert.ok(!h.notes.some(note => note.includes("the agent-rails extension changed")));
+		} finally { h.cleanup(); }
+	});
+
+	test("a repository with no config gets no review: nothing is stored, notified or held", async () => {
+		const h = harness();
+		try {
+			await h.emit("session_start");
+			assert.equal(existsSync(join(h.machine, "reviews.json")), false);
+			writeFileSync(join(h.machine, "extension", "index.ts"), "export const changed = true;\n");
+			h.setSession("restarted");
+			await h.emit("session_start");
+			assert.equal(await prompt(h, "work"), undefined);
+			assert.ok(!h.notes.some(note => note.includes("the agent-rails extension changed")), h.notes.join("; "));
 		} finally { h.cleanup(); }
 	});
 
@@ -447,6 +463,7 @@ describe("handoffs", () => {
 	test("the handoff tool writes HANDOFF.md at the worktree root and excludes it locally", async () => {
 		const h = harness();
 		try {
+			h.govern();
 			const reply = await h.tool("handoff", { content: "next: wire the judge" });
 			assert.ok(reply.includes(join(h.root, "HANDOFF.md")), reply);
 			assert.equal(readFileSync(join(h.root, "HANDOFF.md"), "utf8"), "next: wire the judge\n");
@@ -474,6 +491,7 @@ describe("handoffs", () => {
 	test("a new session receives the handoff and deletes it when its first turn ends", async () => {
 		const h = harness();
 		try {
+			h.govern();
 			await h.tool("handoff", { content: "carry on with step 3" });
 			h.setSession("next");
 			await h.emit("session_start");
@@ -492,6 +510,7 @@ describe("handoffs", () => {
 	test("a handoff rewritten before the turn ends is kept", async () => {
 		const h = harness();
 		try {
+			h.govern();
 			await h.tool("handoff", { content: "old" });
 			h.setSession("next");
 			await h.emit("session_start");

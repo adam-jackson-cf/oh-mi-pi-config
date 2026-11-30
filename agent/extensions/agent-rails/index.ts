@@ -1,11 +1,11 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { access, lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	z, type ExtensionAPI, type ExtensionContext,
 	type SessionStartEvent, type SessionSwitchEvent, type SessionBranchEvent, type SessionTreeEvent,
 } from "@oh-my-pi/pi-coding-agent";
 import {
-	commonDir, configRoot as defaultConfigRoot, OriginError, originSlug, repoSlug, resolveConfig, unresolvedText,
+	commonDir, configPathFor, configRoot as defaultConfigRoot, mainCheckout, OriginError, originSlug, repoSlug, resolveConfig, unresolvedText,
 	type AgentRailsConfig, type Ci, type ConfigState,
 } from "./lib/repo-config.ts";
 import {
@@ -391,30 +391,29 @@ function configFault(state: Exclude<ConfigState, { kind: "ok" | "missing" }>): s
 		: `cannot resolve this repository's agent-rails config: ${state.reason}`;
 }
 /**
- * What the rails run for a directory (railsScope). outside: no Git repository or no GitHub origin, so
- * fixed guards only. unresolved: the config cannot be resolved, so git and gh writes are refused.
- * unonboarded: a missing or invalid config with no onboarding in progress, so ordinary work is
- * refused until the owner onboards. onboarding: the owner runs /agentrails onboard in this session.
- * governed: a config the engine accepted; every rail runs, gated by its gates and autonomy.
+ * What the rails run for a directory (railsScope). The rails are opt-in per repository.
+ * outside: no Git repository, no GitHub origin, or no .agentrails/config.json and no onboarding in
+ * this session, so no rail runs for it. unresolved: the config cannot be resolved, so git and gh
+ * writes are refused. invalid: a config the engine rejected, so ordinary work is refused until the
+ * owner fixes it. onboarding: the owner runs /agentrails onboard in this session. governed: a config
+ * the engine accepted; every rail runs, gated by its gates and autonomy.
  */
 type RailsScope =
 	| { kind: "outside" }
 	| { kind: "unresolved"; reason: string }
-	| { kind: "unonboarded"; slug: string; state: Extract<ConfigState, { kind: "missing" | "invalid" }> }
+	| { kind: "invalid"; slug: string; problems: string[] }
 	| { kind: "onboarding"; slug: string; main: string }
 	| { kind: "governed"; config: AgentRailsConfig; main: string };
-type Unonboarded = Extract<RailsScope, { kind: "unonboarded" }>;
-function onboardingRefusal(scope: Unonboarded): Refusal {
-	const { slug, state } = scope;
-	const why = state.kind === "missing" ? "missing" : `invalid: ${state.problems.join("; ")}`;
-	return refuse(state.kind === "missing" ? "onboarding-required" : "config-invalid",
-		`Agent rails: ${slug} is not onboarded (${why}). Ask the owner to run /agentrails onboard; it runs setup-repo-proofs and ` +
-		"test-guidance, then a short Q&A that writes .agentrails/config.json.",
-		`Agent rails: ${slug} is not onboarded (${state.kind}).`);
+type Invalid = Extract<RailsScope, { kind: "invalid" }>;
+function invalidRefusal(scope: Invalid): Refusal {
+	return refuse("config-invalid",
+		`Agent rails: ${scope.slug} is not onboarded (invalid: ${scope.problems.join("; ")}). Ask the owner to run /agentrails onboard; it runs ` +
+		"setup-repo-proofs and test-guidance, then a short Q&A that writes .agentrails/config.json.",
+		`Agent rails: ${scope.slug} is not onboarded (invalid).`);
 }
-// A commit, push, PR or merge in a repository that is not onboarded, once the fixed guards passed it.
-const onboardingReason = (scope: RailsScope): Refusal | undefined => scope.kind === "unonboarded" ? onboardingRefusal(scope) : undefined;
-// A merge before the repository is governed: refused while it is not onboarded, and while the owner
+// A commit, push, PR or merge in a repository whose config is invalid, once the fixed guards passed it.
+const onboardingReason = (scope: RailsScope): Refusal | undefined => scope.kind === "invalid" ? invalidRefusal(scope) : undefined;
+// A merge before the repository is governed: refused while its config is invalid, and while the owner
 // onboards it, since the owner merges its bootstrap PR.
 const onboardingMergeReason = (scope: RailsScope): Refusal | undefined => scope.kind === "onboarding"
 	? refuse("onboarding-merge", `Agent rails: ${scope.slug} is onboarding, so gh pr merge is refused: the owner merges the bootstrap PR.`)
@@ -656,6 +655,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			if (scope.kind === "unresolved") throw new OriginError(scope.reason);
 			return scope.kind === "governed";
 		},
+		railsOn: (ctx, cwd) => railsOn(ctx, cwd),
 		inGitRepo: async cwd => await repoRoot(cwd) !== undefined,
 		configOf: root => acceptedConfig(pi, root),
 		prStatus: (_ctx, cwd, selector) => prCi(cwd, selector).then(prObligation, (error: Error): PrStatus => ({ status: "unmet", reason: String(error) })),
@@ -698,11 +698,49 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (state.kind === "outside") return { kind: "outside" };
 		if (state.kind === "unresolved") return { kind: "unresolved", reason: state.reason };
 		if (state.kind === "ok") return { kind: "governed", config: state.config, main: state.main };
+		return unconfiguredScope(ctx, state);
+	}
+	// A missing or invalid config: outside the rails when missing and not onboarding (opt-in), else onboarding or invalid.
+	async function unconfiguredScope(ctx: ExtensionContext, state: Extract<ConfigState, { kind: "missing" | "invalid" }>): Promise<RailsScope> {
+		const onboarding = stateFor(ctx).onboarding.has(state.main);
+		if (state.kind === "missing" && !onboarding) return { kind: "outside" };
 		let slug: string | null;
 		try { slug = await originSlug(pi, state.main); }
 		catch (error) { return { kind: "unresolved", reason: error instanceof Error ? error.message : String(error) }; }
 		if (slug === null) return { kind: "unresolved", reason: `${state.main} lost its GitHub origin remote` };
-		return stateFor(ctx).onboarding.has(state.main) ? { kind: "onboarding", slug, main: state.main } : { kind: "unonboarded", slug, state };
+		if (onboarding) return { kind: "onboarding", slug, main: state.main };
+		return state.kind === "invalid" ? { kind: "invalid", slug, problems: state.problems } : { kind: "outside" };
+	}
+	// Whether any rail runs for the repository holding cwd: its main checkout has .agentrails/config.json
+	// (valid or not, whatever its origin), the owner is onboarding it in this session, or its scope cannot
+	// be resolved (so git and gh writes refuse). A config with no GitHub origin runs the fixed guards.
+	async function railsOn(ctx: ExtensionContext, cwd: string): Promise<boolean> {
+		if ((await railsScope(ctx, cwd)).kind !== "outside") return true;
+		const main = await mainCheckout(pi, cwd).catch(() => undefined);
+		return main !== undefined && await access(configPathFor(main)).then(() => true, () => false);
+	}
+	// Whether a tool call touches a repository the rails run for: its cwd, its path targets and the cwd
+	// of each git or gh action it runs. A call that touches none passes untouched: no rail, no ledger row.
+	async function callInScope(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<boolean> {
+		const cwd = toolCwd(event, ctx);
+		const places = [cwd];
+		if (!loadError) {
+			places.push(...paths(event, map, ctx.cwd));
+			if (event.input.path === map.resolveDevice) places.push(...state.proposal);
+		}
+		if (event.toolName === "bash" && event.input.command !== undefined) {
+			const actions = await gitActions(event.input.command, cwd).catch((): GitAction[] => []);
+			// An action whose cwd the scan cannot resolve may target any repository: the rails check it.
+			if (actions.some(action => !action.cwd)) return true;
+			places.push(...actions.flatMap(action => action.cwd ?? []));
+		}
+		const roots = new Set<string>();
+		for (const place of places) {
+			const root = await repoRoot(place).catch(() => undefined);
+			if (root) roots.add(root);
+		}
+		for (const root of roots) if (await railsOn(ctx, root)) return true;
+		return false;
 	}
 	// For actions that write nothing through git or gh: an unresolved scope is noted, and the action
 	// goes on under the fixed guards. Git and gh writes refuse it instead.
@@ -711,24 +749,24 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (scope.kind === "unresolved") note(stateFor(ctx), ctx, unresolvedText(scope.reason));
 		return scope;
 	}
-	// The onboarding refusal for an edit target inside a repository that is not onboarded.
+	// The refusal for an edit target inside a repository whose config is invalid.
 	async function onboardingEditReason(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<Refusal | undefined> {
 		if (!map.editTools.includes(event.toolName)) return undefined;
 		const targets = event.input.path === map.resolveDevice ? state.proposal : paths(event, map, ctx.cwd);
 		for (const path of targets) {
 			const root = await repoRoot(path);
 			const scope = root ? await notedScope(ctx, root) : undefined;
-			if (scope?.kind === "unonboarded") return onboardingRefusal(scope);
+			if (scope?.kind === "invalid") return invalidRefusal(scope);
 		}
 		return undefined;
 	}
-	// The onboarding refusal for an askFirst command run inside a repository that is not onboarded.
+	// The refusal for an askFirst command run inside a repository whose config is invalid.
 	async function onboardingAskFirstReason(event: ToolEvent, ctx: ExtensionContext): Promise<Refusal | undefined> {
 		const cwd = event.input.cwd ?? ctx.cwd;
 		if (!await sessionRail.judged.askFirstCommand(event, cwd)) return undefined;
 		const root = await repoRoot(absolute(cwd, ctx.cwd) ?? ctx.cwd);
 		const scope = root ? await notedScope(ctx, root) : undefined;
-		return scope?.kind === "unonboarded" ? onboardingRefusal(scope) : undefined;
+		return scope?.kind === "invalid" ? invalidRefusal(scope) : undefined;
 	}
 	async function runPathCheck(canonicalRoot: string, changed: string[]): Promise<void> {
 		const result = await repoExec(pi, [...harnessPathCommand, "--repo", canonicalRoot, "--event", "edit", ...changed], canonicalRoot, SUBPROCESS_TIMEOUT_MS);
@@ -818,6 +856,9 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	pi.on("session_start", async (event, ctx) => {
 		await rebuild(event, ctx);
 		if (loadError) return;
+		// Opt-in: a session started outside a repository the rails run for gets no pinned settings.
+		const root = await repoRoot(ctx.cwd);
+		if (!root || !await railsOn(ctx, root)) return;
 		pinSettings(pi.pi.settings);
 		await captureState(trust.snapshot, ctx.cwd, (text, level) => ctx.ui.notify(text, level));
 	});
@@ -866,12 +907,20 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	async function prCreateReason(action: GitAction, config: AgentRailsConfig | undefined, approved: AutonomyApprovals): Promise<Refusal | undefined> {
 		return config?.autonomy.pr === "ask" ? autonomyReason({ action: "pr", subject: await prCreateBranch(pi, action) }, config, approved) : undefined;
 	}
+	// The scope a git or gh action runs under; skip for a repository outside the rails, which is not
+	// theirs to check even beside one they govern. An action with no resolved cwd is checked as outside.
+	async function actionScope(action: GitAction, ctx: ExtensionContext): Promise<RailsScope | "skip"> {
+		if (!action.cwd) return { kind: "outside" };
+		return await railsOn(ctx, action.cwd) ? railsScope(ctx, action.cwd) : "skip";
+	}
 	async function gitActionReason(step: Step, state: State, ctx: ExtensionContext, call: BashCall): Promise<Refusal | undefined> {
 		const { action } = step;
 		const bypass = hookBypassReason(action) ?? routeReason(action) ?? await configWriteReason(action);
-		if (bypass || !new RegExp(map.gitCommand).test(action.command)) return bypass;
+		if (!bypass && !new RegExp(map.gitCommand).test(action.command)) return undefined;
+		const scope = await actionScope(action, ctx);
+		if (scope === "skip") return undefined;
+		if (bypass) return bypass;
 		if (step.unresolved) return unresolvedRefusal(step.unresolved.message);
-		const scope: RailsScope = action.cwd ? await railsScope(ctx, action.cwd) : { kind: "outside" };
 		if (scope.kind === "unresolved") return unresolvedRefusal(scope.reason);
 		return coded("extension-review", await sessionRail.gitWriteReason(action, ctx)) ?? gitWriteKindReason(step, scope, state, ctx, call);
 	}
@@ -922,6 +971,8 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	pi.on("tool_call", async (runtimeEvent, ctx) => {
 		const event = policyEvent(runtimeEvent);
 		const state = stateFor(ctx);
+		// Opt-in: a call that touches no repository the rails run for passes untouched.
+		if (!await callInScope(event, ctx, state).catch(() => true)) return undefined;
 		state.calls++;
 		state.autonomyUses = [];
 		let refusal: Refusal | undefined;

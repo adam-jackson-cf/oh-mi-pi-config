@@ -514,6 +514,7 @@ export type { Input };
 		const previous = process.env["OMP_WORKTREE_DIR"];
 		delete process.env["OMP_WORKTREE_DIR"];
 		try {
+			h.govern();
 			const base = join(h.root, "Worktrees");
 			h.worktreeBase(base);
 			for (const args of [
@@ -549,6 +550,7 @@ export type { Input };
 		const h = harness();
 		const previous = process.env["OMP_WORKTREE_DIR"];
 		try {
+			h.govern();
 			h.worktreeBase(join(h.root, "setting"));
 			process.env["OMP_WORKTREE_DIR"] = join(h.root, "override");
 			assert.equal(await h.call("bash", { command: `git worktree add '${h.root}/override/repo/x'` }), undefined);
@@ -582,6 +584,7 @@ export type { Input };
 		const previous = process.env["OMP_WORKTREE_DIR"];
 		delete process.env["OMP_WORKTREE_DIR"];
 		try {
+			h.govern();
 			assert.match(await bashReason(h, `git worktree add '${h.root}/repo/x'`),
 				/policy could not be evaluated.*cannot read worktree.base/);
 		} finally {
@@ -596,7 +599,7 @@ export type { Input };
 		try {
 			forbidGh(h);
 			const commands = ["git push", "gh pr create", ...wrappedPublishing];
-			for (const command of commands) assertBlocked(await h.call("bash", { command }), "owner/repo is not onboarded (missing)", `no config: ${command}`);
+			for (const command of commands) assert.equal(await h.call("bash", { command }), undefined, `no config, outside the rails: ${command}`);
 			h.config();
 			for (const command of commands) assert.equal(await h.call("bash", { command }), undefined, `autonomy allowed: ${command}`);
 			h.config(askAutonomy);
@@ -898,6 +901,7 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 test("gh aliases and extensions are refused: they run commands the rails cannot check", async () => {
 	const h = harness();
 	try {
+		h.govern();
 		for (const command of ["gh mm 5 --rebase", "gh sm 5", "gh unknown-extension"]) assertBlocked(await h.call("bash", { command }), "not a built-in gh command", command);
 		assert.equal(await h.call("bash", { command: "gh pr view 5" }), undefined);
 	} finally { h.cleanup(); }
@@ -906,6 +910,7 @@ test("gh aliases and extensions are refused: they run commands the rails cannot 
 test("Git writes through the eval and github tools are refused", async () => {
 	const h = harness();
 	try {
+		h.govern();
 		for (const code of [
 			"import subprocess\nsubprocess.run(['gh', 'pr', 'merge', '5'])", "import os\nos.system('git push origin main')",
 			"const { execSync } = require('node:child_process'); execSync('gh pr merge 5');", "await Bun.$`git push`", "!git commit --no-verify -m x",
@@ -1004,33 +1009,23 @@ test("an invalid rails.yml mapping fails the load", async () => {
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a repository with no config refuses edits, commits, pushes, PRs and merges until the owner onboards it", async () => {
+test("a repository with no config is outside the rails: nothing is refused, checked or recorded until the owner onboards it", async () => {
 	const h = harness();
 	try {
 		h.pathFailure("must not run");
 		await h.emit("session_start");
 		forbidGh(h);
-		const onboarding = "owner/repo is not onboarded (missing). Ask the owner to run /agentrails onboard; it runs setup-repo-proofs and " +
-			"test-guidance, then a short Q&A that writes .agentrails/config.json.";
-		const refusedCalls: [string, Input][] = [
+		const outsideCalls: [string, Input][] = [
 			["write", { path: "tests/new.test.ts", content: "x" }], ["edit", { path: "existing.ts" }], ["edit", { paths: ["existing.ts", "another.ts"] }],
-			["bash", { command: "git commit -m x" }], ["bash", { command: "git push origin agent/test" }], ["bash", { command: "gh pr create --fill" }],
-			["bash", { command: `gh pr merge 7 --rebase --match-head-commit ${ciHead}` }], ["bash", { command: "sudo ls" }],
+			["bash", { command: "git commit -m x" }], ["bash", { command: "git commit --no-verify -m x" }], ["bash", { command: "git push origin agent/test" }],
+			["bash", { command: "git push origin main" }], ["bash", { command: "gh pr create --fill" }],
+			["bash", { command: `gh pr merge 7 --rebase --match-head-commit ${ciHead}` }], ["bash", { command: "gh pr merge 7 --admin" }],
+			["bash", { command: "sudo ls" }], ["bash", { command: "gh mm 5" }], ["read", { path: "existing.ts" }], ["bash", { command: "git status" }],
 		];
-		for (const [tool, input] of refusedCalls) {
-			const refused = await h.call(tool, input);
-			assert.equal(reasonOf(refused), `Agent rails: ${onboarding}`, `${tool} ${JSON.stringify(input)}`);
-		}
-		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-guards-outside-")));
-		try {
-			assert.equal(await h.call("write", { path: join(scratch, "notes.ts"), content: "x" }), undefined, "a path in no repository is not the repository's work");
-		} finally { rmSync(scratch, { recursive: true, force: true }); }
-		for (const [tool, input] of [
-			["read", { path: "existing.ts" }], ["bash", { command: "git status" }], ["bash", { command: "git switch -c agent/next" }],
-			["bash", { command: "bun test" }], ["handoff", { content: "state" }],
-		] as const) assert.equal(isBlocked(await h.call(tool, input)), false, `${tool} ${JSON.stringify(input)}`);
-		assertBlocked(await h.call("bash", { command: "git push origin main" }), "default branch main is blocked", "the fixed guards still name their own refusal");
+		for (const [tool, input] of outsideCalls) assert.equal(await h.call(tool, input), undefined, `${tool} ${JSON.stringify(input)}`);
+		assert.match(await h.tool("handoff", { content: "state" }), /handoff needs a repository the rails run for/);
 		assert.equal(await h.emit("session_stop"), undefined, "no path check is asked of an unconfigured repository");
+		assert.deepEqual(h.errors, []);
 	} finally { h.cleanup(); }
 });
 
@@ -1136,14 +1131,16 @@ test("onboarding mode allows edits, commits, feature pushes and PR creation unde
 		await execute("git", ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], { cwd: h.root });
 		assertBlocked(await h.call("bash", { command: "git push origin agent/test" }), "run git remote set-head origin --auto");
 		h.setSession("second");
-		assert.ok(reasonOf(await h.call("edit", { path: "existing.ts" })).includes("is not onboarded (missing)"), "onboarding belongs to the session the owner started it in");
+		assert.equal(await h.call("bash", { command: "git push origin main" }), undefined, "onboarding belongs to the session the owner started it in; another session is outside the rails");
 	} finally { h.cleanup(); }
 });
 
-test("a repository with no GitHub origin runs the fixed guards only", async () => {
+test("a repository with a config but no GitHub origin runs the fixed guards only; without a config, nothing", async () => {
 	const h = harness({ remote: "https://gitlab.com/owner/repo.git", guardrailsCommand: ["false"] });
 	try {
 		h.pathFailure("must not run");
+		assert.equal(await h.call("bash", { command: "git commit --no-verify -m x" }), undefined, "no config: outside the rails");
+		h.rawConfig(JSON.stringify(harnessConfig("owner/repo")));
 		assert.equal(await h.call("write", { path: "tests/new.test.ts", content: "x" }), undefined, "no onboarding, reference reads or path checks");
 		mkdirSync(join(h.root, "tests"));
 		writeFileSync(join(h.root, "tests/new.test.ts"), "x\n");

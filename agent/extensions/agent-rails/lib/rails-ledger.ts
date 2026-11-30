@@ -12,9 +12,9 @@ export const RAIL_CODES = [
 	// The rails themselves: rails.yml, an evaluation error, the origin remote and rail state.
 	"rails-config", "policy-error", "post-edit-error", "handoff-error", "rail-state-drift", "rail-state-write",
 	"protected-path", "extension-review", "github-token",
-	// The agent-rails config: one that cannot be resolved, a setup-section write the rails refused, a repository
-	// that needs onboarding (missing or invalid config) and a merge while the owner onboards it.
-	"config-unresolved", "agentrails-config-write", "onboarding-required", "config-invalid", "onboarding-merge",
+	// The agent-rails config: one that cannot be resolved, a setup-section write the rails refused, an invalid
+	// config and a merge while the owner onboards the repository.
+	"config-unresolved", "agentrails-config-write", "config-invalid", "onboarding-merge",
 	// Subagents and tools other than bash.
 	"subagent-path", "eval-git", "eval-refused", "github-tool-write", "judged-scope",
 	// The shell scan.

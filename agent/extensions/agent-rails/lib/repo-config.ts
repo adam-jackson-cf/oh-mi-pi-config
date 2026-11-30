@@ -13,7 +13,7 @@ import { engineRun } from "./engine-run.ts";
 
 // The Git locations the config is found through (common dir, main checkout, origin); the rails that
 // read the config use them too.
-export { commonDir, configRoot, OriginError, originSlug, repoSlug, unresolvedText } from "./git-paths.ts";
+export { commonDir, configRoot, mainCheckout, OriginError, originSlug, repoSlug, unresolvedText } from "./git-paths.ts";
 
 export const CONFIG_DIR = ".agentrails";
 export const CONFIG_FILE = "config.json";

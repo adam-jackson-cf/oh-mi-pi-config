@@ -69,10 +69,10 @@ describe("agent-rails extension", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("absent and invalid configs refuse edits with the onboarding text, and do not throw", async () => {
+	test("an absent config leaves edits alone; invalid configs refuse them with the onboarding text, and do not throw", async () => {
 		const h = harness();
 		try {
-			assert.ok(reasonOf(await h.call("edit", { path: "existing.ts" })).includes("owner/repo is not onboarded (missing)"));
+			assert.equal(isBlocked(await h.call("edit", { path: "existing.ts" })), false, "no config: outside the rails");
 			h.rawConfig("{broken");
 			assert.ok(reasonOf(await h.call("edit", { path: "existing.ts" })).includes("owner/repo is not onboarded (invalid: "));
 			h.rawConfig(JSON.stringify({ ...harnessConfig("owner/repo"), commands: { commit: "not an argv array" } }));
@@ -129,8 +129,8 @@ describe("agent-rails extension", () => {
 		try {
 			const commit = () => h.call("bash", { command: "git commit -m x" });
 			const runs = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-			assert.ok(reasonOf(await commit()).includes("owner/repo is not onboarded (missing)"));
-			assert.deepEqual(runs(), [], "an unconfigured repository's commit is refused before any check runs");
+			assert.equal(await commit(), undefined, "an unconfigured repository is outside the rails");
+			assert.deepEqual(runs(), [], "and its commit runs no check");
 			h.config({ commands: { commit: [script, "commit"] } });
 			assert.equal(await commit(), undefined);
 			assert.deepEqual(runs(), ["commit  AGENT=unset", `harness --repo ${h.root} AGENT=unset`],
@@ -159,7 +159,7 @@ describe("agent-rails extension", () => {
 			delete process.env["FAIL_harness"];
 			h.unconfigure();
 			rmSync(log);
-			assert.ok(reasonOf(await commit()).includes("owner/repo is not onboarded (missing)"));
+			assert.equal(await commit(), undefined, "a removed config takes the repository outside the rails");
 			assert.deepEqual(runs(), [], "a removed config runs no repo or harness check");
 		} finally {
 			if (previous === undefined) delete process.env["AGENT"]; else process.env["AGENT"] = previous;
@@ -517,7 +517,7 @@ test("agent-rails merge requires prove()'s result file to say pass for the exact
 		const head = "a".repeat(40);
 		const command = `env gh pr merge 3 --rebase --match-head-commit=${head}`;
 		mockPrCi(h, greenCi, { head, selector: "3" });
-		assert.ok(reasonOf(await h.call("bash", { command })).includes("owner/repo is not onboarded (missing)"), "an unconfigured repository refuses every merge");
+		assert.equal(await h.call("bash", { command }), undefined, "an unconfigured repository is outside the rails");
 		h.govern();
 		assert.ok((await h.call("bash", { command: "gh pr merge 3" }))?.reason?.includes("--match-head-commit"));
 		const missing = await h.call("bash", { command });
@@ -547,11 +547,11 @@ test("agent-rails merge requires prove()'s result file to say pass for the exact
 test("agent-rails merge requires a valid exact-head structure result and blocks every enforced finding, never a shadow one", async () => {
 	const h = harness();
 	try {
-		await proveResult(h);
 		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
 		const command = `gh pr merge 3 --rebase --match-head-commit ${ciHead}`;
-		assert.ok(reasonOf(await h.call("bash", { command })).includes("owner/repo is not onboarded (missing)"), "an unconfigured repository refuses every merge");
+		assert.equal(await h.call("bash", { command }), undefined, "an unconfigured repository is outside the rails");
 		h.govern();
+		await proveResult(h);
 		const missing = await h.call("bash", { command });
 		assert.equal(isBlocked(missing), true);
 		assert.ok(reasonOf(missing).includes(`no valid structure_review() result for ${ciHead}`));
@@ -583,7 +583,7 @@ test("agent-rails merge requires a valid exact-head structure result and blocks 
 		assert.ok(!reasonOf(blocked).includes("technical_kind_grouping"), "a shadow finding is never a merge block");
 		assert.ok(reasonOf(blocked).includes("fix them and rerun prove() and structure_review() on the new head"));
 		h.unconfigure();
-		assert.ok(reasonOf(await h.call("bash", { command })).includes("owner/repo is not onboarded (missing)"), "a removed config refuses the merge before halt is read");
+		assert.equal(await h.call("bash", { command }), undefined, "a removed config takes the merge outside the rails");
 		h.govern();
 		await watched(JSON.stringify({ head: ciHead, halt: false, status: "incomplete",
 			findings: [], errors: ["judge offline"] }));
@@ -684,12 +684,12 @@ test("agent tools never write a repository's agent-rails config; reads pass", as
 	} finally { h.cleanup(); }
 });
 
-test("merges in a repository that is not onboarded, or is onboarding, are refused without querying GitHub", async () => {
+test("a merge in a repository with no config is outside the rails; one that is onboarding is refused without querying GitHub", async () => {
 	const h = harness();
 	try {
 		forbidGh(h);
 		const merge = `gh pr merge 3 --rebase --match-head-commit ${ciHead}`;
-		assert.ok(reasonOf(await h.call("bash", { command: merge })).includes("owner/repo is not onboarded (missing)"));
+		assert.equal(await h.call("bash", { command: merge }), undefined);
 		await h.onboard();
 		assert.ok(reasonOf(await h.call("bash", { command: merge })).includes("the owner merges the bootstrap PR"));
 	} finally { h.cleanup(); }
@@ -994,7 +994,7 @@ test("edit and handoff policy follows each edited repo, not the session cwd", as
 		assert.equal((await h.emit("session_stop"))?.decision, "block");
 		h.unconfigure();
 		assert.equal(await h.emit("session_stop"), undefined, "a removed config suppresses outstanding retries");
-		assert.ok(reasonOf(await h.call("edit", { path: join(h.root, "existing.ts") })).includes("owner/repo is not onboarded (missing)"));
+		assert.equal(await h.call("edit", { path: join(h.root, "existing.ts") }), undefined, "and takes the repo outside the rails");
 	} finally { h.cleanup(); other.cleanup(); }
 });
 
@@ -1141,6 +1141,7 @@ describe("rails ledger", () => {
 	test("a refusal writes a coded block row and a later passing call on the same target resolves it", async () => {
 		const h = harness();
 		try {
+			h.rawConfig("{broken");
 			assert.equal(isBlocked(await h.call("edit", { path: "existing.ts" })), true);
 			assert.equal(isBlocked(await h.call("edit", { path: "existing.ts" })), true);
 			await h.call("bash", { command: "ls" });
@@ -1149,10 +1150,10 @@ describe("rails ledger", () => {
 			assert.equal(first.session, "first");
 			assert.equal(first.repo, "owner/repo");
 			assert.equal(first.machine, machineName());
-			assert.ok(first.reason?.startsWith("Agent rails: owner/repo is not onboarded (missing)."), first.reason ?? "");
+			assert.ok(first.reason?.startsWith("Agent rails: owner/repo is not onboarded (invalid)."), first.reason ?? "");
 			h.govern();
 			assert.equal(await h.call("edit", { path: "existing.ts" }), undefined);
-			assert.deepEqual(brief(ledger(h)), ["block onboarding-required edit", "block onboarding-required edit", "resolved onboarding-required edit calls=3 refusals=2"],
+			assert.deepEqual(brief(ledger(h)), ["block config-invalid edit", "block config-invalid edit", "resolved config-invalid edit calls=3 refusals=2"],
 				"an unrelated passing call resolves nothing; the episode counts both refusals and the calls to the pass");
 			assert.equal(await h.call("edit", { path: "existing.ts" }), undefined);
 			assert.equal(ledger(h).length, 3, "passing calls with no open episode write nothing");
@@ -1239,9 +1240,10 @@ describe("rails ledger", () => {
 		const h = harness();
 		try {
 			writeFileSync(join(h.machine, "agent-rails"), "not a directory\n");
+			h.rawConfig("{broken");
 			const blocked = await h.call("bash", { command: "git commit -m x" });
 			assert.equal(isBlocked(blocked), true);
-			assert.ok(reasonOf(blocked).includes("owner/repo is not onboarded (missing)"));
+			assert.ok(reasonOf(blocked).includes("owner/repo is not onboarded (invalid: "));
 			assert.ok(h.notes.some(note => note.startsWith(`Agent rails: cannot write the rails ledger ${storePath(h.machine)}:`)), h.notes.join("\n"));
 		} finally { h.cleanup(); }
 	});

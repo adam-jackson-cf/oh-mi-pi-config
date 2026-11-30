@@ -180,12 +180,9 @@ describe("in-scope before asks and privileged commands", () => {
 			h.judged.failure = undefined;
 			h.unconfigure();
 			let calls = h.judged.calls.length;
-			assert.ok(reasonOf(await h.call("bash", { command: "ssh nuc uptime" })).includes("owner/repo is not onboarded (missing)"),
-				"an askFirst command in a repository that is not onboarded waits for onboarding");
-			assert.equal(h.judged.calls.length, calls, "and is not judged");
-			assert.ok(reasonOf(await h.call("ask", { questions: [{ question: "Rename the helper?" }] })).includes("in-scope/ask_first no"),
-				"an ask in a repository that is not onboarded is judged: in-scope runs in every Git repository");
-			assert.equal(h.judged.calls.length, calls + 1);
+			assert.equal(await h.call("bash", { command: "ssh nuc uptime" }), undefined, "an askFirst command in a repository with no config is outside the rails");
+			assert.equal(await h.call("ask", { questions: [{ question: "Rename the helper?" }] }), undefined, "so is an ask");
+			assert.equal(h.judged.calls.length, calls, "and neither is judged");
 			await h.onboard();
 			h.judged.scores["ask_first"] = 0.9;
 			assert.match(approvalOf(reasonOf(await h.call("bash", { command: "ssh nuc uptime" }))), /^in-scope:[0-9a-f]{16}$/, "in-scope runs while the repository onboards");
