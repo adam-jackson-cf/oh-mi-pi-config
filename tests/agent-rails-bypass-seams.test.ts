@@ -242,7 +242,22 @@ describe("agent-rails closes routes around the bash rails", () => {
 		assert.ok(Number(lookup("extensionHandlers.toolCallTimeoutMs")?.get(settings)) > 600_000);
 	}));
 
-	test("commit checks run under a timeout below the pinned tool-call budget", () => withHarness(true, async h => {
+	test("a session started outside the rails pins the settings and records the origin once a call reaches an onboarded repository", () => withHarness(false, async h => {
+		const onboarded = harness({ configRoot: h.configDir, remote: "git@github.com:owner/other.git" });
+		try {
+			onboarded.govern();
+			const settings = h.api.pi.settings;
+			lookup("commit.enabled")?.override(settings, true);
+			await h.emit("session_start");
+			assert.equal(lookup("commit.enabled")?.get(settings), true, "nothing is pinned before the rails reach a repository");
+			await assertAllowed(h, "bash", { command: `git -C '${onboarded.root}' status` });
+			assert.equal(lookup("commit.enabled")?.get(settings), false, "reaching an onboarded repository pins the settings");
+			await execute("git", ["remote", "set-url", "origin", "https://github.com/owner/moved.git"], { cwd: onboarded.root });
+			await assertRefused(h, "bash", { command: `git -C '${onboarded.root}' commit -m x` }, "changed during this session");
+		} finally { onboarded.cleanup(); }
+	}));
+
+		test("commit checks run under a timeout below the pinned tool-call budget", () => withHarness(true, async h => {
 		const timeouts: (number | undefined)[] = [];
 		const exec = h.api.exec.bind(h.api);
 		h.api.exec = async (command, args, options) => {

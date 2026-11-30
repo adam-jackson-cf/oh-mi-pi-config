@@ -536,9 +536,12 @@ export type { Input };
 			assert.equal((await h.call("bash", { command: `git worktree add '${base}/repo/x'` }))?.reason,
 				"Agent rails: worktree.base is unset; set it (agent/config.yml) before git worktree add.");
 			h.worktreeBase(base);
+			// The rails record a repository's origin when a session first reaches it, so each origin change starts a new session.
 			await execute("git", ["remote", "remove", "origin"], { cwd: h.root });
+			h.setSession("no-origin");
 			assert.match(await bashReason(h, `git worktree add '${base}/repo/x'`), /no origin remote/);
 			await execute("git", ["remote", "add", "origin", "https://example.com/owner/repo.git"], { cwd: h.root });
+			h.setSession("other-host");
 			assert.match(await bashReason(h, `git worktree add '${base}/repo/x'`), /not a GitHub/);
 		} finally {
 			restoreEnvironment("OMP_WORKTREE_DIR", previous);

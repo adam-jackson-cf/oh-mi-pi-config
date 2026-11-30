@@ -117,20 +117,22 @@ interface State extends SharedState {
 	autonomyUses: string[];
 	// Main checkouts whose onboarding the owner started in this session (/agentrails onboard).
 	onboarding: Set<string>;
+	// Repository roots the rails reached this session, whose origin is recorded for drift checks.
+	armed: Set<string>;
 }
 function fresh(): State {
 	return {
 		reads: new Set(), notes: new Set(), pathFailures: new Map(),
-		proposal: [], calls: 0, episodes: [], autonomyUses: [], onboarding: new Set(),
+		proposal: [], calls: 0, episodes: [], autonomyUses: [], onboarding: new Set(), armed: new Set(),
 	};
 }
-// A rebuilt session state keeps the path failures, call count, open ledger episodes and onboarding.
+// A rebuilt session state keeps the path failures, call count, open ledger episodes, onboarding and armed roots.
 function carried(previous: State | undefined): State {
 	const state = fresh();
 	if (!previous) return state;
 	return {
 		...state, pathFailures: previous.pathFailures, calls: previous.calls, episodes: previous.episodes,
-		onboarding: previous.onboarding,
+		onboarding: previous.onboarding, armed: previous.armed,
 	};
 }
 type PathOrigin = { code: "path-check" | "handoff-path-check"; tool: string };
@@ -527,19 +529,23 @@ function protectedEditReason(map: Mapping, protection: Protection, event: ToolEv
 	}
 	return undefined;
 }
-// The rail state a session trusts: the session repo's origin. The repo's agent-rails config is not
-// snapshotted: agents cannot write it, and the rails re-read it on every action.
-async function captureState(snapshot: Snapshot, cwd: string, notify: (text: string, level: "error") => void): Promise<void> {
+// The rail state a session trusts: each reached repository's origin. The repo's agent-rails config is
+// not snapshotted: agents cannot write it, and the rails re-read it on every action. Whether it was
+// captured; notify is given at session start only, where an unreadable origin refuses until a restart.
+// Reached later, an unreadable origin is left uncaptured so the next call retries it.
+async function captureState(snapshot: Snapshot, cwd: string, notify?: (text: string, level: "error") => void): Promise<boolean> {
 	const root = await repoRoot(cwd);
-	if (!root) return;
+	if (!root) return true;
 	const key = `the origin remote of ${root}`;
 	const read = async () => `${await repoSlug(root)}`;
-	try { await snapshot.capture(key, read); }
+	try { await snapshot.capture(key, read); return true; }
 	catch (error) {
 		if (!(error instanceof OriginError)) throw error;
+		if (!notify) return false;
 		// No trusted origin: later git and gh actions are refused until the owner restarts omp.
 		snapshot.unread(key, read, error.message);
 		notify(`Agent rails: could not read ${key} at session start (${error.message}); git and gh actions are refused until the owner restarts omp.`, "error");
+		return true;
 	}
 }
 async function driftOutcome(snapshot: Snapshot): Promise<{ reason?: Refusal | undefined; unresolved?: OriginError | undefined }> {
@@ -719,9 +725,10 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		const main = await mainCheckout(pi, cwd).catch(() => undefined);
 		return main !== undefined && await access(configPathFor(main)).then(() => true, () => false);
 	}
-	// Whether a tool call touches a repository the rails run for: its cwd, its path targets and the cwd
-	// of each git or gh action it runs. A call that touches none passes untouched: no rail, no ledger row.
-	async function callInScope(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<boolean> {
+	// The repositories the rails run for that a tool call touches: its cwd, its path targets and the cwd
+	// of each git or gh action it runs. "unknown" when an action's cwd cannot be resolved. A call that
+	// touches none passes untouched: no rail, no ledger row.
+	async function callReach(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<string[] | "unknown"> {
 		const cwd = toolCwd(event, ctx);
 		const places = [cwd];
 		if (!loadError) {
@@ -731,7 +738,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (event.toolName === "bash" && event.input.command !== undefined) {
 			const actions = await gitActions(event.input.command, cwd).catch((): GitAction[] => []);
 			// An action whose cwd the scan cannot resolve may target any repository: the rails check it.
-			if (actions.some(action => !action.cwd)) return true;
+			if (actions.some(action => !action.cwd)) return "unknown";
 			places.push(...actions.flatMap(action => action.cwd ?? []));
 		}
 		const roots = new Set<string>();
@@ -739,8 +746,26 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			const root = await repoRoot(place).catch(() => undefined);
 			if (root) roots.add(root);
 		}
-		for (const root of roots) if (await railsOn(ctx, root)) return true;
-		return false;
+		const reached: string[] = [];
+		for (const root of roots) if (await railsOn(ctx, root)) reached.push(root);
+		return reached;
+	}
+	// Rail state is armed the first time the rails reach a repository, whichever repository the session
+	// started in: the pinned omp settings, and each reached repository's origin for drift checks.
+	async function armRails(ctx: ExtensionContext, roots: string[], atStart: boolean): Promise<void> {
+		pinSettings(pi.pi.settings);
+		const { armed } = stateFor(ctx);
+		for (const root of roots) {
+			if (!atStart && armed.has(root)) continue;
+			if (await captureState(trust.snapshot, root, atStart ? (text, level) => ctx.ui.notify(text, level) : undefined)) armed.add(root);
+		}
+	}
+	// Whether the rails run for a tool call, arming them for each repository it reaches.
+	async function reachesRails(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<boolean> {
+		const reach = await callReach(event, ctx, state).catch((): "unknown" => "unknown");
+		if (reach !== "unknown" && !reach.length) return false;
+		if (!loadError) await armRails(ctx, reach === "unknown" ? [] : reach, false);
+		return true;
 	}
 	// For actions that write nothing through git or gh: an unresolved scope is noted, and the action
 	// goes on under the fixed guards. Git and gh writes refuse it instead.
@@ -856,11 +881,9 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	pi.on("session_start", async (event, ctx) => {
 		await rebuild(event, ctx);
 		if (loadError) return;
-		// Opt-in: a session started outside a repository the rails run for gets no pinned settings.
+		// Opt-in: a session started outside a repository the rails run for is armed when a call first reaches one.
 		const root = await repoRoot(ctx.cwd);
-		if (!root || !await railsOn(ctx, root)) return;
-		pinSettings(pi.pi.settings);
-		await captureState(trust.snapshot, ctx.cwd, (text, level) => ctx.ui.notify(text, level));
+		if (root && await railsOn(ctx, root)) await armRails(ctx, [root], true);
 	});
 	pi.on("session_switch", rebuild);
 	pi.on("session_branch", rebuild);
@@ -972,7 +995,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		const event = policyEvent(runtimeEvent);
 		const state = stateFor(ctx);
 		// Opt-in: a call that touches no repository the rails run for passes untouched.
-		if (!await callInScope(event, ctx, state).catch(() => true)) return undefined;
+		if (!await reachesRails(event, ctx, state)) return undefined;
 		state.calls++;
 		state.autonomyUses = [];
 		let refusal: Refusal | undefined;
