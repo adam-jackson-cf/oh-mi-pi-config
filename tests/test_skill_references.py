@@ -128,7 +128,7 @@ class SkillReferenceTests(unittest.TestCase):
                 path = skill_directory(name).relative_to(ROOT).as_posix()
                 assert path in tool["ruff"]["extend-exclude"]
                 assert f"^{path}/" in tool["mypy"]["exclude"]
-                assert f"{path}/*" in tool["coverage"]["run"]["omit"]
+                assert f"*/{path}/*" in tool["coverage"]["run"]["omit"]
                 assert f"':(exclude,glob){path}/**'" in gates
 
     def test_core_skill_references_resolve_locally(self) -> None:

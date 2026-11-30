@@ -39,8 +39,8 @@ source = [
 ]
 omit = [
   "agent/extensions/agent-rails/engine/guardrails/commands/adapters/pytest/conformance/fixtures/*",
-  "agent/extensions/agent-rails/skills/setup-repo-proofs/*",
-  "agent/extensions/agent-rails/skills/test-guidance/*",
+  "*/agent/extensions/agent-rails/skills/setup-repo-proofs/*",
+  "*/agent/extensions/agent-rails/skills/test-guidance/*",
   "agent/skills/omp-config-optimise/experiments/*/fixtures/*",
 ]
 
