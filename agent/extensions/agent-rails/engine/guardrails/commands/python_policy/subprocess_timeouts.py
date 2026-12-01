@@ -4,7 +4,8 @@ import ast
 from pathlib import Path
 from typing import Any
 
-from guardrails.checker.python_rules.settings import (
+from guardrails.commands.python_policy.call_names import import_names, qualified_name
+from guardrails.commands.python_policy.settings import (
     finding,
     inventory_finding,
     load_settings,
@@ -12,7 +13,6 @@ from guardrails.checker.python_rules.settings import (
     python_files,
     read_source,
 )
-from guardrails.commands.python_policy.call_names import import_names, qualified_name
 from guardrails.context.config import house_style
 from guardrails.context.config.suite_files import is_test_source
 from guardrails.foundation.findings import Finding

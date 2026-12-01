@@ -841,162 +841,6 @@
       }
     },
     {
-      "id": "PYQ100",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "target_maintained_roots_required": true
-      },
-      "summary": "Maintained Python source roots",
-      "remediation": {
-        "root_cause": "Python source sits outside the declared maintained source roots, so policy checks do not see it as owned code.",
-        "fix": "Move the module under a declared source root, or add the root to the config through an owner-approved change when it is genuinely maintained code."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ101",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "target_script_name_allowlist_required": true,
-        "kebab_case_for_command_scripts": true
-      },
-      "summary": "Approved script file naming and allowlist",
-      "remediation": {
-        "root_cause": "A script was added under a name or location outside the approved script allowlist, so entry points multiply without review.",
-        "fix": "Fold the behaviour into an existing approved entry point, or name and place the script by the approved pattern with an owner-approved allowlist entry."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ102",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "target_canonical_test_groups_required": true,
-        "target_must_map_groups": true
-      },
-      "summary": "Canonical test directory groups",
-      "remediation": {
-        "root_cause": "Tests were grouped in directories outside the canonical test groups, so tier and ownership rules cannot place them.",
-        "fix": "Move the tests into the canonical test directory group that matches their tier and owner, and update selectors in the same change."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ103",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "restricted_name_parts": "engine/data/house-style.json banned_words",
-        "target_allowlist_required": true
-      },
-      "summary": "No unapproved generic directory names",
-      "remediation": {
-        "root_cause": "A directory was given a generic name such as utils or helpers, which hides which concept owns its contents.",
-        "fix": "Rename the directory for the concept it owns, or move each file to the owner of its behaviour and delete the generic directory."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ104",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "restricted_name_parts": "engine/data/house-style.json banned_words",
-        "target_allowlist_required": true
-      },
-      "summary": "No unapproved generic module names",
-      "remediation": {
-        "root_cause": "A module was given a generic name, which turns it into a catch-all for unrelated code.",
-        "fix": "Rename the module for its single concept, or split its contents into modules named for each concept they serve."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ105",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "style": "snake_case"
-      },
-      "summary": "Python package directories use snake_case",
-      "remediation": {
-        "root_cause": "A Python package directory does not use snake_case, so it cannot be imported by its path name and breaks naming consistency.",
-        "fix": "Rename the package directory to snake_case and update every import and path reference."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ106",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "style": "kebab-case"
-      },
-      "summary": "Skill directories use kebab-case",
-      "remediation": {
-        "root_cause": "A skill directory does not use kebab-case, so skill names and paths no longer match the house convention.",
-        "fix": "Rename the skill directory to kebab-case and update every link and reference to it."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ107",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "style": "snake_case"
-      },
-      "summary": "Python module names use snake_case",
-      "remediation": {
-        "root_cause": "A Python module name does not use snake_case, so it diverges from import naming conventions.",
-        "fix": "Rename the module to snake_case and update every import of it."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
       "id": "PYQ200",
       "kind": "bespoke",
       "applicability": "conditional",
@@ -1016,44 +860,6 @@
       ]
     },
     {
-      "id": "PYQ201",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "max_public_methods": "checkers.python.class_limits.max_public_methods; off when unset"
-      },
-      "summary": "Public methods per class at most the configured approved limit",
-      "remediation": {
-        "root_cause": "A class exposes more public methods than the approved limit, which means its interface serves several callers with different needs.",
-        "fix": "Split the class so each caller depends on a narrow interface, and make helpers private or move them to the collaborator that owns them."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ202",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "max_parameters": 8
-      },
-      "summary": "Constructor parameters at most 8",
-      "remediation": {
-        "root_cause": "A constructor takes too many parameters because the class depends on too many collaborators or loose values.",
-        "fix": "Group related values into a named domain type and split the class when its dependencies serve different responsibilities."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
       "id": "PYQ203",
       "kind": "bespoke",
       "applicability": "conditional",
@@ -1064,44 +870,6 @@
       "remediation": {
         "root_cause": "An instance holds too many attributes, which means it carries state for several concerns.",
         "fix": "Move related attributes into owned value objects or separate collaborators, so each class holds the state of one concern."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ210",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "approved_base_or_mixin_required": true
-      },
-      "summary": "Analyzer classes inherit an approved analyzer base or mixin",
-      "remediation": {
-        "root_cause": "An analyzer class was written without the approved base or mixin, so it skips the shared analyzer contract.",
-        "fix": "Derive the analyzer from the approved base or mixin and implement its contract instead of reproducing parts of it."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-quality",
-          "module": "guardrails.commands.python_policy.quality"
-        }
-      ]
-    },
-    {
-      "id": "PYQ211",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "project_entrypoint_required": true
-      },
-      "summary": "Project analyzers implement the project entrypoint",
-      "remediation": {
-        "root_cause": "A project analyzer does not implement the project entrypoint, so the runner cannot invoke it the same way as the others.",
-        "fix": "Implement the project entrypoint on the analyzer and route its invocation through that entrypoint."
       },
       "implementation": [
         {
@@ -1191,12 +959,13 @@
       "kind": "bespoke",
       "applicability": "conditional",
       "contract": {
-        "parse_error_is_failure": true
+        "parse_error_is_failure": true,
+        "unset_maintained_roots_is_failure": "checkers.python.maintained_roots"
       },
-      "summary": "Undecodable source fails closed",
+      "summary": "Undecodable source or unset maintained roots fail closed",
       "remediation": {
-        "root_cause": "A source file cannot be decoded, so policy checks cannot read it and would otherwise pass it unseen.",
-        "fix": "Re-save the file as UTF-8 text, or remove it from owned sources when it is not maintained Python code."
+        "root_cause": "A source file cannot be decoded, or no maintained roots are set, so policy checks cannot read the code and would otherwise pass it unseen.",
+        "fix": "Re-save the file as UTF-8 text, or remove it from owned sources when it is not maintained Python code; set checkers.python.maintained_roots to the folders of owned Python code."
       },
       "implementation": [
         {
@@ -1235,66 +1004,6 @@
       "remediation": {
         "root_cause": "Loops and comprehensions are nested deeper than two levels, which mixes iteration over several concepts in one place.",
         "fix": "Extract the inner iteration into a named function or precompute an index, so each level iterates one concept."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-scalability",
-          "module": "guardrails.commands.python_policy.scalability"
-        }
-      ]
-    },
-    {
-      "id": "PYS251",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "scope": "analyzer_like_code",
-        "approved_seam_required": true
-      },
-      "summary": "No synchronous filesystem I/O in analyzer-like code",
-      "remediation": {
-        "root_cause": "Analyzer-like code reads or writes files synchronously itself instead of receiving data from its caller.",
-        "fix": "Move file access to the caller or an I/O adapter and pass the analyzer parsed data, so the analysis stays pure and testable."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-scalability",
-          "module": "guardrails.commands.python_policy.scalability"
-        }
-      ]
-    },
-    {
-      "id": "PYS252",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "scope": "analyzer_like_code",
-        "approved_seam_required": true
-      },
-      "summary": "No direct subprocess or environment access in analyzer-like code",
-      "remediation": {
-        "root_cause": "Analyzer-like code starts processes or reads the environment directly, coupling analysis to the host.",
-        "fix": "Inject process and environment access through an owned seam, so the analyzer receives values instead of reaching for them."
-      },
-      "implementation": [
-        {
-          "subcommand": "python-scalability",
-          "module": "guardrails.commands.python_policy.scalability"
-        }
-      ]
-    },
-    {
-      "id": "PYS253",
-      "kind": "bespoke",
-      "applicability": "conditional",
-      "contract": {
-        "scope": "analyzer_like_code",
-        "ownership_marker_required": true
-      },
-      "summary": "Analyzer-like subsystem has an ownership marker",
-      "remediation": {
-        "root_cause": "An analyzer-like subsystem has no ownership marker, so nobody is accountable for its behaviour and placement.",
-        "fix": "Add the ownership marker naming the subsystem's owner, and place the subsystem under that owner."
       },
       "implementation": [
         {
