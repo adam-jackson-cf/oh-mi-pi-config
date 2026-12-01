@@ -5,7 +5,12 @@ from typing import Any
 
 from guardrails.context.config.reader import checker_settings
 from guardrails.foundation import conventions
-from guardrails.foundation.inventory import as_list, matches_any, tracked_paths
+from guardrails.foundation.inventory import (
+    InventoryError,
+    as_list,
+    matches_any,
+    tracked_paths,
+)
 
 SHEBANG_BYTES = 256
 STEPS_FILE = "check-steps.json"
@@ -48,6 +53,13 @@ def repo_packs(repo: Path, config: dict[str, Any]) -> frozenset[str]:
     return packs_of(repo, owned_paths(repo, config))
 
 
+def listed_packs(repo: Path, config: dict[str, Any]) -> frozenset[str] | str:
+    try:
+        return repo_packs(repo, config)
+    except InventoryError as error:
+        return str(error)
+
+
 def steps() -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = conventions.data(STEPS_FILE)["steps"]
     return found
@@ -64,3 +76,14 @@ def default_steps() -> tuple[str, ...]:
 
 def unserved(named: list[str], packs: frozenset[str]) -> list[str]:
     return [step for step in named if step in steps() and not serves(step, packs)]
+
+
+def lacking(run: list[str], present: frozenset[str]) -> str | None:
+    absent = unserved(run, present)
+    if not absent:
+        return None
+    have = sorted(present) or "no language pack"
+    return (
+        f"names steps {absent} for language packs this repository lacks "
+        f"(it has {have}); remove them"
+    )

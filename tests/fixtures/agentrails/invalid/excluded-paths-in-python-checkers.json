@@ -50,7 +50,11 @@
   },
   "checkers": {
     "python": {
-      "excluded_paths": ["vendor/**"]
+      "excluded_paths": ["vendor/**"],
+      "source_roots": ["src"],
+      "fanout": {
+        "root_packages": ["shop"]
+      }
     }
   },
   "structure": {
