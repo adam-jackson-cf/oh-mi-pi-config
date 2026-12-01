@@ -1006,7 +1006,9 @@ class LanguageNativeConfigTests(InitCase):
         ):
             with self.subTest(path=path):
                 script = self.write(path, text)
+                git(self.repo, "add", path)
                 code, output = self.init()
+                git(self.repo, "rm", "-q", "--cached", path)
                 script.unlink()
                 assert code == 0, output
                 for name in (".shellcheckrc", ".editorconfig"):

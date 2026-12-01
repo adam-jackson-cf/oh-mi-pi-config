@@ -5,7 +5,7 @@ import sys
 import unittest
 
 import pytest
-from test_init import FAKE_SERVER, InitCase
+from test_init import FAKE_SERVER, InitCase, git
 
 from guardrails.commands.init import lsp
 
@@ -31,6 +31,7 @@ class LspTests(InitCase):
         self.write("web/app.ts", "export const app = 1;\n")
         self.write("cmd/tool/main.go", "package main\n\nfunc main() {}\n")
         self.write(".githooks/pre-commit", "#!/usr/bin/env bash\nexec make check\n")
+        git(self.repo, "add", ".githooks/pre-commit")
         stacks, unlisted = lsp.detect(self.repo)
         assert unlisted == []
         assert [stack.server for stack in stacks] == [
