@@ -47,7 +47,7 @@ const RUNNER_KEYS = ["github-actions", "ci-gate", "none"] as const;
 type Runner = typeof RUNNER_KEYS[number];
 const RUNNERS = {
 	"github-actions": { name: "GitHub Actions", detail: "a workflow job's check run" },
-	"ci-gate": { name: "ci-gate", detail: "the NUC runner, which runs commands.ci and posts a commit status" },
+	"ci-gate": { name: "ci-gate", detail: "the NUC runner, which runs the gate .devcontainer/devcontainer.json declares and posts a commit status" },
 	none: { name: "None", detail: "merges do not wait for CI" },
 } satisfies Record<Runner, { name: string; detail: string }>;
 const GATE_KEYS = ["commitChecks", "pathCheck", "prove", "structureReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
