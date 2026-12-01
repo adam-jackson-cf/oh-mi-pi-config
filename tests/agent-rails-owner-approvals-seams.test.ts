@@ -67,7 +67,7 @@ function owner(withConfig = true) {
 		async setActiveTools() {},
 		async sendUserMessage() {},
 	};
-	registerOwnerSurface(pi, { check: { argv: CHECK }, engineDir: ENGINE, skillsDir: temp, session: () => session });
+	registerOwnerSurface(pi, { check: { argv: CHECK }, review: { argv: ["false"] }, engineDir: ENGINE, skillsDir: temp, session: () => session });
 	let sessionId = "s1";
 	const context = (kind: Agent["kind"] = "main") => ({
 		cwd: root, hasUI: true, agent: { kind, id: kind, name: kind, depth: kind === "main" ? 0 : 1 },

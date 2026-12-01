@@ -133,7 +133,7 @@
       "evidence_kind": "git_hook",
       "contract": {
         "input": "normalised_junit_run_report",
-        "limit_source": "owner_approved_machine_limits",
+        "limit_source": "config_tests_fast_tier_budget_machines",
         "machine_id": "deterministic_local_probe_of_platform_cpu_model_and_runtime_version",
         "baseline_runs_min": 5,
         "limit_increase_requires_owner_approval": true,
@@ -142,9 +142,9 @@
         "ci_never_measures_or_reports_timing": true,
         "missing_invalid_or_stale_report_is_failure": true,
         "measurement": "t1_wall_clock_seconds",
-        "unknown_machine_report_only_with_baseline_prompt": true
+        "unknown_machine_report_only_with_record_baseline_prompt": true
       },
-      "summary": "Block a local commit when the T1 tier exceeds the machine's approved wall-clock limit."
+      "summary": "Block a local commit when the T1 tier exceeds the machine's recorded wall-clock limit."
     },
     {
       "id": "TEST.growth.justified",

@@ -54,19 +54,13 @@
     "approvals[1].target: tests.identity_artefacts is not exempt ({none: true})"
   ],
   "exemption-reason-text.json": [
-    "tests.verification_surface.none: must be true; the reason lives in the exemption approval"
+    "tests.verification_surface.none: must be true"
   ],
   "exemption-with-approval-text.json": [
     "tests.verification_surface.approval: is not a config key; remove it or fix its spelling"
   ],
-  "exemption-without-approval.json": [
-    "tests.tiers.t3: is exempt without an exemption approval for 'tiers.t3'"
-  ],
   "machine-approval-field.json": [
     "tests.fast_tier_budget.machines[0].approval: is not a config key; remove it or fix its spelling"
-  ],
-  "machine-without-budget-approval.json": [
-    "tests.fast_tier_budget.machines[0]: machine 'a1b2c3d4e5f60718' has no budget approval"
   ],
   "malformed-json.json": [
     "config: is not valid JSON"

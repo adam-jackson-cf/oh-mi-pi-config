@@ -89,7 +89,7 @@ argv arrays. Only these top-level keys are allowed:
 - Settings with no native home, each a table read only by the repo checker that needs it; omit any the target does not use:
   `[structure]` (tiers, import package, source root, owners, ownership areas), `[layout]` (support and fixtures folders, test file
   patterns; never a list of owned names tests may patch),
-  `[test_budget]` (approved limits per machine), `[python_quality]` (the settings the Python reference
+  `[test_budget]` (limits per machine), `[python_quality]` (the settings the Python reference
   checkers read), `[surface]`
   (the lever's command, doctor marker and directory arguments, the feature map path, the journey pattern), `[identity_artefacts]`
   (path to the reason test-only work never changes it), `[golden]` (golden-file globs and the change-record file), `[coverage]`

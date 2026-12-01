@@ -11,14 +11,15 @@ from guardrails.foundation.findings import catalogue_rules
 
 DESCRIPTION = """Validate an agent-rails config (<main checkout>/.agentrails/config.json).
 
-Each problem is a CONFIG.complete problem: a value missing, malformed or not owner-approved.
+Each problem is a CONFIG.complete problem: a value missing, malformed or contradicting an approval.
 
   --repo DIR                     the main checkout's config, checked against DIR's origin
   --file PATH [--slug OWNER/NAME]  any config file; --slug checks repo.slug against it
   --section NAME --file PATH     one section value
   --list-rules                   the code-check rule ids gates.rules may switch off
   --list-questions               the judgment questions the judgments section may override
-  --needed-approvals PATH        the owner approvals a tests section file needs
+  --needed-approvals PATH [--previous PATH]  the owner approvals a tests section needs
+                                 for fast-tier limits raised over the previous section
 
 A check prints one JSON line {ok, kind, path, problems}; it exits 0 when ok and 1 otherwise.
 kind is ok, missing, invalid, unresolved or outside. A list prints one JSON line,
@@ -52,6 +53,9 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--slug", help="the lowercase GitHub owner/name of the origin")
     root.add_argument("--section", choices=validator.CHECKED_SECTIONS)
+    root.add_argument(
+        "--previous", type=Path, metavar="PATH", help="the previous tests section file"
+    )
     return root
 
 
@@ -103,14 +107,20 @@ def checked(args: argparse.Namespace) -> dict[str, Any]:
         return outcome(error.kind, error.path, error.problems)
 
 
-def needed(path: Path) -> tuple[dict[str, Any], int]:
+def tests_section(path: Path) -> dict[str, Any]:
+    value = validator.read_config(path)
+    if not isinstance(value, dict):
+        raise ConfigError("invalid", path, ["tests: must be an object"])
+    return value
+
+
+def needed(path: Path, previous: Path | None) -> tuple[dict[str, Any], int]:
     try:
-        tests = validator.read_config(path)
+        tests = tests_section(path)
+        recorded = None if previous is None else tests_section(previous)
     except ConfigError as error:
         return outcome(error.kind, error.path, error.problems), 1
-    if not isinstance(tests, dict):
-        return outcome("invalid", path, ["tests: must be an object"]), 1
-    return {"approvals": validator.needed_approvals(tests)}, 0
+    return {"approvals": validator.needed_approvals(tests, recorded)}, 0
 
 
 def main(argv: list[str]) -> int:
@@ -123,8 +133,10 @@ def main(argv: list[str]) -> int:
         root.error(
             "--list-rules, --list-questions and --needed-approvals take no other option"
         )
+    if args.previous is not None and args.needed_approvals is None:
+        root.error("--previous goes with --needed-approvals")
     if args.needed_approvals is not None:
-        result, code = needed(args.needed_approvals)
+        result, code = needed(args.needed_approvals, args.previous)
         print(json.dumps(result))
         return code
     if listing:

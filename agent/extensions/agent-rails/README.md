@@ -19,10 +19,14 @@ Restart omp sessions after the extension changes: running sessions keep the old 
 
 In an omp session inside a repository with a GitHub origin, run `/agentrails onboard`: the agent
 runs the setup skills and records each section. When its turn ends with every section recorded,
-the Q&A form opens, preset to the recommended answers, that also asks for the budget and exemption
-approvals the tests section needs, then writes `.agentrails/config.json`. A refused config shows
-the form again with the engine's problems. `/agentrails configure` opens the same form: after a
-cancelled first form, and later to change the answers.
+the Q&A form opens, preset to the recommended answers (autonomy, required CI, gates, code-check
+rules), then writes `.agentrails/config.json`. A refused config shows the form again with the
+engine's problems. `/agentrails configure` opens the same form: after a cancelled first form, and
+later to change the answers. Onboarding writes no merge policies and no judgment overrides:
+`/agentrails merging` manages the merge policies and after-merge command, and
+`/agentrails judgments` steps through each judgment's questions with what this machine logged.
+A measured fast-tier budget needs no approval; raising one does, and the owner's yes to the
+agent's `tests` rewrite records it.
 The rails run from the first `/agentrails onboard` in a session; an invalid
 config refuses ordinary work until the owner fixes it.
 

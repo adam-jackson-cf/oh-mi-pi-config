@@ -720,7 +720,8 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	});
 	// The owner's surface for the repo config: /agentrails, the agentrails_config tool and the $approve/$revoke lines.
 	registerOwnerSurface(pi, {
-		check: { argv: defaultConfigCheckCommand }, engineDir: guardrailsProject, skillsDir: join(import.meta.dir, "skills"), session: stateFor,
+		check: { argv: defaultConfigCheckCommand }, review: { argv: engineRun(guardrailsProject, ["guardrails", "shadow-review"]) },
+		engineDir: guardrailsProject, skillsDir: join(import.meta.dir, "skills"), session: stateFor,
 	});
 	async function prCi(cwd: string | undefined, selector: string | undefined): Promise<PrCi> {
 		if (!cwd) throw new Error("cannot resolve PR action cwd");

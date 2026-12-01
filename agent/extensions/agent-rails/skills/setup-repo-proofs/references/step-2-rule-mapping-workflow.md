@@ -25,7 +25,7 @@ Translate every catalogue rule into an exact target-stack enforcement obligation
    Unmapped edges and files fail; unmapped boundary-test (T2) files fail.
    Apply [structure and naming](structure-and-naming.md), and for a tier that installs the structure guidance skill,
    [agent guidance](agent-guidance.md) "Checked paths".
-4. Map test-evidence rules per [test evidence](test-evidence.md): budgets to normalised run reports and approved per-machine limits,
+4. Map test-evidence rules per [test evidence](test-evidence.md): budgets to normalised run reports and recorded per-machine limits,
    growth and duplicate rules to base-ref comparisons, isolation, evasion, mocking and seed rules to adapter source patterns.
 5. Map `GATE.enforced`, `GATE.parity` and `GATE.self-check` to the deterministic points the repo uses per [gate wiring](gate-wiring.md).
    Map `GIT.required-checks` per [host protection](host-protection.md).

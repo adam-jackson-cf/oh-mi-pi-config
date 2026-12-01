@@ -11,7 +11,7 @@ from guardrails.context.changes import (
 )
 from guardrails.context.config import adapter_declarations
 from guardrails.context.config.reader import checker_settings, tests_settings
-from guardrails.context.config.section_schema import approved_exemption
+from guardrails.context.config.section_schema import is_exempt
 from guardrails.context.config.suite_files import is_test_file
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.inventory import as_list, matches_any
@@ -40,9 +40,7 @@ def is_production(path: str, config: dict[str, Any], artefacts: list[str]) -> bo
 
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     declared = tests_settings(config, "identity_artefacts")
-    if not isinstance(declared, dict) or approved_exemption(
-        config, "identity_artefacts"
-    ):
+    if not isinstance(declared, dict) or is_exempt(config, "identity_artefacts"):
         return []
     artefacts = [key for key in declared if isinstance(key, str) and key != "none"]
     try:
