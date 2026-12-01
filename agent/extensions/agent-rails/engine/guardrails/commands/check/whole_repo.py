@@ -32,7 +32,6 @@ CHECKER = "check"
 RULE = "CONFIG.complete"
 OPT_IN_STEPS = ("python-subprocess-timeouts",)
 DEFAULT_STEPS = tuple(step for step in CHECK_STEPS if step not in OPT_IN_STEPS)
-STEPS = CHECK_STEPS
 FULL_SCAN = "--all"
 # Rules whose finding can land on a file the change did not touch, such as a map whose link the change
 # broke. Outside the diff they report only what the change introduced: findings new since the base.
@@ -64,14 +63,14 @@ def selected_steps(declared: object) -> tuple[list[str], list[Finding]]:
     if declared is None:
         return list(DEFAULT_STEPS), []
     steps = as_list(declared)
-    unknown = [step for step in steps if step not in STEPS]
+    unknown = [step for step in steps if step not in CHECK_STEPS]
     if not steps or unknown:
         message = (
             f"checkers.check.run names unknown steps {unknown}"
             if unknown
             else "checkers.check.run is empty"
         )
-        return [], [settings_finding(message, f"choose steps from {list(STEPS)}")]
+        return [], [settings_finding(message, f"choose steps from {list(CHECK_STEPS)}")]
     return list(dict.fromkeys(steps)), []
 
 
@@ -79,7 +78,7 @@ def owned_steps(config: dict[str, Any]) -> tuple[dict[str, list[str]], list[Find
     declared = checker_settings(config, CHECKER).get("repo")
     if declared is None:
         return {}, []
-    ownable = [*STEPS, "naming", "structure"]
+    ownable = [*CHECK_STEPS, "naming", "structure"]
     if not isinstance(declared, dict) or not declared:
         return {}, [
             settings_finding(
