@@ -72,6 +72,10 @@ CHECK_STEPS = (
     "adapter lint",
     "python-subprocess-timeouts",
 )
+OPT_IN_STEPS = ("python-subprocess-timeouts",)
+DEFAULT_STEPS = tuple(step for step in CHECK_STEPS if step not in OPT_IN_STEPS)
+FANOUT_STEP = "python-fanout"
+DRAFTED_BY_INIT = "guardrails init drafts it from pyproject.toml"
 CODE_RULE_KINDS = frozenset({"tool", "bespoke"})
 TEST_KEYS = (
     "tiers",
@@ -523,10 +527,67 @@ def _check_run(value: object, path: str, problems: Problems) -> None:
         ))
 
 
+def engine_runs(checkers: dict[str, Any], step: str) -> bool:
+    check = checkers.get("check")
+    settings = check if isinstance(check, dict) else {}
+    run = settings.get("run", list(DEFAULT_STEPS))
+    owned = settings.get("repo")
+    return (
+        isinstance(run, list)
+        and step in run
+        and not (isinstance(owned, dict) and step in owned)
+    )
+
+
+def _package_names(value: object) -> str | None:
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, str) and item.isidentifier() for item in value)
+    ):
+        return None
+    return "must be a non-empty list of top-level Python package names"
+
+
+def _source_roots(value: object) -> str | None:
+    if isinstance(value, list) and section_schema.texts_problem(value) is None:
+        return None
+    return "must be a non-empty list of repo-relative folders"
+
+
+def _fanout_roots(python: dict[str, Any], path: str, problems: Problems) -> None:
+    roots = python.get("source_roots")
+    if roots is None:
+        problems.append((
+            f"{path}.source_roots",
+            f"is missing: {FANOUT_STEP} needs the folders the first-party packages "
+            'import from (["src"] for a src layout, ["."] for packages at the '
+            f"repository root); {DRAFTED_BY_INIT}",
+        ))
+    elif problem := _source_roots(roots):
+        problems.append((f"{path}.source_roots", problem))
+    fanout = python.get("fanout", {})
+    if not isinstance(fanout, dict):
+        problems.append((f"{path}.fanout", "must be an object"))
+        return
+    packages = fanout.get("root_packages")
+    if packages is None:
+        problems.append((
+            f"{path}.fanout.root_packages",
+            f"is missing: {FANOUT_STEP} needs the first-party top-level packages "
+            f'whose imports it counts (["shop"] for src/shop); {DRAFTED_BY_INIT}',
+        ))
+    elif problem := _package_names(packages):
+        problems.append((f"{path}.fanout.root_packages", problem))
+
+
 def _checkers(value: object, path: str, problems: Problems) -> None:
     section_schema.check_section(value, CHECKERS_SCHEMA, path, problems, CONFIG_RULES)
     if not isinstance(value, dict):
         return
+    python = value.get("python")
+    if isinstance(python, dict) and engine_runs(value, FANOUT_STEP):
+        _fanout_roots(python, f"{path}.python", problems)
     for (section, key), kind in MOVED_CHECKER_KEYS.items():
         settings = value.get(section)
         if isinstance(settings, dict) and key in settings:

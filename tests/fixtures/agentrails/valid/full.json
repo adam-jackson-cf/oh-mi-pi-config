@@ -124,7 +124,12 @@
       "source_roots": [
         "scripts",
         "tests"
-      ]
+      ],
+      "fanout": {
+        "root_packages": [
+          "ledger"
+        ]
+      }
     },
     "toolchain_parity": {
       "python_pins": [

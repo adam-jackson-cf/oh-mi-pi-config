@@ -420,12 +420,34 @@ class SettingsTests(unittest.TestCase):
                     item.path != "src/shop/marked.py" for item in repo.run(checker)
                 )
 
-    def test_fanout_root_packages_default_to_public_entry_point_packages(self) -> None:
+    def test_fanout_root_packages_are_required_whatever_the_entry_points_name(
+        self,
+    ) -> None:
         source = "import shop.orders\nimport shop.process\n"
-        settings = {"fanout": {"architectural_max": 1}}
-        repo = ShopRepo(self, {"src/shop/hub.py": source}, settings)
-        repo.repo_config["tests"]["public_entry_points"] = {}
+        repo = ShopRepo(self, {"src/shop/hub.py": source})
+        del repo.repo_config["checkers"]["python"]["fanout"]
+        assert repo.repo_config["tests"]["public_entry_points"] == {
+            "shop": ["shop.cli:main"]
+        }
+        assert rules_at(repo.run("fanout")) == {
+            ("FANOUT.general", ".agentrails/config.json#checkers")
+        }
         assert "fanout.root_packages" in repo.run("fanout")[0].message
+
+    def test_fanout_reads_packages_at_the_repository_root_through_dot(self) -> None:
+        files = {
+            "market/__init__.py": "",
+            "market/hub.py": "from market import stalls, tills\n",
+            "market/stalls.py": "VALUE = 1\n",
+            "market/tills.py": "VALUE = 1\n",
+        }
+        settings = {
+            "source_roots": ["."],
+            "fanout": {"root_packages": ["market"], "architectural_max": 1},
+        }
+        found = ShopRepo(self, files, settings).run("fanout", "market")
+        assert rules_at(found) == {("FANOUT.general", "market/hub.py")}
+        assert "(market.stalls, market.tills)" in found[0].message
 
 
 class CliTests(unittest.TestCase):

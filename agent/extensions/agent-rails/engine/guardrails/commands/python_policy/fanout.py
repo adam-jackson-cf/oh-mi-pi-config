@@ -17,8 +17,6 @@ from guardrails.checker.python_rules.settings import (
     setting_finding,
 )
 from guardrails.context.config import house_style
-from guardrails.context.config.entry_points import packages as entry_point_packages
-from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.inventory import GLOB_CHARACTERS, InventoryError, as_list
 from guardrails.foundation.source import modules, python, tree
@@ -104,11 +102,8 @@ def source_nloc(text: str) -> int:
     )
 
 
-def root_packages(config: dict[str, Any], options: PythonSettings) -> set[str]:
-    section = options.mapping("fanout")
-    if "root_packages" in section:
-        return set(as_list(section["root_packages"]))
-    return set(entry_point_packages(config))
+def root_packages(options: PythonSettings) -> set[str]:
+    return set(as_list(options.mapping("fanout").get("root_packages")))
 
 
 def limits(options: PythonSettings) -> dict[str, Any]:
@@ -118,9 +113,7 @@ def limits(options: PythonSettings) -> dict[str, Any]:
     }
 
 
-def setting_findings(
-    repo: Path, config: dict[str, Any], options: PythonSettings
-) -> list[Finding]:
+def setting_findings(repo: Path, options: PythonSettings) -> list[Finding]:
     roots = options.paths("source_roots")
     if not roots:
         return [setting_finding(GENERAL, "source_roots", "is not configured")]
@@ -131,19 +124,13 @@ def setting_findings(
         for root in roots
         if not GLOB_CHARACTERS & set(root) and not (repo / root).is_dir()
     ]
-    try:
-        packages = root_packages(config, options)
-    except ConfigValueError as error:
-        return [
-            *found,
-            setting_finding(GENERAL, "fanout.root_packages", f"is unset and {error}"),
-        ]
+    packages = root_packages(options)
     if not packages or any(not package.isidentifier() for package in packages):
         found.append(
             setting_finding(
                 GENERAL,
                 "fanout.root_packages",
-                "must name first-party packages (default: public_entry_points packages)",
+                "must name the first-party top-level packages",
             )
         )
     return found
@@ -184,7 +171,7 @@ def module_findings(
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     selected = parse_paths("python-fanout", argv)
     options = load_settings(config)
-    problems = setting_findings(repo, config, options)
+    problems = setting_findings(repo, options)
     if problems:
         return problems
     roots = options.paths("source_roots")
@@ -198,7 +185,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
         if matched_root(path, roots) is not None
     ]
     collector = ImportCollector(
-        root_packages(config, options),
+        root_packages(options),
         {m.module.name for m in found_modules if m.module and m.module.name},
     )
     chosen = set(python_files(repo, options, selected)) if selected else None

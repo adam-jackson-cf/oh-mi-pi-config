@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from guardrails.commands.adapters.entry_points import EntryPoint
 from guardrails.commands.adapters.owned_source import READ_ERRORS, manifest_finding
 from guardrails.commands.adapters.symbol_tally import Defined, Key, Tally
-from guardrails.context.config.entry_points import EntryPoint
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.source.modules import (
     DOTTED_NAME,

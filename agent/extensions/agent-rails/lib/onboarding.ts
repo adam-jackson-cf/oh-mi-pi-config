@@ -57,6 +57,8 @@ export function onboardingInstruction(slug: string, root: string, gaps: string[]
 		"   - commands: the repository's commit, ci and audit entry points the skill installs, as argv arrays: commit is the check " +
 			"entrypoint its hook runs, ci the entrypoint its CI job runs with the full T1 and T2 suite, audit its dependency audit;",
 		"   - checkers, structure and houseStyle: the settings the engine needs (the extension's engine/data/config-template.json).",
+		"     While the engine runs python-fanout (a default step), checkers.python names source_roots (the folders the first-party packages " +
+			"import from) and fanout.root_packages (those top-level packages); guardrails init drafts both from pyproject.toml.",
 		"     Rule IDs come from `guardrails config-check --list-rules`, never from the skill's assets/guardrail-rules.json.",
 		"2. Read skill://test-guidance and run it against this repository. It writes no rails config: translate its tier map, adoption choice and " +
 			"signed plan into the tests section schema (the extension's engine/data/config-template.json, tests) and record it with the agentrails_config tool.",
