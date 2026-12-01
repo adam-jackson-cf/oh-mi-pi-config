@@ -44,6 +44,8 @@
       "hidden_prefixes": "https://pkg.go.dev/embed#hdr-Directives",
       "pattern_syntax": "https://pkg.go.dev/path#Match"
     },
+    "placeholder_bodies": "https://go.dev/ref/spec#Handling_panics",
+    "product_mocks": "https://pkg.go.dev/go.uber.org/mock/gomock",
     "comment_syntax": {
       "//": "https://go.dev/ref/spec#Comments",
       "/*": "https://go.dev/ref/spec#Comments"
@@ -92,6 +94,29 @@
   "comment_syntax": {
     "line": ["//"],
     "block": [["/*", "*/"]]
+  },
+  "placeholder_bodies": {
+    "phrases": [
+      "todo",
+      "tbd",
+      "not implemented",
+      "not yet implemented",
+      "unimplemented",
+      "implement me"
+    ],
+    "call": "panic",
+    "exempt_files": []
+  },
+  "product_mocks": {
+    "libraries": [
+      "github.com/golang/mock",
+      "go.uber.org/mock",
+      "github.com/stretchr/testify/mock",
+      "github.com/vektra/mockery",
+      "github.com/gojuno/minimock",
+      "github.com/maxbrunsfeld/counterfeiter"
+    ],
+    "calls": []
   },
   "entry_points": { "files": [], "source": "^package main\\b" }
 }

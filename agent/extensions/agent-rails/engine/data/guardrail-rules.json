@@ -1373,15 +1373,46 @@
       "kind": "bespoke",
       "applicability": "always",
       "contract": {
-        "scope": "added Python function-body lines",
-        "bodies": ["pass", "...", "raise NotImplementedError"],
-        "exemptions": [
-          "Protocol methods",
-          "abstract methods",
-          "@overload",
-          ".pyi"
-        ],
-        "limits": "Python AST only; non-Python placeholder bodies are not checked"
+        "scope": "added function-body lines outside test source (suite_files.is_test_source: conftest.py, pack and configured test file patterns, tests/fixtures/support and test data folders, tier, support and fixtures locations) and check.exclude",
+        "vocabulary": "engine/data/conventions/<pack>.json placeholder_bodies, read through foundation/conventions.py",
+        "languages": {
+          "python": {
+            "mechanism": "tree-sitter syntax tree (ast-grep)",
+            "bodies": ["pass", "...", "raise NotImplementedError"],
+            "exemptions": [
+              "Protocol methods",
+              "abstract methods",
+              "@overload",
+              ".pyi",
+              "test, support and fixture paths"
+            ]
+          },
+          "go": {
+            "mechanism": "tree-sitter syntax tree (ast-grep)",
+            "bodies": "a function, method or function literal whose whole body is one panic call with a string literal naming a placeholder (todo, tbd, not implemented, not yet implemented, unimplemented, implement me)",
+            "exemptions": [
+              "_test.go files",
+              "declarations without a body",
+              "test, support and fixture paths"
+            ]
+          },
+          "typescript": {
+            "mechanism": "tree-sitter syntax tree (ast-grep)",
+            "bodies": "a function, method or arrow function whose whole body is one throw of an Error whose message is placeholder text (todo, tbd, not implemented, not yet implemented, unimplemented, implement me)",
+            "exemptions": [
+              "declaration files (.d.ts, .d.mts, .d.cts)",
+              "abstract methods",
+              "overload signatures",
+              "test, support and fixture paths"
+            ]
+          },
+          "shell": {
+            "mechanism": "tree-sitter-bash syntax tree (ast-grep) of .sh, .bash and .zsh files and extensionless files whose #! line names a shell",
+            "bodies": "a function whose whole body is :, true, or one echo or printf of placeholder text, optionally followed by a nonzero exit or return",
+            "exemptions": ["test, support and fixture paths"]
+          }
+        },
+        "limits": "static syntax only: an Error subclass or panic message held in a variable or built at run time is not resolved; a shell function the bash grammar cannot parse (zsh-only syntax) and a subshell body are not judged"
       },
       "summary": "Block whole-function placeholder bodies, excluding declarations.",
       "remediation": {
@@ -1404,33 +1435,47 @@
       "kind": "bespoke",
       "applicability": "always",
       "contract": {
-        "scope": "added import/call lines outside test source (suite_files.is_test_source: conftest.py, pack and configured test file patterns, tests/fixtures/support folders, tier, support and fixtures locations) and check.exclude",
-        "libraries": [
-          "unittest.mock",
-          "mock",
-          "pytest_mock",
-          "sinon",
-          "jest-mock",
-          "ts-mockito",
-          "testdouble",
-          "mock-require",
-          "proxyquire"
-        ],
-        "calls": [
-          "jest.doMock",
-          "jest.fn",
-          "jest.mock",
-          "jest.spyOn",
-          "jest.unstable_mockModule",
-          "mock.module",
-          "vi.doMock",
-          "vi.fn",
-          "vi.mock",
-          "vi.mockObject",
-          "vi.mocked",
-          "vi.spyOn"
-        ],
-        "limits": "Python static imports and JS/TS static imports/requires plus the dotted mock calls of the runner vocabularies (engine/data/javascript-patterns.json mock_apis); dynamic computed names and aliases are not resolved"
+        "scope": "added import/call lines outside test source (suite_files.is_test_source: conftest.py, pack and configured test file patterns, tests/fixtures/support and test data folders, tier, support and fixtures locations) and check.exclude",
+        "vocabulary": "engine/data/conventions/<pack>.json product_mocks, read through foundation/conventions.py",
+        "languages": {
+          "python": {
+            "libraries": ["unittest.mock", "mock", "pytest_mock"],
+            "limits": "static imports; dynamic computed names and aliases are not resolved"
+          },
+          "typescript": {
+            "libraries": [
+              "sinon",
+              "jest-mock",
+              "ts-mockito",
+              "testdouble",
+              "mock-require",
+              "proxyquire"
+            ],
+            "calls": [
+              "jest.mock",
+              "jest.doMock",
+              "jest.unstable_mockModule",
+              "vi.mock",
+              "vi.doMock"
+            ],
+            "limits": "static imports and requires plus jest/vi calls; dynamic computed names and aliases are not resolved"
+          },
+          "go": {
+            "libraries": [
+              "github.com/golang/mock",
+              "go.uber.org/mock",
+              "github.com/stretchr/testify/mock",
+              "github.com/vektra/mockery",
+              "github.com/gojuno/minimock",
+              "github.com/maxbrunsfeld/counterfeiter"
+            ],
+            "product_code": "files not ending in _test.go, outside test, support and fixture paths"
+          },
+          "shell": {
+            "libraries": [],
+            "not_applicable": "shell has no mock library; a fake command on PATH is judged by TEST.no-self-mocking"
+          }
+        }
       },
       "summary": "Keep mock libraries and mock calls out of product code.",
       "remediation": {

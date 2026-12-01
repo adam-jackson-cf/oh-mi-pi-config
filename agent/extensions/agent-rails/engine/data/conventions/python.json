@@ -75,6 +75,8 @@
       "class_prefix": "https://docs.pytest.org/en/stable/explanation/goodpractices.html#test-discovery",
       "function_prefix": "https://docs.pytest.org/en/stable/explanation/goodpractices.html#test-discovery"
     },
+    "placeholder_bodies": "https://docs.python.org/3/library/exceptions.html#NotImplementedError",
+    "product_mocks": "https://docs.python.org/3/library/unittest.mock.html",
     "comment_syntax": {
       "#": "https://docs.python.org/3/reference/lexical_analysis.html#comments"
     }
@@ -137,6 +139,17 @@
   "test_support_files": ["conftest.py"],
   "comment_syntax": {
     "line": ["#"]
+  },
+  "placeholder_bodies": {
+    "raises": ["NotImplementedError"],
+    "exempt_decorators": ["abstractmethod", "overload"],
+    "exempt_bases": ["Protocol"],
+    "declarers": ["typing", "typing_extensions", "abc"],
+    "exempt_files": ["*.pyi"]
+  },
+  "product_mocks": {
+    "libraries": ["unittest.mock", "mock", "pytest_mock"],
+    "calls": []
   },
   "entry_points": { "files": ["__main__.py"], "source": null }
 }
