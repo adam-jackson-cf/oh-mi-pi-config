@@ -1,4 +1,4 @@
-import { access, lstat, readFile, realpath } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	z, type ExtensionAPI, type ExtensionContext,
@@ -209,6 +209,7 @@ class RailsLedger {
 // One bash call as the rails saw it: every git/gh action and every executable it runs.
 type BashCall = { actions: GitAction[]; executables: string[] };
 const COMMIT_COMPANIONS = ["cd", "pushd", "popd", "true"];
+const COMMIT_FORM = "Allowed form: git add <paths> (or -A) in one bash call, then git commit -m \"<message>\" alone in the next.";
 const READ_ONLY_GIT = /^git (?:status|diff|log|show|rev-parse)\b/;
 // The harness checks: guardrails run from the harness's own engine project (never installed
 // into the repo), over the staged diff, with the repo's .agentrails/config.json as config. Rails
@@ -523,14 +524,16 @@ async function subagentReason(map: Mapping, event: ToolEvent, ctx: ExtensionCont
 	return subagentPathReason([...pathArguments(event, map), ...(event.input.path === map.resolveDevice ? state.proposal : [])]);
 }
 type CommitRun = { code: RailCode; label: string; argv: string[] };
-function commitFailure(run: CommitRun, root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, repoOwned: boolean): Refusal {
+function commitFailure(run: CommitRun, root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, repoOwned: boolean, log: string): Refusal {
 	if (result.killed) return refuse(run.code, `Agent rails: ${run.label} did not finish within the commit rail's ${COMMIT_CHECKS_TIMEOUT_MS / 1000}s budget in ${root}; make commands.commit faster, then commit again.`);
 	const output = `${result.stdout}\n${result.stderr}`.trim();
 	const failed = `Agent rails: ${run.label} failed in ${root} (exit ${result.code})`;
 	const audit = output.includes("SECURITY.dependency-audit") ? `\n${dependencyAuditNote}` : "";
-	return refuse(run.code, `${failed}; ` +
-		`fix every finding in the repo, then commit again:\n${output.length > commitOutputLimit ? `…${output.slice(-commitOutputLimit)}` : output}${audit}${repoOwned ? "" : `\n${harnessOnlyNote}`}`, failed);
+	const shown = output.length > commitOutputLimit ? `…${output.slice(-commitOutputLimit)}` : output;
+	return refuse(run.code, `${failed}; the failing step is at the end; full output: ${log}\n` +
+		`fix every finding in the repo, then commit again:\n${shown}${audit}${repoOwned ? "" : `\n${harnessOnlyNote}`}`, failed);
 }
+const mergedOutput = (argv: string[]) => ["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv];
 // A GitHub token in a command lets any program call the API outside the rails.
 function tokenReason(command: string): Refusal | undefined {
 	return /\$\{?(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)\b/.test(command)
@@ -543,7 +546,7 @@ function committedTreeReason(action: GitAction, root: string, call: BashCall): R
 	const others = call.actions.filter(other => other !== action && !READ_ONLY_GIT.test(other.command));
 	const commands = call.executables.filter(command => command !== "git" && !COMMIT_COMPANIONS.includes(command));
 	return others.length || commands.length
-		? refuse("commit-alone", `Agent rails: run git commit in ${root} as its own bash command (stage in an earlier call) so the commit checks see the tree being committed.`)
+		? refuse("commit-alone", `Agent rails: run git commit in ${root} as its own bash command (stage in an earlier call) so the commit checks see the tree being committed. ${COMMIT_FORM}`)
 		: undefined;
 }
 // commands.commit runs on the working tree, so it must match what git commit records.
@@ -612,10 +615,10 @@ type Step = { action: GitAction; staged: boolean; unresolved?: OriginError | und
 // The staged checks (handoff, commit checks, implementation-integrity) read the index before the command runs,
 // so the committed tree must be that index.
 function committedIndexReason(step: Step, scope: RailsScope): Refusal | undefined {
-	if (step.staged) return refuse("commit-after-staging", "Agent rails: run git commit in a command of its own after staging; the rails check the index as it is before the command runs.");
+	if (step.staged) return refuse("commit-after-staging", `Agent rails: run git commit in a command of its own after staging; the rails check the index as it is before the command runs. ${COMMIT_FORM}`);
 	const argument = scope.kind === "governed" ? commitScopeArgument(step.action.args) : undefined;
 	return argument === undefined ? undefined
-		: refuse("commit-scope", `Agent rails: commits commit the staged index only, which the commit checks see; stage with git add, then run git commit without -a, -i, -o, -p or paths (got ${argument}).`);
+		: refuse("commit-scope", `Agent rails: commits commit the staged index only, which the commit checks see; stage with git add, then run git commit without -a, -i, -o, -p or paths (got ${argument}). ${COMMIT_FORM}`);
 }
 // Git writes through tools other than bash cannot be checked: eval code that starts git or gh, github tool writes.
 function otherToolReason(event: ToolEvent): Refusal | undefined {
@@ -874,9 +877,12 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		];
 		const deadline = Date.now() + COMMIT_CHECKS_TIMEOUT_MS;
 		for (const run of runs) {
-			const result = await repoExec(pi, run.argv, root, Math.max(1, deadline - Date.now()));
+			const result = await repoExec(pi, mergedOutput(run.argv), root, Math.max(1, deadline - Date.now()));
 			if (result.code === 0 && !result.killed) continue;
-			return commitFailure(run, root, result, run.argv === commands.commit);
+			const log = join(await commonDir(pi, root), "agent-rails", `${run.code}.log`);
+			await mkdir(dirname(log), { recursive: true });
+			await writeFile(log, `${result.stdout}\n${result.stderr}`);
+			return commitFailure(run, root, result, run.argv === commands.commit, log);
 		}
 		return undefined;
 	}

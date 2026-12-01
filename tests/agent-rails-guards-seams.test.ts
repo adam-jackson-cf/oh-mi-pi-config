@@ -469,6 +469,14 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 		for (const command of [`python3 ci_runner.py submit ci-gate owner/repo ${ciHead}`, `python3 ${ciRunner} gh-anything`]) {
 			assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
 		}
+		const testTier = join(import.meta.dir, "../scripts/run-test-tier.sh");
+		for (const command of [`bash ${testTier} t1`, "# it's only a note\ngit status", "git status # it's clean", "cat <<'EOF'\nit's data, not $(gh pr merge 5)\nEOF\ngit status",
+			"cat <<-EOF\n\tit's indented\n\tEOF\ngit status", "python3 - <<'EOF'\nprint('no process here')\nEOF\ngit status", "git log 2>&1 | head"]) {
+			assert.equal(await h.call("bash", { command }), undefined, `comments and heredoc bodies are not shell code: ${command}`);
+		}
+		assert.equal(isBlocked(await h.call("bash", { command: "bash <<EOF\ngh pr merge 5\nEOF" })), true, "a shell's heredoc is checked as its commands");
+		assertBlocked(await h.call("bash", { command: "python3 - <<'EOF'\nimport os; os.system('git push origin main')\nEOF" }), "where the rails cannot check it", "an interpreter's heredoc is its script");
+		assert.equal(isBlocked(await h.call("bash", { command: "cat <<EOF\n$(gh pr merge 5)\nEOF" })), true, "an unquoted heredoc runs its substitutions");
 	} finally { h.cleanup(); }
 });
 
