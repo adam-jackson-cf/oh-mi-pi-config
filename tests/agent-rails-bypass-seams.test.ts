@@ -7,7 +7,7 @@ import { prMerge } from "../agent/extensions/agent-rails/lib/guards.ts";
 import { gitActions, loadMapping } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 import {
 	harness, execute, reasonOf, isBlocked, ciHead, ciGate, greenCi, mockPrCi, proveResult, structureResult, railsConfig, wrappedPublishing,
-} from "./agent-rails-guards-seams.test";
+} from "./agent-rails-seams.harness.ts";
 
 type Harness = ReturnType<typeof harness>;
 const other = "b".repeat(40);

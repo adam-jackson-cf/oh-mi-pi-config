@@ -91,6 +91,7 @@ tests/*
 !tests/quota-gate.test.ts
 !tests/agent-autocomplete.test.ts
 !tests/agent-rails-guards-seams.test.ts
+!tests/agent-rails-seams.harness.ts
 !tests/agent-rails-extension-seams.test.ts
 !tests/agent-rails-agent-loop-seams.test.ts
 !tests/agent-rails-session-seams.test.ts

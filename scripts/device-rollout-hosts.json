@@ -21,7 +21,7 @@
       "ci-gate": {
         "kind": "ci-gate",
         "host": "codex-omarchy-nuc",
-        "timeout": 1200
+        "timeout": 4800
       },
       "github-actions": {
         "kind": "github-actions",

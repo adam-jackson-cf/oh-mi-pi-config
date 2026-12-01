@@ -77,6 +77,17 @@
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-type-aliases": "error",
     "anti-slop/no-unsafe-dictionary-type": "error",
-    "anti-slop/no-widen-then-assert": "error"
+    "anti-slop/no-widen-then-assert": "error",
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["**/*.test", "**/*.test.ts"],
+            "message": "Never import a test file: its tests run again in the importing file. Move shared helpers to tests/*.harness.ts."
+          }
+        ]
+      }
+    ]
   }
 }
