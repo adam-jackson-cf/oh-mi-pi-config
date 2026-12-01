@@ -79,6 +79,7 @@
     "bodies": [":", "true"],
     "printers": ["echo", "printf"],
     "exits": ["exit", "return"],
+    "exempt_paths": "test_source",
     "exempt_files": []
   },
   "product_mocks": {

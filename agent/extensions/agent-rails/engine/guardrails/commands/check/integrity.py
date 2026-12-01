@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from guardrails.commands.check import product_code
+from guardrails.commands.check import placeholder_bodies, product_code
 from guardrails.context.changes import (
     Change,
     DiffError,
@@ -119,13 +119,18 @@ def inspect(
         return python_findings(text, path, added, config)
     if language is not None:
         return script_findings(text, path, added, config)
-    found = comments.lexed(text, conventions.comment_syntax(path))
-    findings = comment_findings(
-        found, text, path, added - parser_directives(text, path)
+    pack = conventions.source_pack(path, text.split("\n", 1)[0])
+    syntax = (
+        conventions.load_pack(pack)["comment_syntax"]
+        if pack
+        else conventions.comment_syntax(path)
     )
-    root = product_code.shell_root(path, text)
-    if root is not None:
-        findings.extend(code_findings("shell", root, path, added, config))
+    findings = comment_findings(
+        comments.lexed(text, syntax), text, path, added - parser_directives(text, path)
+    )
+    if pack == "shell":
+        root = placeholder_bodies.shell_tree(text)
+        findings.extend(code_findings(pack, root, path, added, config))
     return findings
 
 

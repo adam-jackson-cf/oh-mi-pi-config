@@ -240,6 +240,7 @@
       "implement me"
     ],
     "error_suffix": "Error",
+    "exempt_paths": "test_source",
     "exempt_files": ["*.d.ts", "*.d.mts", "*.d.cts"]
   },
   "product_mocks": {

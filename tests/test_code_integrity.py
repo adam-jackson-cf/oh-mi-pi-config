@@ -218,6 +218,18 @@ class IntegrityCommentTests(IntegrityCase):
         findings = self.check(files)
         assert {item.path for item in findings} == set(files)
 
+    def test_extensionless_shell_scripts_named_by_their_shebang_block_comments(
+        self,
+    ) -> None:
+        findings = self.check({
+            "bin/deploy": "#!/usr/bin/env bash\n# explanation\necho ok # note\n",
+            "bin/notes": "plain text # not shell\n",
+        })
+        assert sorted((item.path, item.message) for item in findings) == [
+            ("bin/deploy", "line 2: added comment"),
+            ("bin/deploy", "line 3: added comment"),
+        ]
+
     def test_container_file_parser_directives_are_not_comments(self) -> None:
         assert (
             self.check({
@@ -636,11 +648,26 @@ class LanguagePackCodeTests(IntegrityCase):
                 "tests/fixtures/billing.ts": TYPESCRIPT_PLACEHOLDERS,
                 "shop/shop_test.go": GO_PLACEHOLDERS,
                 "shop/testdata/shop.go": GO_PLACEHOLDERS,
+                "shop/vendor/lib/shop.go": GO_PLACEHOLDERS,
                 "tests/release.bats": SHELL_PLACEHOLDERS,
                 "tests/support/release.sh": SHELL_PLACEHOLDERS,
             })
             == []
         )
+
+    def test_go_placeholders_block_in_support_and_fixture_folders(self) -> None:
+        findings = self.check({
+            "shop/support/fake.go": GO_PLACEHOLDERS,
+            "tests/fixtures/shop/shop.go": GO_PLACEHOLDERS,
+        })
+        assert sorted(
+            (item.path, int(item.message.split(":")[0].removeprefix("line ")))
+            for item in findings
+        ) == [
+            (path, line)
+            for path in ("shop/support/fake.go", "tests/fixtures/shop/shop.go")
+            for line in (6, 20)
+        ]
 
     def test_typescript_mock_libraries_and_module_mock_calls_block(self) -> None:
         findings = self.check({"src/shop.ts": TYPESCRIPT_MOCKS})

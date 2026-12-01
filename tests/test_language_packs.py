@@ -330,8 +330,10 @@ class CodeIntegrityPackTests(unittest.TestCase):
         assert set(code_rule_languages("CODE.no-placeholder-bodies")) == packs
         for pack in sorted(packs):
             with self.subTest(pack=pack):
-                assert isinstance(
-                    conventions.placeholder_bodies(pack)["exempt_files"], list
+                vocabulary = conventions.placeholder_bodies(pack)
+                assert isinstance(vocabulary["exempt_files"], list)
+                assert vocabulary["exempt_paths"] == (
+                    "test_files" if pack == "go" else "test_source"
                 )
 
     def test_every_pack_has_a_mock_checker_or_a_not_applicable_reason(self) -> None:

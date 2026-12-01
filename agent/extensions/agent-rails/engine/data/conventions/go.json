@@ -105,6 +105,7 @@
       "implement me"
     ],
     "call": "panic",
+    "exempt_paths": "test_files",
     "exempt_files": []
   },
   "product_mocks": {

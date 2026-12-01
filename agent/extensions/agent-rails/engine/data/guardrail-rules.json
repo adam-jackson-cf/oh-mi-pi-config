@@ -1373,7 +1373,7 @@
       "kind": "bespoke",
       "applicability": "always",
       "contract": {
-        "scope": "added function-body lines outside test source (suite_files.is_test_source: conftest.py, pack and configured test file patterns, tests/fixtures/support and test data folders, tier, support and fixtures locations) and check.exclude",
+        "scope": "added function-body lines outside check.exclude, bundled dependency and build folders (conventions.ignored_path) and each pack's exempt_paths: test_source (suite_files.is_test_source: conftest.py, pack and configured test file patterns, tests/fixtures/support and test data folders, tier, support and fixtures locations) or test_files (the pack's own test file patterns only)",
         "vocabulary": "engine/data/conventions/<pack>.json placeholder_bodies, read through foundation/conventions.py",
         "languages": {
           "python": {
@@ -1393,7 +1393,7 @@
             "exemptions": [
               "_test.go files",
               "declarations without a body",
-              "test, support and fixture paths"
+              "folders the go tool skips (testdata, vendor)"
             ]
           },
           "typescript": {
