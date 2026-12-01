@@ -8,8 +8,8 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from guardrails.commands.adapters.entry_points import EntryPoint
 from guardrails.commands.adapters.owned_source import READ_ERRORS, manifest_finding
-from guardrails.context.config.entry_points import EntryPoint
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.source.modules import (
     folder_of,

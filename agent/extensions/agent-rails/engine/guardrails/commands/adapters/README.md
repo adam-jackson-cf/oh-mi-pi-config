@@ -31,7 +31,7 @@ An adapter does only these six things. No framework is assumed.
    patch, skip, focus, retry and seed idioms (`TEST.no-self-mocking`,
    `TEST.no-test-hooks`, `TEST.no-evasion`, `TEST.property-seed`). "Owned code"
    means the packages the config's `tests.public_entry_points` names, read through
-   `context/config/entry_points.py`. For `TEST.no-test-hooks`, report production
+   `commands/adapters/entry_points.py`. For `TEST.no-test-hooks`, report production
    reads of test markers (environment reads, comparisons of an environment value
    with a test value, and loaded-module or runner-global checks), never
    marker-shaped strings held as data, and declared names that end with a hook phrase.

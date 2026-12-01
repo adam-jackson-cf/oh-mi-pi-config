@@ -32,6 +32,8 @@ from guardrails.commands.init import (
     native_tools,
     sections_draft,
 )
+from guardrails.commands.python_policy import fanout
+from guardrails.context.config import validator
 from guardrails.context.config.house_style import load_house_style
 
 pytestmark = pytest.mark.seam
@@ -318,6 +320,115 @@ class DraftSectionTests(InitCase):
         assert code == 1
         assert "is inside the repository" in output
         assert not self.out.exists()
+
+
+PROJECT = '[project]\nname = "shop"\nrequires-python = ">=3.11"\n'
+CLI = "def main() -> int:\n    return 0\n"
+
+
+class PythonCheckerDraftTests(InitCase):
+    def use_repo(self, name: str, files: dict[str, str]) -> None:
+        self.repo = self.repo.parent / name
+        self.out = self.out.parent / f"{name}.json"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q")
+        for relative, text in {"pyproject.toml": PROJECT, **files}.items():
+            self.write(relative, text)
+
+    def test_drafts_the_fanout_roots_the_pyproject_layout_declares(self) -> None:
+        layouts = {
+            "src layout with a console script": (
+                {
+                    "pyproject.toml": PROJECT
+                    + '\n[project.scripts]\nshop = "shop.cli:main"\n',
+                    "src/shop/__init__.py": "",
+                    "src/shop/cli.py": CLI,
+                    "tests/__init__.py": "",
+                },
+                ["src"],
+                ["shop"],
+            ),
+            "setuptools find where and include": (
+                {
+                    "pyproject.toml": PROJECT
+                    + '\n[tool.setuptools.packages.find]\nwhere = ["lib"]\n'
+                    'include = ["shop*"]\n',
+                    "lib/shop/__init__.py": "",
+                    "lib/shop/cli.py": CLI,
+                    "lib/scratch/__init__.py": "",
+                    "src/other/__init__.py": "",
+                },
+                ["lib"],
+                ["shop"],
+            ),
+            "packages at the repository root": (
+                {"shop/__init__.py": "", "shop/cli.py": CLI, "docs/__init__.py": ""},
+                ["."],
+                ["shop"],
+            ),
+            "a script module without a package marker": (
+                {
+                    "pyproject.toml": PROJECT
+                    + '\n[project.gui-scripts]\ntill = "till:main"\n',
+                    "src/till.py": CLI,
+                },
+                ["src"],
+                ["till"],
+            ),
+        }
+        for name, (files, roots, packages) in layouts.items():
+            with self.subTest(layout=name):
+                self.use_repo(name.replace(" ", "-"), files)
+                code, output = self.init()
+                assert code == 0, output
+                checkers = self.draft()["checkers"]
+                assert checkers["python"] == {
+                    "source_roots": roots,
+                    "fanout": {"root_packages": packages},
+                }, output
+                assert validator.validate_section("checkers", checkers) == []
+                assert fanout.run(self.repo, {"checkers": checkers}, []) == []
+                assert not HARNESS_NAME.search(output), output
+
+    def test_settings_keep_their_python_values_and_gain_the_fanout_roots(
+        self,
+    ) -> None:
+        self.write("src/shop/__init__.py", "")
+        settings = self.repo.parent / "settings.json"
+        settings.write_text(
+            json.dumps({
+                "python": {
+                    "maintained_roots": ["src"],
+                    "fanout": {"architectural_max": 8},
+                }
+            })
+        )
+        code, output = self.init("--settings", str(settings))
+        assert code == 0, output
+        assert self.draft()["checkers"]["python"] == {
+            "maintained_roots": ["src"],
+            "fanout": {"architectural_max": 8, "root_packages": ["shop"]},
+            "source_roots": ["src"],
+        }
+
+    def test_roots_init_cannot_derive_are_reported_and_left_undrafted(self) -> None:
+        self.write(
+            "pyproject.toml",
+            PROJECT + '\n[project.scripts]\nghost = "ghost.cli:main"\n',
+        )
+        self.write("tests/__init__.py", "")
+        code, output = self.init()
+        assert code == 0, output
+        assert "python" not in self.draft()["checkers"]
+        reported = [
+            line
+            for line in output.splitlines()
+            if line.startswith("checkers: ")
+            and "checkers.python.source_roots" in line
+            and "checkers.python.fanout.root_packages" in line
+        ]
+        assert reported, output
+        assert any("ghost" in line for line in output.splitlines()), output
 
 
 class RequiredChecksTests(InitCase):

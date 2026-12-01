@@ -513,6 +513,7 @@ class CheckerCliTests(CheckerCase):
         self.write_repo_config()
         assert self.run_cli("check") == (2, ""), "config-check refuses the unknown step"
         from guardrails.commands.check import whole_repo
+        from guardrails.context.config import validator
 
         _, problems = whole_repo.configured_steps({
             "checkers": {"check": {"run": ["diff-check"]}}
@@ -521,7 +522,7 @@ class CheckerCliTests(CheckerCase):
         assert "checkers.check.run names unknown steps" in problems[0].message
 
         steps, problems = whole_repo.configured_steps({"checkers": {"check": {}}})
-        assert (steps, problems) == (list(whole_repo.DEFAULT_STEPS), [])
+        assert (steps, problems) == (list(validator.DEFAULT_STEPS), [])
         assert "adapter lint" in steps
         self.repo_config["checkers"]["check"] = {}
         self.write_repo_config()
@@ -531,6 +532,7 @@ class CheckerCliTests(CheckerCase):
 
     def test_check_leaves_out_the_steps_the_repo_checkers_own(self) -> None:
         from guardrails.commands.check import whole_repo
+        from guardrails.context.config import validator
 
         owned = {
             "checkers": {
@@ -540,7 +542,7 @@ class CheckerCliTests(CheckerCase):
         steps, problems = whole_repo.configured_steps(owned)
         assert problems == []
         assert steps == [
-            step for step in whole_repo.DEFAULT_STEPS if step != "python-fanout"
+            step for step in validator.DEFAULT_STEPS if step != "python-fanout"
         ]
         self.repo_config["checkers"]["check"] = {
             "run": ["python-subprocess-timeouts"],

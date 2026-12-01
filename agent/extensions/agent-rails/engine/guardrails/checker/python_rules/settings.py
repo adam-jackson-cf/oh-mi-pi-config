@@ -62,7 +62,9 @@ def segments(path: str) -> tuple[str, ...]:
 def root_depth(relpath: str, pattern: str) -> int | None:
     wanted = segments(pattern)
     parts = segments(relpath)
-    if not wanted or len(parts) < len(wanted):
+    if not wanted:
+        return 0
+    if len(parts) < len(wanted):
         return None
     if GLOB_CHARACTERS & set(pattern):
         hit = all(

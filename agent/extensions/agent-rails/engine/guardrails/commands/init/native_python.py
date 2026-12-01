@@ -2,18 +2,22 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
 from typing import Any, TypeGuard
 
 from guardrails.commands.init.native_tools import HEADER, load_data
 from guardrails.context.config.reader import structure_settings
 from guardrails.context.config.section_schema import PLACEHOLDER
 from guardrails.foundation import conventions
+from guardrails.foundation.inventory import as_list
 from guardrails.foundation.source import modules, tree
 
 PYPROJECT = "pyproject.toml"
 REQUIRES = re.compile(r">=\s*(\d+)\.(\d+)")
 NON_PRODUCT = frozenset({"tests", "test", "docs"})
+LAYOUT_ROOTS = (".", "src")
+FANOUT_KEYS = "checkers.python.source_roots and checkers.python.fanout.root_packages"
 
 
 def pyproject(repo: Path) -> dict[str, Any]:
@@ -30,26 +34,114 @@ def python_version(project: dict[str, Any]) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
+def top_packages(repo: Path, root_name: str) -> list[str]:
+    root = repo / root_name
+    if not root.is_dir():
+        return []
+    return sorted(
+        child.name
+        for child in root.iterdir()
+        if child.is_dir()
+        and (child / modules.package_marker()).is_file()
+        and child.name not in NON_PRODUCT
+        and not conventions.ignored_path(f"{child.name}/{modules.package_marker()}")
+        and not child.name.startswith(".")
+    )
+
+
 def packages(repo: Path) -> tuple[list[str], list[str]]:
     names: list[str] = []
     roots: list[str] = []
-    for root_name in (".", "src"):
-        root = repo / root_name
-        if not root.is_dir():
-            continue
-        found = sorted(
-            child.name
-            for child in root.iterdir()
-            if child.is_dir()
-            and (child / modules.package_marker()).is_file()
-            and child.name not in NON_PRODUCT
-            and not conventions.ignored_path(f"{child.name}/{modules.package_marker()}")
-            and not child.name.startswith(".")
-        )
+    for root_name in LAYOUT_ROOTS:
+        found = top_packages(repo, root_name)
         if found:
             names.extend(found)
             roots.append(root_name)
     return names, roots
+
+
+def package_find(project: dict[str, Any]) -> dict[str, Any] | None:
+    declared = project.get("tool", {}).get("setuptools", {}).get("packages")
+    find = declared.get("find") if isinstance(declared, dict) else None
+    return find if isinstance(find, dict) else None
+
+
+def discovered_packages(
+    repo: Path, project: dict[str, Any]
+) -> tuple[dict[str, str], list[str]]:
+    find = package_find(project)
+    if find is None:
+        roots, include, exclude = list(LAYOUT_ROOTS), ["*"], []
+    else:
+        roots = as_list(find.get("where", ["."]))
+        include = as_list(find.get("include", ["*"]))
+        exclude = as_list(find.get("exclude", []))
+    roots = [PurePosixPath(root).as_posix() for root in roots]
+    found: dict[str, str] = {}
+    for root in roots:
+        for name in top_packages(repo, root):
+            if (
+                name.isidentifier()
+                and any(fnmatchcase(name, pattern) for pattern in include)
+                and not any(fnmatchcase(name, pattern) for pattern in exclude)
+            ):
+                found.setdefault(name, root)
+    return found, roots
+
+
+def script_root(repo: Path, roots: list[str], name: str) -> str | None:
+    files = [name + extension for extension in conventions.runtime_extensions("python")]
+    return next(
+        (
+            root
+            for root in roots
+            if (repo / root / name).is_dir()
+            or any((repo / root / file).is_file() for file in files)
+        ),
+        None,
+    )
+
+
+def fanout_settings(repo: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    try:
+        text = tree.read(repo, PYPROJECT)
+        project = modules.pyproject(PYPROJECT, text)
+        scripts = modules.project_scripts(PYPROJECT, text)
+    except (OSError, tree.SourceError) as error:
+        return None, [
+            f"checkers: cannot read {PYPROJECT} ({error}); set {FANOUT_KEYS} by hand"
+        ]
+    found, roots = discovered_packages(repo, project)
+    report: list[str] = []
+    for script, target in scripts:
+        name = target.partition(":")[0].strip().split(".")[0]
+        if name in found or not name.isidentifier():
+            continue
+        root = script_root(repo, roots, name)
+        if root is None:
+            report.append(
+                f"checkers: script {script} runs {name}, which no source root "
+                f"({', '.join(roots)}) holds"
+            )
+        else:
+            found[name] = root
+    if not found:
+        return None, [
+            *report,
+            f"checkers: {FANOUT_KEYS} not drafted; {PYPROJECT} declares no first-party "
+            f"package under {', '.join(roots)}; set them by hand",
+        ]
+    source_roots = [root for root in roots if root in found.values()]
+    packages_found = sorted(found)
+    return {
+        "source_roots": source_roots,
+        "fanout": {"root_packages": packages_found},
+    }, [
+        *report,
+        f"checkers: drafted checkers.python.source_roots {json.dumps(source_roots)} and "
+        f"checkers.python.fanout.root_packages {json.dumps(packages_found)} from "
+        f"{PYPROJECT}; check them",
+    ]
 
 
 def toml_value(value: object) -> str:
