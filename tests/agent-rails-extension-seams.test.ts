@@ -762,7 +762,7 @@ test("PR query contract: requests the PR URL", async () => {
 			return exec(command, args, options);
 		};
 		assert.equal(await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` }), undefined);
-		assert.equal(fields, "number,headRefOid,baseRefName,headRefName,state,statusCheckRollup,url");
+		assert.equal(fields, "number,headRefOid,baseRefName,headRefName,state,author,statusCheckRollup,url");
 	} finally { h.cleanup(); }
 });
 
@@ -1097,25 +1097,64 @@ test("gates.prove and gates.structureReview decide which proof a proof merge pol
 	} finally { h.cleanup(); }
 });
 
+// A NUC sync branch's history in the harness repository: origin/main and origin/nuc-config share a root,
+// sync merges main into nuc-config, and edited adds a commit of new code on top of the sync.
+async function syncHistory(root: string): Promise<{ sync: string; edited: string }> {
+	const git = async (...args: string[]) => (await execute("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root })).stdout.trim();
+	const commit = async (file: string, text: string) => {
+		writeFileSync(join(root, file), text);
+		await git("add", file);
+		await git("commit", "-qm", file);
+		return git("rev-parse", "HEAD");
+	};
+	await commit("shared.txt", "v1\n");
+	await git("checkout", "-qb", "nuc");
+	await git("update-ref", "refs/remotes/origin/nuc-config", await commit("nuc.txt", "nuc only\n"));
+	await git("checkout", "-qb", "upstream", "HEAD~1");
+	await git("update-ref", "refs/remotes/origin/main", await commit("shared.txt", "v2\n"));
+	await git("checkout", "-q", "nuc");
+	await git("merge", "-q", "--no-edit", "upstream");
+	const sync = await git("rev-parse", "HEAD");
+	return { sync, edited: await commit("shared.txt", "agent code\n") };
+}
+
 test("a config merge policy sets the method and whether proof is needed for its base and head prefix", async () => {
 	const h = harness();
 	try {
 		h.govern();
 		h.config({
 			ci: { enabled: true, runner: "github-actions", requiredContext: "test" },
-			mergePolicies: [{ base: "nuc-config", headPrefix: "agent/nuc-sync-", method: "merge", proof: false }],
+			mergePolicies: [
+				{ base: "nuc-config", headPrefix: "agent/nuc-sync-", method: "merge", proof: false },
+				{ base: "main", headPrefix: "dependabot/", method: "rebase", proof: false },
+			],
 		});
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3", base: "nuc-config", headRef: "agent/nuc-sync-2026-11-21" });
-		const sync = (flags: string) => h.call("bash", { command: `gh pr merge 3 ${flags} --match-head-commit ${ciHead}` });
-		assert.equal(await sync("--merge"), undefined, "the sync policy needs no prove() or structure_review() result");
-		assert.ok(reasonOf(await sync("--rebase")).includes("mergePolicies {base: nuc-config, headPrefix: agent/nuc-sync-} merges with --merge"));
-		assert.ok(reasonOf(await sync("--merge --admin")).includes("--admin bypasses"));
-		mockPrCi(h, [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }],
-			{ head: ciHead, selector: "3", base: "nuc-config", headRef: "agent/nuc-sync-2026-11-21" });
-		assert.ok(reasonOf(await sync("--merge")).includes('required CI context "test" is COMPLETED/FAILURE'), "a policy never waives CI");
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3", base: "nuc-config", headRef: "agent/feature" });
-		assert.ok(reasonOf(await sync("--merge")).includes("the default policy merges with --rebase"), "another head prefix gets the default");
-		assert.ok(reasonOf(await sync("--rebase")).includes("no prove() pass"));
+		const { sync: syncHead, edited } = await syncHistory(h.root);
+		const exec = h.api.exec.bind(h.api);
+		// origin is not a real remote here: the fetch succeeds against the local history.
+		h.api.exec = async (command, args, options) => command === "git" && args[0] === "fetch" ? { code: 0, killed: false, stdout: "", stderr: "" } : exec(command, args, options);
+		const syncPr = { selector: "3", base: "nuc-config", headRef: "agent/nuc-sync-2026-11-21" };
+		mockPrCi(h, greenCi, { ...syncPr, head: syncHead });
+		const merge = (flags: string, head = syncHead) => h.call("bash", { command: `gh pr merge 3 ${flags} --match-head-commit ${head}` });
+		assert.equal(await merge("--merge"), undefined, "a sync that brings only main's content needs no prove() or structure_review() result");
+		assert.ok(reasonOf(await merge("--rebase")).includes("mergePolicies {base: nuc-config, headPrefix: agent/nuc-sync-} merges with --merge"));
+		assert.ok(reasonOf(await merge("--merge --admin")).includes("--admin bypasses"));
+		mockPrCi(h, [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }], { ...syncPr, head: syncHead });
+		assert.ok(reasonOf(await merge("--merge")).includes('required CI context "test" is COMPLETED/FAILURE'), "a policy never waives CI");
+		mockPrCi(h, greenCi, { ...syncPr, head: edited });
+		const unproven = reasonOf(await merge("--merge", edited));
+		assert.ok(unproven.includes("no prove() pass") && unproven.includes("carries new code"), `new code on a sync branch needs proof: ${unproven}`);
+		const bot = { login: "app/dependabot", is_bot: true };
+		const update = { selector: "3", base: "main", headRef: "dependabot/npm/zod-4", head: ciHead, author: bot };
+		mockPrCi(h, greenCi, { ...update, commits: [{ login: "dependabot[bot]", verified: true }] });
+		assert.equal(await merge("--rebase", ciHead), undefined, "a bot's own verified commits need no proof");
+		mockPrCi(h, greenCi, { ...update, commits: [{ login: "dependabot[bot]", verified: true }, { login: "owner", verified: false }] });
+		assert.ok(reasonOf(await merge("--rebase", ciHead)).includes("no prove() pass"), "an agent commit on a bot's branch needs proof");
+		mockPrCi(h, greenCi, { ...update, author: { login: "owner", is_bot: false } });
+		assert.ok(reasonOf(await merge("--rebase", ciHead)).includes("no prove() pass"), "an agent branch named like a bot's needs proof");
+		mockPrCi(h, greenCi, { ...syncPr, headRef: "agent/feature", head: syncHead });
+		assert.ok(reasonOf(await merge("--merge")).includes("the default policy merges with --rebase"), "another head prefix gets the default");
+		assert.ok(reasonOf(await merge("--rebase")).includes("no prove() pass"));
 	} finally { h.cleanup(); }
 });
 

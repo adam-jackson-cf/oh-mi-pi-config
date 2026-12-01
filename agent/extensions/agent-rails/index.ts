@@ -18,7 +18,7 @@ import {
 } from "./lib/rails-runtime.ts";
 import {
 	PUBLISHES, adminMergeReason, autonomyReason, commitHookReason, configWriteReason, hookBypassReason, mergeMethodReason, mergePolicyFor,
-	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, routeReason, worktreeReason, type AutonomyApprovals, type DefaultBranches,
+	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, routeReason, worktreeReason, type AppliedPolicy, type AutonomyApprovals, type DefaultBranches,
 } from "./lib/guards.ts";
 import {
 	Approvals, defaultReviewsPath, ompJudge, registryDecide, scopeInputSchema, sessionRails, type JudgeTransport, type ObligationSource,
@@ -37,6 +37,7 @@ const prCiSchema = z.object({
 	baseRefName: z.string().min(1),
 	headRefName: z.string().min(1),
 	state: z.string().min(1),
+	author: z.object({ login: z.string(), is_bot: z.boolean() }),
 	url: z.string().regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/),
 	statusCheckRollup: z.array(z.union([
 		z.object({ __typename: z.literal("CheckRun"), name: z.string(), status: z.string(), conclusion: z.union([z.string(), z.literal(null)]) })
@@ -303,7 +304,8 @@ async function structureResultReason(pi: ExecApi, cwd: string, head: string, evi
 	return structureBlock(result, head);
 }
 type PrCi = { reason: Refusal } | {
-	number: number; head: string; repository: string; base: string; headRef: string; state: string; config: AgentRailsConfig | undefined; ciReason: Refusal | undefined;
+	number: number; head: string; repository: string; base: string; headRef: string; state: string; author: { login: string; is_bot: boolean };
+	config: AgentRailsConfig | undefined; ciReason: Refusal | undefined;
 };
 // The turn-end status of the agent's PR: open is unmet while agents may merge; pending or failing CI
 // and an unreadable PR are unmet with their reason, so the turn waits for CI instead of settling.
@@ -327,14 +329,56 @@ async function proofReason(pi: ExecApi, at: MergeAt, proofs: Proofs): Promise<Re
 	if (prove || !proofs.structure) return prove;
 	return structureResultReason(pi, at.cwd, at.head, at.evidence);
 }
+// A merge policy without proof matches by branch prefix only, so it holds only for a pull request that
+// carries no new code: a sync whose every changed path already has the default branch's content, or a
+// bot's pull request whose every commit the bot authored with a signature GitHub verified. Any other
+// pull request on that prefix needs proof. Returns why proof is needed, or undefined when it is not.
+async function proofFreeWhy(pi: ExecApi, cwd: string, pr: PrState): Promise<string | undefined> {
+	if (pr.author.is_bot && await botCommitsOnly(pi, cwd, pr)) return undefined;
+	const defaultBranch = pr.config?.repo.defaultBranch;
+	return defaultBranch ? syncOnlyWhy(pi, cwd, pr, defaultBranch) : "the config names no default branch";
+}
+// Whether every path the PR changes against its base already has the default branch's content.
+async function syncOnlyWhy(pi: ExecApi, cwd: string, pr: PrState, defaultBranch: string): Promise<string | undefined> {
+	const git = async (args: string[]) => {
+		const result = await pi.exec("git", args, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
+		return { ok: result.code === 0 && !result.killed, ...result };
+	};
+	const fetched = await git(["fetch", "-q", "--no-tags", "origin", pr.head, `refs/heads/${pr.base}`, `refs/heads/${defaultBranch}`]);
+	if (!fetched.ok) return `git fetch of ${pr.head} failed: ${fetched.stderr.trim()}`;
+	const changed = await git(["diff", "--name-only", "-z", `origin/${pr.base}...${pr.head}`]);
+	if (!changed.ok) return `git diff origin/${pr.base}...${pr.head} failed: ${changed.stderr.trim()}`;
+	const changedPaths = changed.stdout.split("\0").filter(Boolean);
+	if (!changedPaths.length) return undefined;
+	const same = await git(["diff", "--quiet", `origin/${defaultBranch}`, pr.head, "--", ...changedPaths.map(path => `:(literal)${path}`)]);
+	return same.ok ? undefined : `it changes files to content that is not on ${defaultBranch}, so it carries new code`;
+}
+// Every commit of a bot's pull request is authored by that bot and carries a signature GitHub verified,
+// so no agent commit rides on a bot's branch.
+async function botCommitsOnly(pi: ExecApi, cwd: string, pr: PrState): Promise<boolean> {
+	const bot = `${pr.author.login.replace(/^app\//, "")}[bot]`;
+	const result = await pi.exec("gh", ["api", `repos/${pr.repository}/pulls/${pr.number}/commits`, "--paginate",
+		"--jq", ".[] | [.author.login // \"\", .commit.verification.verified] | @tsv"], { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
+	if (result.code !== 0 || result.killed) return false;
+	const rows = result.stdout.trim().split("\n").filter(Boolean);
+	return rows.length > 0 && rows.every(row => row === `${bot}\ttrue`);
+}
+// A merge of the current head under its policy's proof: a proof-free policy whose PR carries new code
+// needs proof, and its refusal says why.
+async function policyProofReason(pi: ExecApi, at: MergeAt, pr: PrState, policy: AppliedPolicy): Promise<Refusal | undefined> {
+	const why = policy.proof ? undefined : await proofFreeWhy(pi, at.cwd, pr);
+	const refusal = await proofReason(pi, at, proofsFor(policy.proof || why !== undefined, pr.config?.gates));
+	if (refusal && why) return { ...refusal, reason: `${refusal.reason} ${policy.source} merges without proof only a PR with no new code; this one needs proof: ${why}.` };
+	return refusal ?? pr.ciReason;
+}
 // The merge policy for the PR's base and head decides the method and whether proof is needed.
 async function policyMergeReason(pi: ExecApi, args: string[], at: MergeAt, pr: PrState): Promise<Refusal | undefined> {
 	const policy = mergePolicyFor(pr.config?.mergePolicies ?? [], pr.base, pr.headRef);
 	const method = mergeMethodReason(args, policy);
 	if (method) return method;
-	const proofs = proofsFor(policy.proof, pr.config?.gates);
-	if (pr.head !== at.head) return refuse("merge-head-stale", `Agent rails: PR head is ${pr.head}, not ${at.head}; ${proofs.prove ? "prove() the current head" : "merge the current head"}`);
-	return (await proofReason(pi, at, proofs)) ?? pr.ciReason;
+	if (pr.head === at.head) return policyProofReason(pi, at, pr, policy);
+	const next = proofsFor(policy.proof, pr.config?.gates).prove ? "prove() the current head" : "merge the current head";
+	return refuse("merge-head-stale", `Agent rails: PR head is ${pr.head}, not ${at.head}; ${next}`);
 }
 async function foreignRepository(pi: ExecApi, root: string, selector: string | undefined, repository: string): Promise<boolean> {
 	if (!selector || !/^https?:[/]{2}/i.test(selector)) return false;
@@ -682,7 +726,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (!cwd) throw new Error("cannot resolve PR action cwd");
 		const root = await repoRoot(cwd);
 		if (!root) throw new Error("PR checks require a validated local Git repository");
-		const result = await pi.exec("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,headRefOid,baseRefName,headRefName,state,statusCheckRollup,url"],
+		const result = await pi.exec("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,headRefOid,baseRefName,headRefName,state,author,statusCheckRollup,url"],
 			{ cwd, timeout: SUBPROCESS_TIMEOUT_MS });
 		if (result.code !== 0 || result.killed) return {
 			reason: refuse("merge-pr-unreadable", `Agent rails: cannot read PR head/CI via gh: ${result.stderr.trim()}; authenticate the GitHub account that owns this repository (gh auth switch) and retry.`,
@@ -695,7 +739,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		}
 		const config = await publishConfig(pi, root);
 		return {
-			...identity, number: pr.number, base: pr.baseRefName, headRef: pr.headRefName, state: pr.state, config,
+			...identity, number: pr.number, base: pr.baseRefName, headRef: pr.headRefName, state: pr.state, author: pr.author, config,
 			ciReason: ciReason(pr.statusCheckRollup, config?.ci, identity),
 		};
 	}
