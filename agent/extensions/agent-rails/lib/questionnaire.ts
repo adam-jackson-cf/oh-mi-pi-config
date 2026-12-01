@@ -8,14 +8,12 @@ export type QaUi = Pick<ExtensionUIContext, "select" | "formDialog">;
 /** The sections the Q&A writes. */
 export type QaSections = { autonomy: Autonomy; ci: Ci; gates: Omit<Gates, "audit"> };
 export type RuleOption = { id: string; summary: string };
-/** A code-check rule no language pack of the repository can carry, with the engine's reason. */
 export type ExcludedRule = { id: string; reason: string };
 /** A CI context seen on the default branch: a GitHub check run or a commit status. */
 export type CiContext = { name: string; source: "check-run" | "status" };
 /** What the Q&A reads besides the owner. */
 export type QaEnv = {
 	branch: string; contexts: CiContext[];
-	/** The code-check rules the repository's language packs carry, offered for review, and those they cannot, never asked. */
 	rules: RuleOption[]; notApplicable: ExcludedRule[];
 	/** The answers to prefill: the config's, or the last answers the engine refused. */
 	current: QaSections | undefined;
@@ -72,7 +70,6 @@ function autonomyChoices(env: QaEnv): { value: Preset | "current"; name: string;
 
 const familyOf = (id: string) => id.includes(".") ? `${id.split(".")[0]}.*` : `${id.replace(/\d+$/, "")}*`;
 
-/** Not-applicable rules grouped by reason, each group named by its rule IDs or, for several, their families. */
 function excludedFamilies(excluded: ExcludedRule[]): string[] {
 	const groups = new Map<string, string[]>();
 	for (const rule of excluded) groups.set(rule.reason, [...groups.get(rule.reason) ?? [], rule.id]);

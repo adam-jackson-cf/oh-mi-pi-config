@@ -177,7 +177,6 @@ async function recordAll(s: Surface): Promise<void> {
 	}
 }
 
-/** A repository with no language pack reviews only pack-neutral rules; the form names the rest with their reasons. */
 function assertNoPackRulesAsked(s: Surface, form: string): void {
 	const reviewed = s.asked.find(entry => entry.title.startsWith("Code-check rules"))?.options ?? [];
 	assert.ok(reviewed.includes("CODE.no-comments: on"), reviewed.join("\n"));
