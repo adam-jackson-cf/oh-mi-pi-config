@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import io
+import re
 import tarfile
 import tempfile
+from collections import Counter, defaultdict
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,8 +12,10 @@ from typing import Any
 
 from guardrails.commands.check.integrity import commit_findings
 from guardrails.context.changes import (
+    Change,
     DiffError,
     changed_files,
+    line_changes,
     range_finding,
     staged_range,
 )
@@ -37,7 +41,7 @@ FULL_SCAN = "--all"
 # Rules whose finding can land on a file the change did not touch, such as a map whose link the change
 # broke. Outside the diff they report only what the change introduced: findings new since the base.
 CROSS_FILE_RULES = ("SURFACE.journeys", "SURFACE.feature-map", "FANOUT.")
-CROSS_FILE_STEPS = ("surface-lint", "python-fanout")
+LINE = re.compile(r"\bline (\d+)\b")
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 DELETED = "D"
 STAGED_DIFFS = {
@@ -191,14 +195,6 @@ def run_step(
     return run_modules(modules, repo, config, argv)
 
 
-def staged_paths(repo: Path) -> set[str]:
-    return {
-        change.path
-        for change in changed_files(repo, staged_range(repo))
-        if change.status != DELETED
-    }
-
-
 def _git(repo: Path, *args: str) -> bytes:
     result = run_bytes(["git", "-C", str(repo), *args], check=False)
     if result.returncode:
@@ -219,53 +215,95 @@ def base_checkout(repo: Path, commit: str) -> Generator[Path, None, None]:
         yield root
 
 
-def finding_key(finding: Finding) -> tuple[str, str, str]:
-    return finding.rule_id, finding.path, finding.message
+Key = tuple[str, str, str]
+
+
+def finding_key(finding: Finding, path: str) -> Key:
+    return finding.rule_id, path, LINE.sub("line", finding.message)
+
+
+def finding_line(finding: Finding) -> int | None:
+    found = LINE.search(finding.message)
+    return int(found[1]) if found else None
 
 
 def base_findings(
-    repo: Path, config: dict[str, Any], base: str
-) -> set[tuple[str, str, str]]:
+    repo: Path, config: dict[str, Any], base: str, steps: list[str]
+) -> Counter[Key]:
     if base == EMPTY_TREE:
-        return set()
+        return Counter()
     with base_checkout(repo, base) as root:
         found = [
             finding
-            for step in CROSS_FILE_STEPS
+            for step in steps
             for finding in run_step(root, config, step, full_scan=False)
         ]
-    return {finding_key(f) for f in outside_exclusions(found, config)}
+    return Counter(finding_key(f, f.path) for f in outside_exclusions(found, config))
+
+
+def introduced(
+    judged: list[Finding],
+    existing: Counter[Key],
+    staged: dict[str, Change],
+    written: dict[str, set[int]],
+) -> list[Finding]:
+    groups: dict[Key, list[int]] = defaultdict(list)
+    for index, finding in enumerate(judged):
+        change = staged.get(finding.path)
+        origin = (change.old_path or change.path) if change else finding.path
+        groups[finding_key(finding, origin)].append(index)
+    kept: set[int] = set()
+    for key, members in groups.items():
+        fresh = [
+            index
+            for index in members
+            if finding_line(judged[index]) in written.get(judged[index].path, set())
+        ]
+        rest = [index for index in members if index not in fresh]
+        spare = max(0, len(members) - existing[key] - len(fresh))
+        kept.update(fresh + rest[:spare])
+    return [finding for index, finding in enumerate(judged) if index in kept]
 
 
 def in_staged_diff(
-    repo: Path, config: dict[str, Any], findings: list[Finding]
+    repo: Path, config: dict[str, Any], findings: list[Finding], steps: list[str]
 ) -> list[Finding]:
-    """Findings on files the diff touches, findings on no repo file, and the cross-file findings
-    the change introduced elsewhere."""
+    """Findings on no repo file, and the findings the change introduced: on the files it
+    touches, those new since the base or on lines it wrote; elsewhere, the cross-file findings
+    new since the base."""
     try:
         diff = staged_range(repo)
-        staged = staged_paths(repo)
+        staged = {
+            change.path: change
+            for change in changed_files(repo, diff)
+            if change.status != DELETED
+        }
         files = set(repo_paths(repo))
-        elsewhere = [
+        judged = [
             f
             for f in findings
             if f.path in files
-            and f.path not in staged
-            and f.rule_id.startswith(CROSS_FILE_RULES)
+            and (f.path in staged or f.rule_id.startswith(CROSS_FILE_RULES))
         ]
-        existing = base_findings(repo, config, diff.base) if elsewhere else set()
+        existing = (
+            base_findings(repo, config, diff.base, steps) if judged else Counter()
+        )
+        written = {
+            path: {
+                number
+                for number, _ in line_changes(repo, diff, *staged[path].paths).added
+            }
+            for path in {f.path for f in judged if f.path in staged}
+        }
     except (DiffError, InventoryError, OSError, tarfile.TarError) as error:
         return [
             Finding(
                 RULE, "guardrails check", str(error), "run check inside a git checkout"
             )
         ]
-    introduced = [f for f in elsewhere if finding_key(f) not in existing]
-    return [
-        finding
-        for finding in findings
-        if finding.path not in files or finding.path in staged
-    ] + introduced
+    return [f for f in findings if f.path not in files] + introduced(
+        judged, existing, staged, written
+    )
 
 
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
@@ -290,5 +328,5 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
         findings.extend(run_step(repo, config, step, full_scan))
     findings = outside_exclusions(findings, config)
     if not full_scan:
-        findings = in_staged_diff(repo, config, findings)
+        findings = in_staged_diff(repo, config, findings, steps)
     return integrity_findings + findings

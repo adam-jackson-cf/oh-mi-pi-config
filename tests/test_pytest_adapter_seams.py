@@ -29,6 +29,7 @@ from test_pytest_adapter import (
 from guardrails.commands.adapters import pytest as adapter
 from guardrails.commands.adapters.pytest.dialect import DIALECT
 from guardrails.commands.adapters.pytest.invocation import tier_arguments
+from guardrails.commands.check import whole_repo
 from guardrails.commands.test_evidence import propagation
 from guardrails.test_report.collect_list import read_ids
 from guardrails.test_report.junit import parse_report
@@ -221,6 +222,47 @@ def shop_repository(root: Path, test_source: str = SHOP_TEST) -> Path:
         "fixture",
     )
     return repo
+
+
+SELF_MOCKING_TEST = """\
+from unittest import mock
+
+import pytest
+from shop.core import price
+
+
+@pytest.mark.fast
+def test_price_doubles():
+    with mock.patch("shop.core.price"):
+        assert price(3)
+"""
+
+
+class CommitScopeTests(unittest.TestCase):
+    def test_commit_check_reports_only_the_self_mocks_a_staged_test_adds(
+        self,
+    ) -> None:
+        added = (
+            "\n\n@pytest.mark.fast\ndef test_price_of_zero():\n"
+            '    with mock.patch("shop.core.price"):\n        assert price(0) == 0\n'
+        )
+        repo_config = {
+            **SHOP_REPO_CONFIG,
+            "checkers": {"check": {"run": ["adapter lint"]}},
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = shop_repository(Path(scratch), SELF_MOCKING_TEST)
+            target = repo / "tests/test_shop.py"
+            target.write_text("import os\n" + SELF_MOCKING_TEST)
+            git(repo, "add", ".")
+            untouched = whole_repo.run(repo, repo_config, [])
+            target.write_text("import os\n" + SELF_MOCKING_TEST + added)
+            git(repo, "add", ".")
+            found = whole_repo.run(repo, repo_config, [])
+        assert untouched == []
+        assert [(item.rule_id, item.message.split(":")[0]) for item in found] == [
+            ("TEST.no-self-mocking", "line 16")
+        ]
 
 
 class ExtraTests(unittest.TestCase):

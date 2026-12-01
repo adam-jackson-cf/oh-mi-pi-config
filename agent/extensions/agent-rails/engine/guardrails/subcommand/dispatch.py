@@ -25,9 +25,10 @@ class Subcommand:
 SUBCOMMANDS: dict[str, Subcommand] = {
     "check": Subcommand(
         ("guardrails.commands.check.whole_repo",),
-        "the harness commit checks over the staged diff: the steps judge every added, "
-        "modified or renamed file whole, then CODE.* and the TEST diff rules (any finding "
-        "blocks); --all scans the whole repository on the owner's request",
+        "the harness commit checks over the staged diff: the steps report what the change "
+        "introduced, findings new since the base or on lines it wrote, then CODE.* and the "
+        "TEST diff rules (any finding blocks); --all scans the whole repository on the "
+        "owner's request",
     ),
     "init": Subcommand(
         ("guardrails.commands.init.command",),

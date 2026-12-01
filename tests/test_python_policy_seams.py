@@ -168,7 +168,7 @@ class PythonNameScopeTests(unittest.TestCase):
             found = self.repo.run("quality", *argv)
             assert {item.rule_id for item in found} & self.name_rules == self.name_rules
 
-    def test_commit_check_judges_staged_files_whole_and_all_reports_untouched_files(
+    def test_commit_check_reports_what_staged_files_introduce_and_all_reports_every_file(
         self,
     ) -> None:
         contract = (
@@ -182,11 +182,19 @@ class PythonNameScopeTests(unittest.TestCase):
         self.write("src/shop/contracts.py", contract)
         self.write("src/shop/receipt.py", contract)
         self.commit()
-        self.write("src/shop/receipt.py", contract + "\nVALUE = 2\n")
+        self.write("src/shop/receipt.py", "VALUE = 2\n\n" + contract)
         self.git("add", "src/shop/receipt.py")
-        staged = rules_at(self.check())
-        assert ("PYQ230", "src/shop/receipt.py") in staged
-        assert ("PYQ230", "src/shop/contracts.py") not in staged
+        assert self.check() == []
+        added = "\ndef tax(rater: Callable[[int], int]) -> int:\n    return rater(1)\n"
+        self.write("src/shop/receipt.py", "VALUE = 2\n\n" + contract + added)
+        self.git("add", "src/shop/receipt.py")
+        assert [(item.rule_id, item.path, item.message) for item in self.check()] == [
+            (
+                "PYQ230",
+                "src/shop/receipt.py",
+                "line 9: collaborator 'tax.rater' uses an inline Callable",
+            )
+        ]
         full = rules_at(self.check("--all"))
         assert {
             ("PYQ230", "src/shop/receipt.py"),
