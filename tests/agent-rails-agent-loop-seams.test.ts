@@ -132,7 +132,7 @@ async function agentRun(governed: boolean, turns: ScriptedCall[][]): Promise<Run
 		mkdirSync(join(home, ".omp/agent/extensions"), { recursive: true });
 		mkdirSync(stubs);
 		deployExtension(home, model.port ?? 0);
-		const view = JSON.stringify({ number: 1, headRefOid: head, baseRefName: "main", headRefName: "agent/unit", state: "OPEN", statusCheckRollup: [], url: "https://github.com/owner/repo/pull/1" });
+		const view = JSON.stringify({ number: 1, headRefOid: head, baseRefName: "main", headRefName: "agent/unit", state: "OPEN", author: { login: "owner", is_bot: false }, statusCheckRollup: [], url: "https://github.com/owner/repo/pull/1" });
 		writeFileSync(join(stubs, "gh"), `#!/bin/sh\necho "$@" >> '${ghLog}'\n[ "$1 $2" = "pr view" ] && echo '${view}' && exit 0\nexit 1\n`, { mode: 0o755 });
 		const env = {
 			PATH: `${stubs}:${process.env["PATH"] ?? ""}`, HOME: home, TMPDIR: scratch,

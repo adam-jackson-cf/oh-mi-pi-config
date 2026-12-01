@@ -94,7 +94,9 @@ config is the policy authority: when `ci.enabled` is true,
 `ci.requiredContext` must be `SUCCESS` on the exact head as a commit status or
 check run, whoever posts it, with no failing or pending entry of that name. The config's
 `mergePolicies` choose the merge method and whether proof is needed per base and head prefix;
-rails refuse `--admin`.
+a policy without proof holds only for a PR with no new code: every changed path already has the
+default branch's content (a sync), or a bot authored every commit with a signature GitHub verified
+(Dependabot). Any other PR on that prefix needs proof. Rails refuse `--admin`.
 
 Session rails:
 

@@ -415,13 +415,24 @@ type PrCiHarness = {
 	};
 };
 
-type PrView = { head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[] };
+type PrView = {
+	head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[];
+	author?: { login: string; is_bot: boolean };
+	/** The PR's commits as `gh api …/pulls/<n>/commits` reports them: author login and whether GitHub verified the signature. */
+	commits?: { login: string; verified: boolean }[];
+};
 // The base branch's tip a PR view reports.
 const ciBase = "b".repeat(40);
 // A PR whose description has the request and evidence sections the completion pre-checks read.
 const prBody = "## Summary\n\nFixes the answer.\n\n## Evidence\n\n- `bun test` passed on the head.";
 const prFiles = [{ path: "existing.ts", additions: 1, deletions: 0, changeType: "MODIFIED" }];
 
+const ownerAuthor = { login: "owner", is_bot: false };
+// `gh api …/pulls/<n>/commits` with the jq the rails pass: one `<login>\t<verified>` row per commit; undefined for other gh calls.
+function commitsReply(args: string[], view: PrView) {
+	if (args[0] !== "api" || !/\/pulls\/\d+\/commits$/.test(args[1] ?? "")) return undefined;
+	return { code: 0, killed: false, stdout: (view.commits ?? []).map(commit => `${commit.login}\t${commit.verified}\n`).join(""), stderr: "" };
+}
 function mockPrCi(h: PrCiHarness, rollup: object[], view: PrView = {}) {
 	const { head = ciHead, baseHead = ciBase, selector, failure, url = "https://github.com/owner/repo/pull/3", base = "main", headRef = "agent/test", state = "OPEN",
 		body = prBody, files = prFiles } = view;
@@ -429,6 +440,8 @@ function mockPrCi(h: PrCiHarness, rollup: object[], view: PrView = {}) {
 	h.api.exec = async (command, args, options) => {
 		if (command !== "gh") return exec(command, args, options);
 		if (args[0] === "repo") return { code: 0, killed: false, stdout: JSON.stringify({ name: "repo", description: "a fixture repository" }), stderr: "" };
+		const commits = commitsReply(args, view);
+		if (commits) return commits;
 		assert.equal(options.cwd, h.root);
 		assert.equal(options.timeout, 20000);
 		assert.deepEqual(args.slice(0, -1), ["pr", "view", ...(selector ? [selector] : []), "--json"]);
@@ -438,7 +451,7 @@ function mockPrCi(h: PrCiHarness, rollup: object[], view: PrView = {}) {
 			? { code: 1, killed: false, stdout: "", stderr: failure }
 			: { code: 0, killed: false, stdout: JSON.stringify({
 				number: 3, title: "Fix the answer", body, commits: [{ messageHeadline: "fix: the answer" }], files,
-				headRefOid: head, baseRefOid: baseHead, baseRefName: base, headRefName: headRef, state, statusCheckRollup: rollup, url,
+				headRefOid: head, baseRefOid: baseHead, baseRefName: base, headRefName: headRef, state, author: view.author ?? ownerAuthor, statusCheckRollup: rollup, url,
 			}), stderr: "" };
 	};
 }
