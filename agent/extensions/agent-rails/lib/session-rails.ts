@@ -57,6 +57,7 @@ const branchEntrySchema = z.object({ type: z.literal("message"), message: z.obje
 	content: z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().optional(), id: z.string().optional(), name: z.string().optional(), arguments: z.unknown().optional() }))]).optional(),
 	toolCallId: z.string().optional(), isError: z.boolean().optional(),
 }) });
+const continuationSchema = z.object({ type: z.literal("custom_message"), customType: z.literal("session-stop-continuation"), content: z.string() });
 const toolArgumentsSchema = z.object({ command: z.string().optional(), cwd: z.string().optional(), rollout: z.literal(true).optional() }).catch({});
 type BranchMessage = z.infer<typeof branchEntrySchema>["message"];
 type ReplayCall = { name: string; input: z.infer<typeof toolArgumentsSchema> };
@@ -342,6 +343,8 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		for (const entry of ctx.sessionManager.getBranch()) {
 			const parsed = branchEntrySchema.safeParse(entry);
 			if (parsed.success) await replayMessage(parsed.data.message, calls, ctx, session);
+			const continuation = continuationSchema.safeParse(entry);
+			if (continuation.success) session.book.restore(continuation.data.content);
 		}
 	}
 

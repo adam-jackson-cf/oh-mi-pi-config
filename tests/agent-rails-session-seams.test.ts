@@ -47,6 +47,24 @@ describe("end-of-turn obligations", () => {
 		} finally { h.cleanup(); }
 	});
 
+	test("a restarted session keeps the follow-ups its transcript already sent", async () => {
+		const h = harness();
+		try {
+			h.govern();
+			mockPrCi(h, greenCi, { selector: "agent/test" });
+			h.branch.push(toolCallEntry("c1", "bash", { command: "gh pr create --fill" }), toolResultEntry("c1"));
+			await h.emit("session_start");
+			for (let turn = 1; turn < MAX_FOLLOW_UPS; turn++) {
+				const reason = reasonOf(await h.emit("session_stop"));
+				assert.ok(reason.includes("[pr:agent/test]"), reason);
+				h.branch.push({ type: "custom_message", customType: "session-stop-continuation", content: reason, display: false });
+			}
+			await h.emit("session_start");
+			assert.ok(reasonOf(await h.emit("session_stop")).includes("[pr:agent/test]"), "the restart leaves one follow-up of the cap");
+			assert.equal(await h.emit("session_stop"), undefined, "the cap counts follow-ups sent before the restart");
+		} finally { h.cleanup(); }
+	});
+
 	test("the PR obligation waits on pending CI, ends at merge and never applies when agents may not merge", async () => {
 		const h = harness();
 		try {
@@ -468,12 +486,17 @@ describe("review on restart", () => {
 			git("add", "."); git("commit", "-qm", "other");
 			assert.equal(await extensionRevision(exec, root, extension), from, "paths outside the extension do not move the revision");
 			writeFileSync(join(extension, "index.ts"), "export const x = 1;\n");
+			mkdirSync(join(extension, "lib"));
+			for (let file = 0; file < 30; file++) writeFileSync(join(extension, "lib", `part${file}.ts`), `export const part = ${file};\n`);
+			writeFileSync(join(extension, "rails.yml"), "gitCommand: x\n");
 			git("add", "."); git("commit", "-qm", "two");
 			const to = await extensionRevision(exec, root, extension);
 			assert.match(to, /^git:[0-9a-f]{40}$/);
 			assert.notEqual(to, from);
-			const diff = await extensionDiff(exec, root, extension, { from, to });
-			assert.ok(diff?.includes("agent/extensions/agent-rails/index.ts") && !diff.includes("other.md"), String(diff));
+			const diff = await extensionDiff(exec, root, extension, { from, to }) ?? "";
+			assert.ok(diff.includes("agent/extensions/agent-rails/rails.yml") && !diff.includes("other.md"), diff);
+			assert.ok(!diff.includes("part1.ts") && !diff.includes("index.ts"), `only paths that change setup are listed: ${diff}`);
+			assert.ok(diff.includes("31 other files changed"), `the rest is one count: ${diff}`);
 			assert.equal(await extensionDiff(exec, root, extension, { from: "sha256:x", to }), undefined);
 		} finally { rmSync(root, { recursive: true, force: true }); }
 	});

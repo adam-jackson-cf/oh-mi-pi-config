@@ -47,13 +47,25 @@ export async function extensionRevision(pi: ExecApi, configRoot: string, extensi
 }
 
 /** The extension-path diff between two git revisions, when both are git revisions. */
+const SETUP_PATHS = [
+	"rails.yml", "lib/repo-config.ts", "lib/onboarding.ts", "lib/questionnaire.ts", "lib/merge-settings.ts", "lib/judgment-settings.ts",
+	"lib/settings-commands.ts", "engine/data/config-template.json", "engine/data/guardrail-rules.json",
+	"engine/guardrails/context/config", "engine/guardrails/commands/init",
+];
 export async function extensionDiff(pi: ExecApi, configRoot: string, extensionDir: string, range: { from: string; to: string }): Promise<string | undefined> {
 	const [from, to] = [range.from, range.to].map(revision => revision.startsWith("git:") ? revision.slice(4) : undefined);
 	if (!from || !to) return undefined;
 	const top = await gitText(pi, configRoot, ["rev-parse", "--show-toplevel"]);
 	if (top === undefined) return undefined;
 	const path = relative(top, extensionDir);
-	return gitText(pi, top, ["diff", "--stat", from, to, "--", path]);
+	const setup = SETUP_PATHS.map(item => join(path, item));
+	const [listed, names] = await Promise.all([
+		gitText(pi, top, ["diff", "--stat", from, to, "--", ...setup]),
+		gitText(pi, top, ["diff", "--name-only", from, to, "--", path, ...setup.map(item => `:(exclude)${item}`)]),
+	]);
+	if (listed === undefined || names === undefined) return undefined;
+	const others = names.split("\n").filter(Boolean).length;
+	return [listed.trim(), others ? `${others} other files changed (no config schema, rails, commit check or onboarding change)` : ""].filter(Boolean).join("\n");
 }
 
 export async function storedRevision(path: string, slug: string): Promise<string | undefined> {
