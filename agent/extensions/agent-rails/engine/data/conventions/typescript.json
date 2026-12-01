@@ -112,6 +112,8 @@
       "support_dir": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping",
       "beside_code": "https://jestjs.io/docs/configuration#testmatch-arraystring"
     },
+    "placeholder_bodies": "https://www.typescriptlang.org/docs/handbook/declaration-files/introduction.html",
+    "product_mocks": "https://jestjs.io/docs/jest-object#mock-modules",
     "comment_syntax": {
       "//": "https://tc39.es/ecma262/#sec-comments",
       "/*": "https://tc39.es/ecma262/#sec-comments"
@@ -227,6 +229,35 @@
   "comment_syntax": {
     "line": ["//"],
     "block": [["/*", "*/"]]
+  },
+  "placeholder_bodies": {
+    "phrases": [
+      "todo",
+      "tbd",
+      "not implemented",
+      "not yet implemented",
+      "unimplemented",
+      "implement me"
+    ],
+    "error_suffix": "Error",
+    "exempt_files": ["*.d.ts", "*.d.mts", "*.d.cts"]
+  },
+  "product_mocks": {
+    "libraries": [
+      "sinon",
+      "jest-mock",
+      "ts-mockito",
+      "testdouble",
+      "mock-require",
+      "proxyquire"
+    ],
+    "calls": [
+      "jest.mock",
+      "jest.doMock",
+      "jest.unstable_mockModule",
+      "vi.mock",
+      "vi.doMock"
+    ]
   },
   "entry_points": { "files": [], "source": null }
 }

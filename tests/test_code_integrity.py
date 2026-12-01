@@ -15,6 +15,166 @@ from guardrails.foundation.findings import Finding
 
 pytestmark = pytest.mark.seam
 
+TYPESCRIPT_PLACEHOLDERS = """export function charge(amount: number): number {
+  throw new Error("not implemented");
+}
+
+export class Ledger {
+  post(entry: string): void {
+    throw new Error("TODO: post entries");
+  }
+}
+
+export const refund = (amount: number): number => {
+  throw Error("TBD");
+};
+
+export const audit = function (): void {
+  throw new NotImplementedError(`Not yet implemented`);
+};
+
+export const handlers = {
+  settle(): void {
+    throw new errors.UnimplementedError("unimplemented");
+  },
+};
+"""
+TYPESCRIPT_IMPLEMENTED = """export function guard(ok: boolean): void {
+  if (!ok) {
+    throw new Error("not implemented");
+  }
+}
+
+export function reject(): never {
+  throw new Error("refunds are closed");
+}
+
+export function report(): never {
+  console.warn("todo list is empty");
+  throw new Error("TODO");
+}
+
+export function rethrow(reason: string): never {
+  throw new Error(reason);
+}
+
+export const label = (): string => "not implemented";
+
+export function fail(): never {
+  throw "not implemented";
+}
+"""
+TYPESCRIPT_DECLARATIONS = """export abstract class Gateway {
+  abstract charge(amount: number): number;
+}
+
+export function charge(amount: number): number;
+export function charge(amount: string): number;
+export function charge(amount: number | string): number {
+  return Number(amount);
+}
+"""
+GO_PLACEHOLDERS = """package shop
+
+import "errors"
+
+func Charge() error {
+	panic("not implemented")
+}
+
+func Refund() error {
+	return errors.New("refunds are closed")
+}
+
+func Guard(ok bool) {
+	if !ok {
+		panic("invariant broken")
+	}
+}
+
+var Later = func() {
+	panic(`TODO`)
+}
+
+func Assembly()
+"""
+SHELL_PLACEHOLDERS = """#!/usr/bin/env bash
+publish() { :; }
+
+tag_release() {
+	echo "TODO: tag the release"
+	exit 1
+}
+
+function notes {
+	printf 'not implemented\\n'
+}
+
+deploy()
+{
+	echo "TODO: deploy"
+}
+"""
+SHELL_IMPLEMENTED = """#!/usr/bin/env bash
+publish() {
+	git push origin "$1"
+}
+
+tag_release() {
+	if [ -z "$1" ]; then
+		echo "a release tag is required"
+		exit 1
+	fi
+	git tag "$1"
+}
+
+noop_hook() {
+	true
+	git status --short
+}
+
+notify() {
+	echo "todo }"
+	git log -1 --format='{%h}'
+}
+"""
+TYPESCRIPT_MOCKS = """import sinon from "sinon";
+import { mock } from "ts-mockito";
+import td = require("testdouble");
+import { createStub } from "sinon/lib/sinon/stub";
+export { fn } from "jest-mock";
+
+const proxyquire = require("proxyquire");
+const mockRequire = await import("mock-require");
+
+jest.mock("./db");
+jest.doMock("./cache");
+jest.unstable_mockModule("./queue", () => ({}));
+vi.mock("./mailer");
+vi.doMock("./clock");
+"""
+TYPESCRIPT_UNLISTED_MOCKS = """import { readFile } from "node:fs/promises";
+import sinonish from "sinonish";
+import { mockup } from "./mockup.ts";
+
+const recorder = { mock: (name: string): string => name };
+
+recorder.mock("./db");
+jest.fn();
+vi.spyOn(console, "log");
+mock.module("./db", () => ({}));
+"""
+GO_MOCKS = """package shop
+
+import (
+	"github.com/stretchr/testify/mock"
+	gomock "go.uber.org/mock/gomock"
+	"github.com/example/mockingbird"
+)
+
+type Store struct{ mock.Mock }
+"""
+
 
 class IntegrityCase(unittest.TestCase):
     def setUp(self) -> None:
@@ -292,17 +452,14 @@ class IntegrityCodeTests(IntegrityCase):
         assert {item.path for item in findings} == set(sources)
         assert [item.rule_id for item in findings] == ["CODE.no-product-mocks"] * 6
 
-    def test_conftest_and_pack_test_files_hold_no_product_mocks_but_runner_mocks_block(
-        self,
-    ) -> None:
+    def test_conftest_and_pack_test_files_hold_no_product_mocks(self) -> None:
         findings = self.check({
             "conftest.py": "from unittest import mock\n",
             "src/cart.test.ts": "vi.mock('./db');\n",
-            "src/app.ts": "mock.module('./db', () => ({}));\nvi.spyOn(api, 'get');\n",
+            "src/app.ts": "vi.mock('./db');\n",
         })
         assert sorted((item.path, item.message) for item in findings) == [
-            ("src/app.ts", "line 1: mock call in product code"),
-            ("src/app.ts", "line 2: mock call in product code"),
+            ("src/app.ts", "line 1: mock call vi.mock in product code")
         ]
 
     def test_excluded_fixture_trees_hold_no_product_code_but_still_ban_comments(
@@ -428,6 +585,111 @@ class IntegrityCodeTests(IntegrityCase):
             ])
         assert result == 1
         assert "CODE.no-placeholder-bodies" in output.getvalue()
+
+
+class LanguagePackCodeTests(IntegrityCase):
+    def test_placeholder_bodies_block_in_every_language_pack(self) -> None:
+        findings = self.check({
+            "src/billing.ts": TYPESCRIPT_PLACEHOLDERS,
+            "src/billing.js": "export function charge() {\n  throw new Error('TODO');\n}\n",
+            "shop/shop.go": GO_PLACEHOLDERS,
+            "scripts/release.sh": SHELL_PLACEHOLDERS,
+            "bin/release": SHELL_PLACEHOLDERS,
+        })
+        assert sorted(
+            (item.rule_id, item.path, item.message.split(":")[0]) for item in findings
+        ) == sorted(
+            ("CODE.no-placeholder-bodies", path, f"line {line}")
+            for path, lines in {
+                "src/billing.ts": (2, 7, 12, 16, 21),
+                "src/billing.js": (2,),
+                "shop/shop.go": (6, 20),
+                "scripts/release.sh": (2, 4, 9, 13),
+                "bin/release": (2, 4, 9, 13),
+            }.items()
+            for line in lines
+        )
+
+    def test_implemented_bodies_and_declarations_pass_in_every_language_pack(
+        self,
+    ) -> None:
+        assert (
+            self.check({
+                "src/billing.ts": TYPESCRIPT_IMPLEMENTED,
+                "src/gateway.ts": TYPESCRIPT_DECLARATIONS,
+                "src/billing.d.ts": "export declare function charge(amount: number): number;\nexport function refund(): number {\n  throw new Error('not implemented');\n}\n",
+                "scripts/release.sh": SHELL_IMPLEMENTED,
+                "notes/release": SHELL_PLACEHOLDERS.removeprefix(
+                    "#!/usr/bin/env bash\n"
+                ),
+            })
+            == []
+        )
+
+    def test_placeholder_bodies_in_test_support_and_fixture_paths_pass(
+        self,
+    ) -> None:
+        assert (
+            self.check({
+                "tests/support/fakes.py": "class Fake:\n    def charge(self):\n        pass\n",
+                "src/billing.spec.ts": TYPESCRIPT_PLACEHOLDERS,
+                "tests/fixtures/billing.ts": TYPESCRIPT_PLACEHOLDERS,
+                "shop/shop_test.go": GO_PLACEHOLDERS,
+                "shop/testdata/shop.go": GO_PLACEHOLDERS,
+                "tests/release.bats": SHELL_PLACEHOLDERS,
+                "tests/support/release.sh": SHELL_PLACEHOLDERS,
+            })
+            == []
+        )
+
+    def test_typescript_mock_libraries_and_module_mock_calls_block(self) -> None:
+        findings = self.check({"src/shop.ts": TYPESCRIPT_MOCKS})
+        assert [item.message for item in findings] == [
+            "line 1: mock library sinon imported in product code",
+            "line 2: mock library ts-mockito imported in product code",
+            "line 3: mock library testdouble imported in product code",
+            "line 4: mock library sinon/lib/sinon/stub imported in product code",
+            "line 5: mock library jest-mock imported in product code",
+            "line 7: mock library proxyquire imported in product code",
+            "line 8: mock library mock-require imported in product code",
+            "line 10: mock call jest.mock in product code",
+            "line 11: mock call jest.doMock in product code",
+            "line 12: mock call jest.unstable_mockModule in product code",
+            "line 13: mock call vi.mock in product code",
+            "line 14: mock call vi.doMock in product code",
+        ]
+
+    def test_unlisted_modules_and_runner_test_double_calls_are_not_product_mocks(
+        self,
+    ) -> None:
+        assert self.check({"src/shop.ts": TYPESCRIPT_UNLISTED_MOCKS}) == []
+
+    def test_go_mock_libraries_block_outside_test_files_and_support_packages(
+        self,
+    ) -> None:
+        findings = self.check({
+            "shop/shop.go": GO_MOCKS,
+            "shop/shop_test.go": GO_MOCKS,
+            "shop/support/fake.go": GO_MOCKS.replace("package shop", "package support"),
+        })
+        assert [(item.path, item.message) for item in findings] == [
+            (
+                "shop/shop.go",
+                "line 4: mock library github.com/stretchr/testify/mock imported in product code",
+            ),
+            (
+                "shop/shop.go",
+                "line 5: mock library go.uber.org/mock/gomock imported in product code",
+            ),
+        ]
+
+    def test_shell_scripts_have_no_mock_library_to_judge(self) -> None:
+        assert (
+            self.check({
+                "scripts/mock.sh": "#!/usr/bin/env bash\nsource ./mock.bash\nmock() {\n\tgit status\n}\n"
+            })
+            == []
+        )
 
 
 class StagedDiffCheckTests(IntegrityCase):

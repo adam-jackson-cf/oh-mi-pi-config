@@ -11,9 +11,11 @@ sys.path.insert(
 
 import pytest
 
+from guardrails.commands.check import placeholder_bodies, product_mocks
 from guardrails.commands.structure_naming import naming
 from guardrails.context.config.suite_files import is_test_source
 from guardrails.foundation import conventions
+from guardrails.foundation.findings import catalogue_rules
 from guardrails.foundation.inventory import name_matches
 
 pytestmark = pytest.mark.fast
@@ -311,6 +313,46 @@ class LanguagePackTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 assert conventions.shebang_pack(line) is None
+
+
+def code_rule_languages(rule_id: str) -> dict[str, dict[str, object]]:
+    rule = next(rule for rule in catalogue_rules() if rule["id"] == rule_id)
+    languages: dict[str, dict[str, object]] = rule["contract"]["languages"]
+    return languages
+
+
+class CodeIntegrityPackTests(unittest.TestCase):
+    def test_every_pack_has_a_placeholder_checker_its_catalogue_entry_names(
+        self,
+    ) -> None:
+        packs = set(conventions.language_packs())
+        assert set(placeholder_bodies.CHECKS) == packs
+        assert set(code_rule_languages("CODE.no-placeholder-bodies")) == packs
+        for pack in sorted(packs):
+            with self.subTest(pack=pack):
+                assert isinstance(
+                    conventions.placeholder_bodies(pack)["exempt_files"], list
+                )
+
+    def test_every_pack_has_a_mock_checker_or_a_not_applicable_reason(self) -> None:
+        packs = set(conventions.language_packs())
+        catalogue = code_rule_languages("CODE.no-product-mocks")
+        assert set(catalogue) == packs
+        for pack in sorted(packs):
+            with self.subTest(pack=pack):
+                vocabulary = conventions.product_mocks(pack)
+                entry = catalogue[pack]
+                assert entry["libraries"] == vocabulary["libraries"]
+                assert entry.get("calls", []) == vocabulary["calls"]
+                if "not_applicable" in vocabulary:
+                    assert pack not in product_mocks.CHECKS
+                    assert vocabulary["not_applicable"]["reason"]
+                    assert entry["not_applicable"]
+                    assert vocabulary["libraries"] == vocabulary["calls"] == []
+                else:
+                    assert pack in product_mocks.CHECKS
+                    assert vocabulary["libraries"]
+                    assert "not_applicable" not in entry
 
 
 class TestSourceTests(unittest.TestCase):
