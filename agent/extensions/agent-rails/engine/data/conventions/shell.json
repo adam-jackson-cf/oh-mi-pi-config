@@ -1,0 +1,57 @@
+{
+  "name": "shell",
+  "convention_sources": {
+    "extensions": {
+      ".sh": "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html",
+      ".bash": "https://www.gnu.org/software/bash/manual/bash.html",
+      ".zsh": "https://zsh.sourceforge.io/Doc/Release/Files.html",
+      ".bats": "https://bats-core.readthedocs.io/en/stable/writing-tests.html"
+    },
+    "test_patterns": {
+      "*.bats": "https://bats-core.readthedocs.io/en/stable/writing-tests.html",
+      "test_*.sh": "xSolutions365/skills PR #45, setup-repo-proofs assets/conventions/shell.json",
+      "*_test.sh": "https://github.com/kward/shunit2#-quickstart"
+    },
+    "test_like_patterns": {
+      "test*.sh": "xSolutions365/skills PR #45, setup-repo-proofs assets/conventions/shell.json"
+    },
+    "placement": {
+      "root": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping",
+      "test_data_dirs": "https://jestjs.io/docs/snapshot-testing",
+      "fixtures_dir": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping",
+      "support_dir": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping",
+      "beside_code": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping"
+    },
+    "comment_syntax": {
+      "#": "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html"
+    }
+  },
+  "convention_notes": [
+    "Extensions select this pack; shells do not require an extension or a casing convention.",
+    "Bats files and test_*.sh or *_test.sh scripts are discovered as tests; they sit under the tests root, never beside code."
+  ],
+  "extensions": [".sh", ".bash", ".zsh", ".bats"],
+  "file": [],
+  "directory": [],
+  "fixed_files": [],
+  "fixed_folders": [],
+  "ignored_folders": [],
+  "test_patterns": ["*.bats", "test_*.sh", "*_test.sh"],
+  "test_like_patterns": ["test*.sh"],
+  "sources": [
+    "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html"
+  ],
+  "placement": {
+    "root": "tests",
+    "test_data_dirs": ["__snapshots__", "golden", "goldens"],
+    "fixtures_dir": "fixtures",
+    "support_dir": "support",
+    "beside_code": false
+  },
+  "comment_syntax": {
+    "line": ["#"],
+    "word_delimiters": " \t\n;&|()<>",
+    "quotes": ["\"", "'", "`"]
+  },
+  "entry_points": { "files": [], "source": null }
+}
