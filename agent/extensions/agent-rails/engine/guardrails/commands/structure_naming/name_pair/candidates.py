@@ -253,21 +253,39 @@ def head_tree(repo: Path, head: str, excluded: list[str]) -> dict[str, str]:
     return importers.head_texts(repo, entries, paths)
 
 
+def proposed(
+    tree: dict[str, str], is_test: IsTest, languages: Collection[str]
+) -> list[dict[str, Any]]:
+    index = NameIndex(tree, is_test, scan_scope.checked(languages, READS))
+    return Proposer(index).propose()
+
+
 def name_pair_candidates(
     tree: dict[str, str],
+    base: dict[str, str],
     changed: set[str],
     config: dict[str, Any],
     languages: Collection[str],
 ) -> list[dict[str, Any]]:
-    """The changed same-thing name pairs of the languages asked for, each with its language
-    (both names share it): the kernel asks for the languages its question has settings for,
-    a measurement for any language this proposer reads."""
+    """The same-thing name pairs a change adds in the languages asked for, each with its
+    language (both names share it): a pair the base tree already proposes is not the
+    change's. The kernel asks for the languages its question has settings for, a
+    measurement for any language this proposer reads."""
     sources = Sources(tree, lambda path: is_test_source(path, config))
-    index = NameIndex(tree, sources.is_test, scan_scope.checked(languages, READS))
+    touched = [
+        pair
+        for pair in proposed(tree, sources.is_test, languages)
+        if {pair["a"].get("path"), pair["b"].get("path")} & changed
+        and not exempt(pair, config)
+    ]
+    known = (
+        {pair_id(pair) for pair in proposed(base, sources.is_test, languages)}
+        if touched
+        else set()
+    )
     found = []
-    for pair in Proposer(index).propose():
-        paths = {pair["a"].get("path"), pair["b"].get("path")}
-        if not paths & changed or exempt(pair, config):
+    for pair in touched:
+        if pair_id(pair) in known:
             continue
         found.append({
             "id": pair_id(pair),
@@ -289,9 +307,9 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
         checker_settings(config, "python").get("excluded_paths")
     )
     try:
-        tree = head_tree(repo, args.head, excluded)
         pairs = name_pair_candidates(
-            tree,
+            head_tree(repo, args.head, excluded),
+            head_tree(repo, args.base, excluded),
             changed_paths(repo, args.base, args.head, "AMR"),
             config,
             args.languages,

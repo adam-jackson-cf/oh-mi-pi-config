@@ -1,5 +1,5 @@
 {
-  "about": "In-memory trees for the structure-naming name-pair proposer: each case lists the files changed in the reviewed change, an optional config, and the [rule, first, second] pairs expected (first and second as names; order within a pair is ignored).",
+  "about": "In-memory trees for the structure-naming name-pair proposer: each case lists the files of the tree the base already held, the files changed in the reviewed change, an optional config, and the [rule, first, second] pairs expected (first and second as names; order within a pair is ignored).",
   "tree": {
     "src/shop/store.py": "\"\"\"User storage.\"\"\"\n\nUSERS = {}\nDEFAULT_STORE = \"repository\"\n\n\ndef fetch_user(uid):\n    \"\"\"Return one user.\"\"\"\n    return USERS[uid]\n\n\ndef load_config(path):\n    with open(path) as handle:\n        text = handle.read()\n    return text.strip()\n",
     "src/shop/api.py": "from shop.store import fetch_user as get_user\n\n\ndef handle(uid):\n    return get_user(uid)\n",
@@ -12,6 +12,7 @@
   "cases": [
     {
       "name": "every rule proposes its pair when every file changed",
+      "base": [],
       "changed": [
         "src/shop/store.py",
         "src/shop/api.py",
@@ -30,16 +31,26 @@
     },
     {
       "name": "only pairs with a name in a changed file",
+      "base": [
+        "src/shop/store.py",
+        "src/shop/cache.py",
+        "src/shop/settings.py",
+        "src/shop/report.py",
+        "src/billing/spend.py",
+        "tests/test_store.py"
+      ],
       "changed": ["src/shop/api.py"],
       "pairs": [["alias", "get_user", "fetch_user"]]
     },
     {
       "name": "a test-only change proposes nothing",
+      "base": [],
       "changed": ["tests/test_store.py"],
       "pairs": []
     },
     {
       "name": "an owner exception on either name's file drops the pair",
+      "base": [],
       "changed": ["src/shop/api.py", "src/shop/cache.py"],
       "config": {
         "exceptions": [
@@ -53,6 +64,44 @@
         ]
       },
       "pairs": [["head_noun", "OrderCache", "ShopOrderCache"]]
+    },
+    {
+      "name": "pairs the base already proposed are not the change's, whatever it touched",
+      "base": [
+        "src/shop/store.py",
+        "src/shop/api.py",
+        "src/shop/cache.py",
+        "src/shop/settings.py",
+        "src/shop/report.py",
+        "src/billing/spend.py",
+        "tests/test_store.py"
+      ],
+      "changed": [
+        "src/shop/store.py",
+        "src/shop/api.py",
+        "src/shop/cache.py",
+        "src/shop/settings.py",
+        "src/shop/report.py",
+        "src/billing/spend.py"
+      ],
+      "pairs": []
+    },
+    {
+      "name": "only the pair the change adds beside base pairs",
+      "base": [
+        "src/shop/store.py",
+        "src/shop/api.py",
+        "src/shop/cache.py",
+        "src/shop/settings.py",
+        "src/shop/report.py",
+        "tests/test_store.py"
+      ],
+      "changed": [
+        "src/shop/api.py",
+        "src/shop/cache.py",
+        "src/billing/spend.py"
+      ],
+      "pairs": [["clone", "customer_spend", "order_totals"]]
     }
   ]
 }

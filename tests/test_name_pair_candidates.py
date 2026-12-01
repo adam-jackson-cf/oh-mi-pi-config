@@ -53,8 +53,10 @@ class NamePairTests(unittest.TestCase):
     def test_each_tree_proposes_exactly_its_pairs(self) -> None:
         for case in FIXTURE["cases"]:
             with self.subTest(case=case["name"]):
+                tree = FIXTURE["tree"]
                 pairs = candidates.name_pair_candidates(
-                    FIXTURE["tree"],
+                    tree,
+                    {path: tree[path] for path in case["base"]},
                     set(case["changed"]),
                     case.get("config", {}),
                     PYTHON,
@@ -77,7 +79,9 @@ class NamePairTests(unittest.TestCase):
                 tree = {folder + path: text for path, text in FIXTURE["tree"].items()}
                 changed = {folder + path for path in case["changed"]}
                 assert (
-                    candidates.name_pair_candidates(tree, changed, repo_config, PYTHON)
+                    candidates.name_pair_candidates(
+                        tree, {}, changed, repo_config, PYTHON
+                    )
                     == []
                 )
 
@@ -87,7 +91,7 @@ class NamePairTests(unittest.TestCase):
             with self.subTest(folder=folder):
                 tree = {folder + path: text for path, text in FIXTURE["tree"].items()}
                 changed = {folder + path for path in case["changed"]}
-                assert candidates.name_pair_candidates(tree, changed, {}, PYTHON)
+                assert candidates.name_pair_candidates(tree, {}, changed, {}, PYTHON)
 
     def test_typescript_and_go_pairs_come_only_when_a_measurement_asks(
         self,
@@ -96,9 +100,9 @@ class NamePairTests(unittest.TestCase):
             "web/store.ts": "export function fetchUser() {}\nexport const getUser = fetchUser;\n",
             "svc/store.go": "package svc\n\nfunc FetchUser() {}\n\nvar GetUser = FetchUser\n",
         }
-        assert candidates.name_pair_candidates(tree, set(tree), {}, PYTHON) == []
+        assert candidates.name_pair_candidates(tree, {}, set(tree), {}, PYTHON) == []
         asked = candidates.name_pair_candidates(
-            tree, set(tree), {}, ("typescript", "go")
+            tree, {}, set(tree), {}, ("typescript", "go")
         )
         assert [pair["id"] for pair in asked] == [
             "svc/store.go::GetUser<>svc/store.go::FetchUser",
@@ -107,7 +111,7 @@ class NamePairTests(unittest.TestCase):
 
     def test_each_pair_carries_both_names_evidence_and_its_proposer_score(self) -> None:
         (pair,) = candidates.name_pair_candidates(
-            FIXTURE["tree"], {"src/shop/api.py"}, {}, PYTHON
+            FIXTURE["tree"], {}, {"src/shop/api.py"}, {}, PYTHON
         )
         first, second = pair["state"]["first"], pair["state"]["second"]
         assert (first["kind"], second["kind"]) == ("alias binding", "function")
@@ -131,7 +135,7 @@ class NamePairTests(unittest.TestCase):
         pairs = {
             pair["id"]: pair["state"]["second"]
             for pair in candidates.name_pair_candidates(
-                tree, {"app/views.py"}, {}, PYTHON
+                tree, {}, {"app/views.py"}, {}, PYTHON
             )
         }
         external = pairs["app/views.py::other<>::thing.value"]
@@ -219,6 +223,12 @@ class NamePairsCommandTests(unittest.TestCase):
         assert [pair["id"] for pair in self.pairs()] == [
             "src/shop/api.py::get_user<>src/shop/store.py::fetch_user"
         ]
+
+    def test_an_edit_beside_a_pair_the_base_held_prints_no_pairs(self) -> None:
+        api = FIXTURE["tree"]["src/shop/api.py"]
+        self.base = self.head
+        self.head = self.commit({"src/shop/api.py": api + "\n\nLIMIT = 3\n"})
+        assert self.pairs() == []
 
     def test_a_record_exception_drops_the_pair(self) -> None:
         exception = agentrails_exception(
