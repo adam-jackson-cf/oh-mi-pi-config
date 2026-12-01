@@ -23,9 +23,8 @@ from guardrails.commands.init import (
 )
 from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.context.config.validator import (
-    FANOUT_STEP,
     ConfigError,
-    engine_runs,
+    fanout_runs,
     load_config,
     main_checkout,
 )
@@ -146,7 +145,7 @@ def with_python_checker(repo: Path, checkers: object) -> tuple[object, list[str]
     if (
         not (repo / native_python.PYPROJECT).is_file()
         or not isinstance(checkers, dict)
-        or not engine_runs(checkers, FANOUT_STEP)
+        or not fanout_runs(checkers)
         or has_fanout_roots(checkers.get("python"))
     ):
         return checkers, []

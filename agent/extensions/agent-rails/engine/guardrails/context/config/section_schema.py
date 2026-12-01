@@ -465,3 +465,24 @@ def placeholder_problem(value: object) -> str | None:
     if isinstance(value, str) and is_missing_text(value):
         return f"holds a placeholder or sentinel value {value!r}"
     return None
+
+
+def retired_message(path: str, message: str, unknown: str) -> str:
+    reason = RETIRED_KEYS.get(path)
+    if reason is None or message != unknown:
+        return message
+    return f"is refused: {reason}"
+
+
+def with_retired_kinds(
+    path: str, entries: list[Any], found: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    retired = {
+        f"{path}[{index}].kind": RETIRED_APPROVAL_KINDS[entry["kind"]]
+        for index, entry in enumerate(entries)
+        if isinstance(entry, dict) and entry.get("kind") in RETIRED_APPROVAL_KINDS
+    }
+    return [
+        (key, f"is refused: {retired[key]}" if key in retired else message)
+        for key, message in found
+    ]
