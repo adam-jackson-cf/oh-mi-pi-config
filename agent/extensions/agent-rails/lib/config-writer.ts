@@ -102,9 +102,9 @@ const neededList = z.object({
 	approvals: z.array(z.object({ kind: z.enum(["budget", "ratchet", "skip", "exemption"]), target: z.string(), detail: z.string() })),
 });
 
-/** The budget and exemption approvals the engine says a tests section needs, approved or not. */
-export async function neededApprovals(pi: ExecApi, check: ConfigCheck, cwd: string, tests: EngineSection): Promise<NeededApproval[]> {
-	const ran = await withTempValue("tests", tests, path => runConfigCheck(pi, check, cwd, ["--needed-approvals", path]));
+export async function neededApprovals(pi: ExecApi, check: ConfigCheck, cwd: string, tests: EngineSection, previous: EngineSection): Promise<NeededApproval[]> {
+	const ran = await withTempValue("tests", tests, path => withTempValue("previous", previous, prior =>
+		runConfigCheck(pi, check, cwd, ["--needed-approvals", path, "--previous", prior])));
 	if ("failure" in ran) throw new Error(ran.failure);
 	const parsed = neededList.safeParse(JSON.parse(ran.line));
 	if (!parsed.success) throw new Error(`guardrails config-check --needed-approvals printed an unreadable list: ${ran.line}`);

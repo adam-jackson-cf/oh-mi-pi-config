@@ -37,3 +37,4 @@ packages, source roots, the Go module path, Go tier build tags for `run.build-ta
   Python validator, which these families never judge. Go bespoke rules come from the
   [Go implementations](../assets/implementations/go/guide.md). A stack outside these packs maps the catalogue semantics to its own tools.
 - `assets/conventions/tooling.json` lists ecosystem fixed files; naming checks never flag one.
+- Coverage floors: `propose_tool_configs.py` proposes `.coveragerc` (`[report]` `fail_under`) for Python only where no coverage.py config holds coverage settings; for TypeScript, Go and shell it never writes a config, so the floor setting to add or fix is an `unproposed` entry (`coverage`).

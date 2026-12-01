@@ -18,14 +18,20 @@ Usage:
 For every case in the cases file (default: assets/validator-conformance.json) it builds the fixture repository in a
 temporary directory (the shared files with the case's 'files' over them, staged, then its 'untracked' files), writes
 the case's proofs.toml, runs '<validator argv> --root <dir>' with the case's options
-(--catalog <file>, --structure-only, --live-host-query) and compares the validator's sorted 'proofs FAIL: <error>'
-lines, its exit status and any expected stdout lines with the case. Writes nothing outside its temporary directory.
+(--catalog <file>, --structure-only, --live-host-query, --base <commit>) and compares the validator's sorted 'proofs FAIL: <error>'
+lines, its exit status and any expected stdout lines with the case. A case with 'base_edits' first commits the base proofs with
+those edits (with 'base_absent', no proofs file) and passes that commit as --base; 'base_commit' passes its value instead.
+With 'proofs_link', proofs.toml is a symlink to proofs-head.toml holding the case's proofs.
+The validator runs with GIT_DIR and GIT_INDEX_FILE
+naming a decoy repository whose origin differs, as a Git hook would set them; a validator that passes them to a command
+it starts reads the wrong origin or writes the decoy index. Writes nothing outside its temporary directory.
 Exit 0: prints 'conformance ok: <n> cases'. Exit 1: prints every mismatch. Exit 2: unreadable cases or no validator.
 """
 DEFAULT_CASES = (
     Path(__file__).resolve().parents[1] / "assets" / "validator-conformance.json"
 )
 TIMEOUT_SECONDS = 300
+DECOY_ORIGIN = "https://github.com/Decoy/elsewhere.git"
 
 
 def toml_lines(data: dict[str, Any], prefix: tuple[str, ...] = ()) -> list[str]:
@@ -69,6 +75,27 @@ def child_environment() -> dict[str, str]:
     }
 
 
+def decoy_environment(scratch: Path) -> dict[str, str]:
+    decoy = scratch / "decoy"
+    subprocess.run(
+        ["git", "init", "-q", str(decoy)],
+        check=True,
+        timeout=30,
+        env=child_environment(),
+    )
+    subprocess.run(
+        ["git", "-C", str(decoy), "remote", "add", "origin", DECOY_ORIGIN],
+        check=True,
+        timeout=30,
+        env=child_environment(),
+    )
+    return {
+        **child_environment(),
+        "GIT_DIR": str(decoy / ".git"),
+        "GIT_INDEX_FILE": str(scratch / "decoy.index"),
+    }
+
+
 def write_files(root: Path, files: dict[str, str]) -> None:
     for name, text in files.items():
         path = root / name
@@ -99,15 +126,45 @@ def fixture(root: Path, spec: dict[str, Any], case: dict[str, Any]) -> None:
     write_files(root, case.get("untracked", {}))
 
 
+def commit_base(root: Path, cases: dict[str, Any], case: dict[str, Any]) -> str:
+    if not case.get("base_absent"):
+        base = edited(cases["base"], case.get("base_edits", []))
+        (root / "proofs.toml").write_text("\n".join(toml_lines(base)) + "\n", encoding="utf-8")
+    for args in (
+        ["add", "-A"],
+        [
+            "-c", "user.name=conformance", "-c", "user.email=conformance@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base",
+        ],
+    ):
+        subprocess.run(["git", "-C", str(root), *args], check=True, timeout=30, env=child_environment())
+    result = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+        env=child_environment(),
+    )
+    return result.stdout.strip()
+
+
 def run_case(
     validator: list[str], cases: dict[str, Any], case: dict[str, Any], scratch: Path
 ) -> list[str]:
     root = scratch / "repo"
     fixture(root, cases["fixture"], case)
+    base_commit = case.get("base_commit")
+    if "base_edits" in case or case.get("base_absent"):
+        base_commit = commit_base(root, cases, case)
     proofs = edited(cases["base"], case["edits"])
-    (root / "proofs.toml").write_text(
-        "\n".join(toml_lines(proofs)) + "\n", encoding="utf-8"
-    )
+    text = "\n".join(toml_lines(proofs)) + "\n"
+    if case.get("proofs_link"):
+        (root / "proofs.toml").unlink(missing_ok=True)
+        (root / "proofs-head.toml").write_text(text, encoding="utf-8")
+        (root / "proofs.toml").symlink_to("proofs-head.toml")
+    else:
+        (root / "proofs.toml").write_text(text, encoding="utf-8")
     argv = [
         *validator,
         "--root",
@@ -123,10 +180,12 @@ def run_case(
         argv.append("--structure-only")
     if case.get("live"):
         argv.append("--live-host-query")
+    if base_commit:
+        argv += ["--base", base_commit]
     result = subprocess.run(
         argv,
         cwd=scratch,
-        env=child_environment(),
+        env=decoy_environment(scratch),
         capture_output=True,
         text=True,
         check=False,
@@ -143,6 +202,8 @@ def run_case(
         problems.append(f"errors: expected {sorted(case['expect'])}, got {found}")
     if result.returncode != status:
         problems.append(f"exit: expected {status}, got {result.returncode}")
+    if (scratch / "decoy.index").exists():
+        problems.append("environment: a command the validator started used the caller's GIT_INDEX_FILE")
     if "stdout" in case and result.stdout.splitlines() != case["stdout"]:
         problems.append(
             f"stdout: expected {case['stdout']}, got {result.stdout.splitlines()}"

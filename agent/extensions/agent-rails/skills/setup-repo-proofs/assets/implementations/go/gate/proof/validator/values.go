@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
-	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -75,8 +75,60 @@ func isInteger(value any, want int64) bool {
 }
 
 func matches(name, pattern string) bool {
-	found, err := path.Match(pattern, name)
+	found, err := regexp.MatchString(fnmatch(pattern), name)
 	return err == nil && found
+}
+
+func fnmatch(pattern string) string {
+	var out strings.Builder
+	out.WriteString("(?s)^")
+	runes := []rune(pattern)
+	for i := 0; i < len(runes); i++ {
+		switch runes[i] {
+		case '*':
+			out.WriteString(".*")
+		case '?':
+			out.WriteString(".")
+		case '[':
+			end := i + 1
+			if end < len(runes) && runes[end] == '!' {
+				end++
+			}
+			if end < len(runes) && runes[end] == ']' {
+				end++
+			}
+			for end < len(runes) && runes[end] != ']' {
+				end++
+			}
+			if end == len(runes) {
+				out.WriteString(`\[`)
+				continue
+			}
+			out.WriteString(fnmatchClass(runes[i+1 : end]))
+			i = end
+		default:
+			out.WriteString(regexp.QuoteMeta(string(runes[i])))
+		}
+	}
+	out.WriteString("$")
+	return out.String()
+}
+
+func fnmatchClass(stuff []rune) string {
+	var out strings.Builder
+	out.WriteString("[")
+	for i, r := range stuff {
+		switch {
+		case i == 0 && r == '!':
+			out.WriteString("^")
+		case r == '\\' || r == '[' || r == ']' || (i == 0 && r == '^'):
+			out.WriteString(`\` + string(r))
+		default:
+			out.WriteRune(r)
+		}
+	}
+	out.WriteString("]")
+	return out.String()
 }
 
 func repoPath(root string, value any, owner string, directoryOK bool) (string, error) {
@@ -92,12 +144,19 @@ func repoPath(root string, value any, owner string, directoryOK bool) (string, e
 	if err != nil {
 		return "", missing
 	}
-	inside, err := filepath.Rel(root, resolved)
-	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+	if _, ok := relativeInside(root, resolved); !ok {
 		return "", missing
 	}
 	if !isFile(resolved) && (!directoryOK || !isDir(resolved)) {
 		return "", missing
 	}
 	return resolved, nil
+}
+
+func relativeInside(root, resolved string) (string, bool) {
+	inside, err := filepath.Rel(root, resolved)
+	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return inside, true
 }
