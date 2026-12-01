@@ -401,9 +401,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     parser.add_argument("--head", required=True)
     parser.add_argument("--languages", required=True, type=scan_scope.language_list)
     args = parser.parse_args(argv)
-    excluded_paths = as_list(
-        checker_settings(config, "check").get("exclude")
-    ) + as_list(checker_settings(config, "python").get("excluded_paths"))
+    excluded_paths = as_list(checker_settings(config, "check").get("exclude"))
     try:
         languages = scan_scope.checked(args.languages, READS)
         tree = head_tree(repo, args.head, excluded_paths, languages)

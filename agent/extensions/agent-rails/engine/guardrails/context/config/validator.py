@@ -94,8 +94,16 @@ CHECKERS_SCHEMA = {
     for section in section_schema.CHECKER_SECTIONS
 }
 MOVED_CHECKER_KEYS = {
-    ("coverage_ratchet", "approvals"): "ratchet",
-    ("test_evidence", "approved_skips"): "skip",
+    (
+        "coverage_ratchet",
+        "approvals",
+    ): "record each entry in approvals as kind 'ratchet'",
+    (
+        "test_evidence",
+        "approved_skips",
+    ): "record each entry in approvals as kind 'skip'",
+    ("python", "excluded_paths"): "list these paths in checkers.check.exclude, "
+    "which every language's checks honour",
 }
 NOT_CONFIGURABLE_REASONS = {
     "in-scope/ask_first": "is not configurable: the ask-first rail is always on and enforced",
@@ -612,13 +620,10 @@ def _checkers(value: object, path: str, problems: Problems) -> None:
     python = value.get("python")
     if isinstance(python, dict) and engine_runs(value, FANOUT_STEP):
         _fanout_roots(python, f"{path}.python", problems)
-    for (section, key), kind in MOVED_CHECKER_KEYS.items():
+    for (section, key), home in MOVED_CHECKER_KEYS.items():
         settings = value.get(section)
         if isinstance(settings, dict) and key in settings:
-            problems.append((
-                f"{path}.{section}.{key}",
-                f"is refused: record each entry in approvals as kind {kind!r}",
-            ))
+            problems.append((f"{path}.{section}.{key}", f"is refused: {home}"))
     check = value.get("check")
     if isinstance(check, dict) and "run" in check:
         _check_run(check["run"], f"{path}.check.run", problems)

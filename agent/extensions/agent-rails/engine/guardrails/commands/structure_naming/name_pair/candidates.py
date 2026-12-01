@@ -285,9 +285,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     parser.add_argument("--head", required=True)
     parser.add_argument("--languages", required=True, type=scan_scope.language_list)
     args = parser.parse_args(argv)
-    excluded = as_list(checker_settings(config, "check").get("exclude")) + as_list(
-        checker_settings(config, "python").get("excluded_paths")
-    )
+    excluded = as_list(checker_settings(config, "check").get("exclude"))
     try:
         tree = head_tree(repo, args.head, excluded)
         pairs = name_pair_candidates(

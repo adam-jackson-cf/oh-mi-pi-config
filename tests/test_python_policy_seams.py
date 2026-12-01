@@ -324,10 +324,19 @@ class SettingsTests(unittest.TestCase):
         labelled = ShopRepo(self, files, {"data_label_dirs": ["src/shop/regions/*"]})
         assert labelled.run("quality") == []
 
-    def test_excluded_paths_and_tool_caches_are_not_maintained_source(self) -> None:
-        files = {"vendor/upstream.py": "X = 1\n", ".venv/lib/site.py": "X = 1\n"}
-        repo = ShopRepo(self, files, {"excluded_paths": ["vendor"]})
-        assert repo.run("quality") == []
+    def test_check_exclusions_and_tool_caches_are_not_maintained_source(self) -> None:
+        files = {
+            "third_party/upstream.py": "import os, sys\n",
+            ".venv/lib/site.py": "X = 1\n",
+        }
+        repo = ShopRepo(self, files, {"fanout": {"architectural_max": 0}})
+        repo.repo_config["checkers"]["check"] = {"exclude": ["third_party"]}
+        for checker in CHECKERS:
+            with self.subTest(checker=checker):
+                assert not any(
+                    item.path.startswith(("third_party/", ".venv/"))
+                    for item in repo.run(checker)
+                )
 
     def test_path_arguments_limit_the_scan(self) -> None:
         repo = ShopRepo(
