@@ -131,8 +131,11 @@ class InitCase(unittest.TestCase):
         (self.repo / "pyproject.toml").write_text(
             '[project]\nname = "target"\nrequires-python = ">=3.11"\n'
         )
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts/build.py").write_text("")
         self.server = self.executable("pyright-langserver", FAKE_SERVER)
-        self.executable("typescript-language-server", FAKE_SERVER)
+        for server in ("typescript-language-server", "gopls", "bash-language-server"):
+            self.executable(server, FAKE_SERVER)
         self.use_path(self.server.parent, os.environ.get("PATH", ""))
 
     def use_path(self, *directories: str | Path) -> None:
@@ -217,7 +220,7 @@ class DraftSectionTests(InitCase):
             {
                 "stack": "python",
                 "server": "pyright-langserver",
-                "install": lsp.STACKS[0].install,
+                "install": lsp.servers()[0].install,
             }
         ]
         assert drafted["tests"]["tiers"]["t1"] == {
@@ -994,15 +997,23 @@ class LanguageNativeConfigTests(InitCase):
         )
         assert "lacks TSC.noImplicitOverride" in self.init()[1]
 
-    def test_a_zsh_only_repo_gets_the_shell_configs(self) -> None:
-        self.write("bin/run.zsh", "#!/bin/zsh\nprint ok\n")
-        code, output = self.init()
-        assert code == 0, output
-        for name in (".shellcheckrc", ".editorconfig"):
-            assert (
-                f"native: proposed {name} (apply it to the repository as a fix)"
-                in output
-            )
+    def test_a_shell_only_repo_by_suffix_or_shebang_gets_the_shell_configs(
+        self,
+    ) -> None:
+        for path, text in (
+            ("bin/run.zsh", "#!/bin/zsh\nprint ok\n"),
+            (".githooks/pre-commit", "#!/usr/bin/env bash\nexec make check\n"),
+        ):
+            with self.subTest(path=path):
+                script = self.write(path, text)
+                code, output = self.init()
+                script.unlink()
+                assert code == 0, output
+                for name in (".shellcheckrc", ".editorconfig"):
+                    assert (
+                        f"native: proposed {name} (apply it to the repository as a fix)"
+                        in output
+                    )
 
     def test_existing_linters_are_kept_and_never_doubled(self) -> None:
         self.write("package.json", "{}\n")
