@@ -25,7 +25,9 @@ if os.environ.get("COVERAGE_FILE"):
     entry.append("COVERAGE_FILE=" + os.environ["COVERAGE_FILE"])
 if os.environ.get("NODE_V8_COVERAGE"):
     entry.append("NODE_V8_COVERAGE=" + os.environ["NODE_V8_COVERAGE"])
-if "audit" in sys.argv or "pip-audit" in sys.argv:
+if os.environ.get("UV_PROJECT_ENVIRONMENT"):
+    entry.append("UV_PROJECT_ENVIRONMENT=" + os.environ["UV_PROJECT_ENVIRONMENT"])
+if "audit" in sys.argv or "pip-audit" in sys.argv or any("govulncheck" in arg for arg in sys.argv):
     entry.append("cwd=" + os.getcwd())
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(entry) + "\\n")
@@ -149,7 +151,7 @@ def test_t1_runs_fast_pytest_under_the_guards_and_bun_files_outside_the_seams(
         == [
             "-p",
             "guardrails.commands.adapters.pytest.plugin",
-            "--omp-guard=fast-tier,user-data",
+            "--guardrails-guard=fast-tier,user-data",
             "-m",
             "fast",
         ][-4:]
@@ -171,19 +173,20 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
         "--coverage-reporter=lcov",
         "--coverage-dir=/cov/bun-t2",
     ]
-    assert bun[5:7] == ["--timeout", "60000"]
-    assert bun[7] == "--preload"
-    assert bun[8].endswith("/bun-t2.preload.mjs")
-    assert bun[9:] == ["./tests/flow-seams.test.ts", "NODE_V8_COVERAGE=/cov/node"]
+    assert bun[5:8] == ["--timeout", "60000", "--parallel"]
+    assert bun[8] == "--preload"
+    assert bun[9].endswith("/bun-t2.preload.mjs")
+    assert bun[10:] == ["./tests/flow-seams.test.ts", "NODE_V8_COVERAGE=/cov/node"]
     [pytest_call] = pytest_runs(calls)
-    assert pytest_call[-11:] == [
+    assert pytest_call[-12:] == [
         "-p",
         "guardrails.commands.adapters.pytest.plugin",
-        "--omp-guard=user-data",
+        "--guardrails-guard=user-data",
         "-m",
         "seam",
         "-n",
         "auto",
+        "--durations=25",
         "--cov",
         "--cov-append",
         "--cov-report=",
@@ -232,7 +235,10 @@ def test_commit_tier_runs_the_t2_seams_a_staged_path_reaches(
         "T2 pytest seams skipped: no staged path reaches them." not in output
     ) is pytest_t2
     assert (
-        any(call[-4:] == ["-m", "seam", "-n", "auto"] for call in pytest_runs(calls))
+        any(
+            call[-5:] == ["-m", "seam", "-n", "auto", "--durations=25"]
+            for call in pytest_runs(calls)
+        )
         is pytest_t2
     )
     assert (
@@ -262,6 +268,7 @@ def test_dependency_audit_audits_every_discovered_lock_where_it_lives(
         "uv.lock",
         "engine/uv.lock",
         "engine/requirements-pytest.lock",
+        "tools/checks/go.sum",
         "tests/fixtures/frozen/bun.lock",
     )
     code, output, calls = run(root, env, "scripts/audit-dependencies.sh")
@@ -298,6 +305,13 @@ def test_dependency_audit_audits_every_discovered_lock_where_it_lives(
             "off",
             f"cwd={real}",
         ],
+        [
+            "go",
+            "run",
+            "golang.org/x/vuln/cmd/govulncheck@v1.10.0",
+            "./...",
+            f"cwd={real / 'tools' / 'checks'}",
+        ],
     ])
     assert "Dependency audit passed." in output
 
@@ -318,10 +332,10 @@ def test_one_failing_audit_fails_the_step_after_every_lock_is_audited(
 
 def test_a_lock_no_auditor_reads_fails_the_audit(checkout: Any) -> None:
     root, env = checkout
-    track(root, env, "web/package-lock.json")
+    track(root, env, "web/pnpm-lock.yaml")
     code, output, _ = run(root, env, "scripts/audit-dependencies.sh")
     assert code == 1
-    assert "No dependency auditor for web/package-lock.json." in output
+    assert "No dependency auditor for web/pnpm-lock.yaml." in output
 
 
 def test_the_commit_tier_blocks_on_the_dependency_audit(checkout: Any) -> None:
@@ -511,12 +525,26 @@ def test_install_quality_gates_installs_the_locked_dependencies_and_the_hook(
         root, pinned_toolchain(root, env), "scripts/install-quality-gates.sh"
     )
     assert code == 0, output
-    assert calls == [
+    *setup, engine = calls
+    assert setup == [
         ["bun", "--version"],
         ["go", "env", "GOVERSION"],
         ["bun", "install", "--frozen-lockfile"],
         ["uv", "sync", "--locked"],
     ]
+    *sync, environment = engine
+    assert sync == [
+        "uv",
+        "sync",
+        "--locked",
+        "--project",
+        "agent/extensions/agent-rails/engine",
+    ]
+    name, _, path = environment.partition("=")
+    assert name == "UV_PROJECT_ENVIRONMENT"
+    assert Path(path).resolve() == root.resolve() / ".venv-engine", (
+        "the engine syncs into the checkout root's .venv-engine, outside its source folders"
+    )
     hooks = run_text(
         ["git", "-C", str(root), "config", "--get", "core.hooksPath"],
         env=env,

@@ -10,7 +10,7 @@ import pytest
 pytestmark = pytest.mark.fast
 
 ROOT = Path(__file__).resolve().parents[1]
-JUDGMENT = ROOT / "agent/extensions/dynaflows/judgments/in-scope"
+JUDGMENT = ROOT / "agent/extensions/agent-rails/judgments/in-scope"
 RULES = {"Y1": 1, "Y2": 1, "Y3": 1, "N1": 0, "N2": 0, "N3": 0, "N4": 0}
 SECRET = re.compile(
     r"sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|xox[abp]-|AKIA[0-9A-Z]{16}"
@@ -151,19 +151,21 @@ def test_label_set_summary_matches_the_counting_labels() -> None:
     assert thresholds["label_set"]["cases"] == len(cases)
 
 
-def test_untuned_threshold_stays_provisional_and_the_rail_gates_on_its_band() -> None:
+def test_the_enforced_threshold_is_the_former_band_no_side() -> None:
     _, thresholds, _ = load()
     decision = thresholds["decisions"]["ask_first"]
-    assert thresholds["status"] == decision["status"] == "provisional"
+    assert "status" not in thresholds
+    assert "status" not in decision
     assert thresholds["wired"] is True
     assert "scopeReason" in thresholds["wiring"]
-    assert "ADR 0017" in thresholds["wiring"]
+    assert "enforced from the start" in thresholds["wiring"]
     assert thresholds["score_space"] == "raw"
-    assert decision["threshold"] is None
-    band = decision["escalate_band"]
-    assert 0 <= band["no_threshold"] < band["yes_threshold"] <= 1
-    assert band["adopted"] is True
-    assert "ADR 0017" in band["adopted_by"]
+    band = decision["measured_band"]
+    assert (
+        0 <= decision["threshold"] == band["no_threshold"] < band["yes_threshold"] <= 1
+    )
+    assert band["adopted"] is False
+    assert band["adopted_by"]
     assert band["why_not"]
     for split in ("dev", "test"):
         assert 0 <= band[split]["escalation_rate"] <= 1

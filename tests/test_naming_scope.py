@@ -13,14 +13,15 @@ from typing import Any
 from guardrails.host.process import run_text
 
 sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/dynaflows/engine")
+    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
 )
 
 import pytest
+from test_agentrails_fixture import config, write_config
 
-from guardrails.commands.structure import layout
+from guardrails.commands.structure_naming import layout
 from guardrails.foundation.findings import Finding
-from guardrails.toolkit import dispatch
+from guardrails.subcommand import dispatch
 
 pytestmark = pytest.mark.seam
 
@@ -46,11 +47,11 @@ class NamingScopeCase(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "scope@example.invalid")
         self.git("config", "user.name", "Scope outcomes")
-        self.profile: dict[str, Any] = {
-            "structure": {"owners": {"patterns": {"**": "catalogue"}}},
-            "guardrails": {
-                "structure": {"root_directories": ["catalogue"], "root_files": []}
+        self.repo_config: dict[str, Any] = {
+            "checkers": {
+                "layout": {"root_directories": ["catalogue"], "root_files": []}
             },
+            "structure": {"owners": {"patterns": {"**": "catalogue"}}},
         }
         self.write("legacyUtils/misc.py")
         self.write("catalogue/reader.py")
@@ -76,9 +77,9 @@ class NamingScopeCase(unittest.TestCase):
 
     def findings(self, *args: str) -> list[Finding]:
         return dispatch.run_modules(
-            dispatch.module_names("path-check", self.profile),
+            dispatch.module_names("path-check", self.repo_config),
             self.repo,
-            self.profile,
+            self.repo_config,
             list(args),
         )
 
@@ -187,7 +188,9 @@ class ChangedPathScopeTests(NamingScopeCase):
         self.commit()
         head = self.git("rev-parse", "HEAD").strip()
         assert (
-            layout.run(self.repo, self.profile, ["--base", self.base, "--head", head])
+            layout.run(
+                self.repo, self.repo_config, ["--base", self.base, "--head", head]
+            )
             == []
         )
 
@@ -199,10 +202,10 @@ class ChangedPathScopeTests(NamingScopeCase):
         for checker in ("naming", "structure", "path-check"):
             with self.subTest(checker=checker):
                 selected, findings = whole_repo.configured_steps({
-                    "guardrails": {"check": {"run": [checker]}}
+                    "checkers": {"check": {"run": [checker]}}
                 })
                 assert selected == []
-                assert any(f.rule_id == "PROFILE.complete" for f in findings)
+                assert any(f.rule_id == "CONFIG.complete" for f in findings)
         assert "naming" not in whole_repo.DEFAULT_STEPS
         assert "structure" not in whole_repo.DEFAULT_STEPS
 
@@ -227,7 +230,7 @@ class StructureScopeTests(NamingScopeCase):
                 assert not any(f.rule_id == "TEST.placement" for f in found), found
 
     def test_staged_structure_reads_index_contents_not_worktree_contents(self) -> None:
-        self.profile["guardrails"]["structure"]["forbidden_imports"] = [
+        self.repo_config["checkers"]["layout"]["forbidden_imports"] = [
             {"root": "catalogue", "modules": ["requests"]},
         ]
         self.write("catalogue/network.py", "import requests\n")
@@ -243,7 +246,7 @@ class StructureScopeTests(NamingScopeCase):
     def test_new_instance_requires_marker_but_existing_instance_is_not_rejudged(
         self,
     ) -> None:
-        self.profile["guardrails"]["structure"]["instances"] = [
+        self.repo_config["checkers"]["layout"]["instances"] = [
             {"root": "catalogue", "depth": 1, "marker": "manifest.json"},
         ]
         self.write("catalogue/archive/reader.py")
@@ -261,12 +264,12 @@ class StructureScopeTests(NamingScopeCase):
 
     def test_naming_command_shares_event_and_full_scan_scope(self) -> None:
         self.write("legacyUtils/misc.py", "VALUE = 2\n")
-        modules = dispatch.module_names("naming", self.profile)
+        modules = dispatch.module_names("naming", self.repo_config)
         assert (
             dispatch.run_modules(
                 modules,
                 self.repo,
-                self.profile,
+                self.repo_config,
                 ["--event", "edit", "legacyUtils/misc.py"],
             )
             == []
@@ -274,14 +277,14 @@ class StructureScopeTests(NamingScopeCase):
         self.write("catalogue/misc.py")
         self.git("add", "catalogue/misc.py")
         found = dispatch.run_modules(
-            modules, self.repo, self.profile, ["--event", "staged"]
+            modules, self.repo, self.repo_config, ["--event", "staged"]
         )
         assert any(
             f.path == "catalogue/misc.py" and f.rule_id == "NAME.conventions"
             for f in found
         )
         assert not any("legacyUtils" in f.path for f in found)
-        found = dispatch.run_modules(modules, self.repo, self.profile, ["--all"])
+        found = dispatch.run_modules(modules, self.repo, self.repo_config, ["--all"])
         assert any(
             "legacyUtils" in f.path and f.rule_id == "NAME.conventions" for f in found
         )
@@ -321,31 +324,28 @@ class ProveScopeTests(NamingScopeCase):
 
     def test_prove_blocks_new_bad_name_but_not_legacy_names_or_placement(self) -> None:
         harness = self.root / "harness"
-        engine = harness / "agent/extensions/dynaflows/engine"
-        engine.mkdir(parents=True)
-        source_engine = ROOT / "agent/extensions/dynaflows/engine"
-        shutil.copyfile(source_engine / "workflows.py", engine / "workflows.py")
-        (engine / "guardrails").symlink_to(
-            source_engine / "guardrails", target_is_directory=True
-        )
-        library = harness / "agent/extensions/dynaflows/lib"
-        library.mkdir(parents=True)
+        extension = harness / "agent/extensions/agent-rails"
+        (extension / "engine").mkdir(parents=True)
+        (extension / "lib").mkdir()
+        source_extension = ROOT / "agent/extensions/agent-rails"
         shutil.copyfile(
-            ROOT / "agent/extensions/dynaflows/lib/repo_record.py",
-            library / "repo_record.py",
+            source_extension / "lib/rails_kernel.py", extension / "lib/rails_kernel.py"
         )
-        record = harness / "repos/scope/catalogue"
-        record.mkdir(parents=True)
-        (record / "gate.json").write_text(
-            json.dumps({
-                "schemaVersion": 2,
-                "checks": {"commit": ["true"]},
-            })
+        (extension / "engine/guardrails").symlink_to(
+            source_extension / "engine/guardrails", target_is_directory=True
         )
-        (record / "profile.md").write_text(
-            "---\n" + json.dumps(self.profile) + "\n---\n"
+        (extension / "engine/data").symlink_to(
+            source_extension / "engine/data", target_is_directory=True
         )
         self.git("remote", "add", "origin", "https://github.com/scope/catalogue.git")
+        write_config(
+            self.repo,
+            config(
+                **self.repo_config,
+                commands={"commit": ["true"]},
+                ci={"enabled": False},
+            ),
+        )
         manifest = self.root / "manifest.json"
         frozen = json.dumps({
             "schemaVersion": 1,
@@ -374,9 +374,9 @@ class ProveScopeTests(NamingScopeCase):
             self.environment, PATH=str(binary) + os.pathsep + os.environ.get("PATH", "")
         )
         driver = (
-            "import json, sys; sys.path.insert(0, sys.argv[1]); import workflows; "
+            "import json, sys; sys.path.insert(0, sys.argv[1]); import rails_kernel; "
             "r, p, h, m, d, o, t = sys.argv[2:9]; "
-            "print(json.dumps(workflows.prove(r, p, h, (m, d), o, target_ref=t)))"
+            "print(json.dumps(rails_kernel.prove(r, p, h, (m, d), o, target_ref=t)))"
         )
 
         def prove() -> dict[str, Any]:
@@ -388,7 +388,7 @@ class ProveScopeTests(NamingScopeCase):
                     "-S",
                     "-c",
                     driver,
-                    str(engine),
+                    str(extension / "lib"),
                     str(self.repo),
                     self.base,
                     head,
@@ -421,70 +421,6 @@ class ProveScopeTests(NamingScopeCase):
         )
         assert not any("legacyUtils" in message for message in result["blocking"])
 
-    def test_structure_judgment_payload_marks_introductions_and_keeps_legacy_as_context(
-        self,
-    ) -> None:
-        from guardrails.commands.structure import state
-
-        self.write("legacyUtils/reader.py")
-        self.write("legacyUtils/shipping/writer.py")
-        self.commit()
-        head = self.git("rev-parse", "HEAD").strip()
-        units = state.extract(self.repo, self.base, head, self.profile)
-        legacy = units["legacyUtils"]
-        assert legacy["introduced_paths"] == [
-            "legacyUtils/reader.py",
-            "legacyUtils/shipping/writer.py",
-        ]
-        assert legacy["introduced_directories"] == ["legacyUtils/shipping"]
-        assert legacy["files"] == legacy["introduced_paths"]
-        assert any(
-            "legacyUtils/misc.py" in context["files"]
-            for context in legacy["related_context"]
-        )
-        assert "folder_name_coverage" not in legacy["judgment_questions"]
-        assert "technical_kind_grouping" not in legacy["judgment_questions"]
-        assert "sibling_naming_pattern" not in legacy["judgment_questions"]
-        assert "overlapping_responsibilities" not in legacy["judgment_questions"]
-        assert (
-            "folder_name_coverage"
-            in units["legacyUtils/shipping"]["judgment_questions"]
-        )
-        assert "legacyUtils/misc.py" not in legacy["introduced_paths"]
-        assert units["legacyUtils/shipping"]["introduced_paths"] == [
-            "legacyUtils/shipping/writer.py"
-        ]
-
-    def test_structure_dispatch_judges_new_ancestor_directories_but_not_legacy_parents(
-        self,
-    ) -> None:
-        from guardrails.commands.structure import state
-
-        self.write("catalogue/shipping/parcel/reader.py")
-        self.commit()
-        head = self.git("rev-parse", "HEAD").strip()
-        units = state.extract(self.repo, self.base, head, self.profile)
-        assert set(units) == {"catalogue/shipping", "catalogue/shipping/parcel"}
-        for unit in units.values():
-            assert "folder_name_coverage" in unit["judgment_questions"]
-            assert "catalogue" not in unit["introduced_directories"]
-
-    def test_structure_dispatch_does_not_require_legacy_prefix_members_to_move(
-        self,
-    ) -> None:
-        from guardrails.commands.structure import state
-
-        self.write("catalogue/audit_reader.py")
-        self.commit()
-        base = self.git("rev-parse", "HEAD").strip()
-        self.write("catalogue/audit_writer.py")
-        self.commit()
-        head = self.git("rev-parse", "HEAD").strip()
-        unit = state.extract(self.repo, base, head, self.profile)["catalogue"]
-        assert unit["files"] == ["catalogue/audit_writer.py"]
-        assert "prefix_should_be_folder" not in unit["judgment_questions"]
-        assert unit["cluster"] == []
-
     def test_named_directory_expands_only_its_introduced_files(self) -> None:
         self.write("catalogue/reader.py", "VALUE = 2\n")
         self.write("catalogue/misc.py")
@@ -501,7 +437,7 @@ class ProveScopeTests(NamingScopeCase):
     def test_configured_python_path_rules_apply_at_edit_commit_and_pr_events(
         self,
     ) -> None:
-        self.profile["guardrails"]["python"] = {
+        self.repo_config["checkers"]["python"] = {
             "maintained_roots": ["catalogue", "legacyUtils"]
         }
         self.write("legacyUtils/writer.py")
@@ -527,7 +463,7 @@ class ProveScopeTests(NamingScopeCase):
     def test_path_check_reuses_python_path_rules_without_content_quality(self) -> None:
         from guardrails.commands.python_policy import quality
 
-        self.profile["guardrails"]["python"] = {
+        self.repo_config["checkers"]["python"] = {
             "maintained_roots": ["catalogue"],
             "class_limits": {"max_lines": 1},
         }
@@ -537,11 +473,11 @@ class ProveScopeTests(NamingScopeCase):
         )
         found = self.findings("--event", "edit", "catalogue/cart.py")
         assert not any(f.rule_id == "PYQ200" for f in found)
-        content = quality.run(self.repo, self.profile, ["catalogue/cart.py"])
+        content = quality.run(self.repo, self.repo_config, ["catalogue/cart.py"])
         assert any(f.rule_id == "PYQ200" for f in content)
 
     def test_non_python_skill_names_follow_the_same_new_segment_scope(self) -> None:
-        self.profile["guardrails"]["python"] = {
+        self.repo_config["checkers"]["python"] = {
             "maintained_roots": ["catalogue"],
             "skill_roots": ["skills"],
         }

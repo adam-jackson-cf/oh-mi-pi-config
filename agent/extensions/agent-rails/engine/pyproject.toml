@@ -1,0 +1,28 @@
+[project]
+name = "guardrails"
+version = "3.0.0"
+description = "Harness-side checkers for the agent-rails rule catalogue."
+requires-python = ">=3.11"
+# The harness runs this project with `uv run --project <this folder>` in <checkout>/.venv-engine
+# (lib/engine-run.ts), never engine/.venv; repositories never install
+# it. `check` needs ast-grep for the adapter lint step, so it is a base dependency.
+dependencies = ["ast-grep-py==0.51.0"]
+
+[project.scripts]
+guardrails = "guardrails.commands.cli:main"
+
+[project.optional-dependencies]
+# The code index behind the duplication and placement proposers embeds definitions with a pinned
+# model; the harness runs those commands with `--extra index`, and CI never does.
+index = ["fastembed==0.9.1", "huggingface-hub==1.33.0", "numpy==2.4.6"]
+pytest = ["pytest==9.1.1"]
+
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["guardrails*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.md", "*.ts", "*.txt"]

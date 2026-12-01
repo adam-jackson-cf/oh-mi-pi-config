@@ -57,7 +57,7 @@ if [[ "$tier" == t2 ]] && command -v go >/dev/null; then
 fi
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-preload="$repo_root/agent/extensions/dynaflows/engine/guardrails/commands/adapters/bun_test/preload.ts"
+preload="$repo_root/agent/extensions/agent-rails/engine/guardrails/commands/adapters/bun_test/preload.ts"
 
 run_bun() {
   local args=() file file_tier
@@ -73,8 +73,10 @@ print(f"start({json.dumps(settings)});")
 EOF
   # Seam tests run real git, uv and omp subprocesses, so a slower gate machine stretches them;
   # their per-test timeout matches tests/test_ci_gate.py PROCESS_TIMEOUT, not bun's 5 s default.
+  # They spend that time waiting on those processes, so the seam files run on one isolated
+  # worker each (--parallel defaults to the CPUs this process may use).
   if [[ "$tier" == t2 ]]; then
-    args+=(--timeout 60000)
+    args+=(--timeout 60000 --parallel)
   fi
   args+=(--preload "$entry")
   git ls-files -z -co --exclude-standard -- 'tests/*.test.ts' >"$scratch/bun-files"
@@ -106,9 +108,10 @@ run_pytest() {
     exit 1
   fi
   if [[ "$tier" == t1 ]]; then
-    args+=(-p guardrails.commands.adapters.pytest.plugin '--omp-guard=fast-tier,user-data' -m fast)
+    args+=(-p guardrails.commands.adapters.pytest.plugin '--guardrails-guard=fast-tier,user-data' -m fast)
   else
-    args+=(-p guardrails.commands.adapters.pytest.plugin '--omp-guard=user-data' -m seam -n auto)
+    # --durations names the slowest seams, so gate-time growth is traceable from the job log.
+    args+=(-p guardrails.commands.adapters.pytest.plugin '--guardrails-guard=user-data' -m seam -n auto --durations=25)
   fi
   if [[ -n "$coverage" ]]; then
     COVERAGE_FILE="$coverage/python.coverage" uv run --locked pytest "${args[@]}" \

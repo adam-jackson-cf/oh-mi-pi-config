@@ -1,0 +1,42 @@
+{
+  "name": "go",
+  "extensions": [
+    ".go"
+  ],
+  "file": [],
+  "directory": [
+    "lowercase"
+  ],
+  "fixed_files": [
+    "doc.go",
+    "main.go"
+  ],
+  "package_files": true,
+  "fixed_folders": [
+    "internal",
+    "cmd",
+    "testdata",
+    "vendor"
+  ],
+  "ignored_folders": [
+    "vendor"
+  ],
+  "test_patterns": [
+    "*_test.go"
+  ],
+  "test_like_patterns": [
+    "test_*.go"
+  ],
+  "placement": {
+    "root": "tests",
+    "test_data_dirs": [
+      "__snapshots__",
+      "golden",
+      "goldens",
+      "testdata"
+    ],
+    "fixtures_dir": "fixtures",
+    "support_dir": "support",
+    "beside_code": true
+  }
+}
