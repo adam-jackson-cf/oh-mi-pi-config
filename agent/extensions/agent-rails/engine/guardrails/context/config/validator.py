@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
-from guardrails.context.config import ownership, packs, section_schema
+from guardrails.context.config import ownership, packs, python_settings, section_schema
 from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.foundation.child_env import clean_environment
 from guardrails.foundation.decision_store import shadow_capable
@@ -66,8 +66,6 @@ MERGE_METHODS = ("rebase", "merge")
 SKILLS = ("setup-repo-proofs", "test-guidance")
 CHECK_STEPS = tuple(packs.steps())
 DEFAULT_STEPS = packs.default_steps()
-FANOUT_STEP = "python-fanout"
-DRAFTED_BY_INIT = "guardrails init drafts it from pyproject.toml"
 CODE_RULE_KINDS = frozenset({"tool", "bespoke"})
 TEST_KEYS = (
     "tiers",
@@ -562,46 +560,8 @@ def engine_runs(checkers: dict[str, Any], step: str) -> bool:
     )
 
 
-def _package_names(value: object) -> str | None:
-    if (
-        isinstance(value, list)
-        and value
-        and all(isinstance(item, str) and item.isidentifier() for item in value)
-    ):
-        return None
-    return "must be a non-empty list of top-level Python package names"
-
-
-def _source_roots(value: object) -> str | None:
-    if isinstance(value, list) and section_schema.texts_problem(value) is None:
-        return None
-    return "must be a non-empty list of repo-relative folders"
-
-
-def _fanout_roots(python: dict[str, Any], path: str, problems: Problems) -> None:
-    roots = python.get("source_roots")
-    if roots is None:
-        problems.append((
-            f"{path}.source_roots",
-            f"is missing: {FANOUT_STEP} needs the folders the first-party packages "
-            'import from (["src"] for a src layout, ["."] for packages at the '
-            f"repository root); {DRAFTED_BY_INIT}",
-        ))
-    elif problem := _source_roots(roots):
-        problems.append((f"{path}.source_roots", problem))
-    fanout = python.get("fanout", {})
-    if not isinstance(fanout, dict):
-        problems.append((f"{path}.fanout", "must be an object"))
-        return
-    packages = fanout.get("root_packages")
-    if packages is None:
-        problems.append((
-            f"{path}.fanout.root_packages",
-            f"is missing: {FANOUT_STEP} needs the first-party top-level packages "
-            f'whose imports it counts (["shop"] for src/shop); {DRAFTED_BY_INIT}',
-        ))
-    elif problem := _package_names(packages):
-        problems.append((f"{path}.fanout.root_packages", problem))
+def fanout_runs(checkers: dict[str, Any]) -> bool:
+    return engine_runs(checkers, python_settings.FANOUT_STEP)
 
 
 def _checkers(value: object, path: str, problems: Problems) -> None:
@@ -609,8 +569,8 @@ def _checkers(value: object, path: str, problems: Problems) -> None:
     if not isinstance(value, dict):
         return
     python = value.get("python")
-    if isinstance(python, dict) and engine_runs(value, FANOUT_STEP):
-        _fanout_roots(python, f"{path}.python", problems)
+    if isinstance(python, dict) and fanout_runs(value):
+        python_settings.fanout_roots(python, f"{path}.python", problems)
     problems.extend(section_schema.refused_checker_keys(value, path))
     check = value.get("check")
     if isinstance(check, dict) and "run" in check:
@@ -758,16 +718,7 @@ def _approvals(value: object, path: str, problems: Problems) -> None:
     found: Problems = []
     _list_of(APPROVAL)(value, path, found)
     entries = value if isinstance(value, list) else []
-    retired = {
-        f"{path}[{index}].kind": section_schema.RETIRED_APPROVAL_KINDS[entry["kind"]]
-        for index, entry in enumerate(entries)
-        if isinstance(entry, dict)
-        and entry.get("kind") in section_schema.RETIRED_APPROVAL_KINDS
-    }
-    problems.extend(
-        (key, f"is refused: {retired[key]}" if key in retired else message)
-        for key, message in found
-    )
+    problems.extend(section_schema.with_retired_kinds(path, entries, found))
     _unique(value, path, ("kind", "target"), problems)
     for index, entry in enumerate(entries):
         if (
@@ -940,15 +891,11 @@ def _cross_problems(config: Mapping[str, Any], origin: str | None) -> Problems:
     return problems + _approval_problems(config)
 
 
-def _retired(path: str, message: str) -> str:
-    reason = section_schema.RETIRED_KEYS.get(path)
-    if reason is None or message != UNKNOWN_KEY_PROBLEM:
-        return message
-    return f"is refused: {reason}"
-
-
 def _rendered(problems: Problems) -> list[str]:
-    return [f"{path}: {_retired(path, message)}" for path, message in problems]
+    return [
+        f"{path}: {section_schema.retired_message(path, message, UNKNOWN_KEY_PROBLEM)}"
+        for path, message in problems
+    ]
 
 
 def validate(config: object, *, origin: str | None) -> list[str]:

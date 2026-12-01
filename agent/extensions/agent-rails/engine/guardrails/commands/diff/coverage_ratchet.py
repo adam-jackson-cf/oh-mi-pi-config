@@ -167,12 +167,14 @@ def pack_findings(
     findings += floor_findings(floors[0], floors[1])
     findings += exclusion_findings(base, head)
     excluded = as_list(checker_settings(config, "check").get("exclude"))
-    for change in changed_files(repo, diff):
+    changes = changed_files(repo, diff)
+    pack_of = packs.path_packs(repo, [change.path for change in changes])
+    for change in changes:
         if (
             change.status == DELETED
             or conventions.ignored_path(change.path)
             or matches_any(change.path, excluded)
-            or packs.path_pack(repo, change.path) != pack
+            or pack_of[change.path] != pack
         ):
             continue
         findings += pragma_findings(repo, diff, change, pack, base.markers)
