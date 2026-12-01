@@ -362,12 +362,21 @@ def fetch(job: Path) -> None:
         )
 
 
+def status_description(result: dict[str, Any]) -> str:
+    """The final status text: the outcome, then the gate's own run time and its queue wait."""
+    reason = result.get("error") or (
+        "passed" if result["state"] == "success" else f"exit {result['exitCode']}"
+    )
+    return (
+        f"{result['state']}: {reason} (run {result['durationSeconds']:.0f}s, "
+        f"queued {result['queuedSeconds']:.0f}s)"
+    )
+
+
 def republish(job: Path, repo: str, result: dict[str, Any]) -> bool:
     """Retry the final status publication a cached result failed; True once it is published."""
     state = result["state"]
-    description = (
-        f"{state}: {result.get('error') or 'gate'} ({result['durationSeconds']:.1f}s)"
-    )
+    description = status_description(result)
     try:
         if os.environ.get(repositories()[repo]["tokenEnv"]):
             publish(job, state, description)
@@ -509,6 +518,7 @@ def submit(repo: str, sha: str) -> int:
                 "startedAt": now(),
                 "finishedAt": now(),
                 "durationSeconds": 0,
+                "queuedSeconds": 0,
                 "error": "submission failed",
             }
             save(job / "result.json", failed)
@@ -627,6 +637,7 @@ class Attempt:
     state: str = "error"
     code: int = 1
     reason: str | None = None
+    queued: float | None = None
 
 
 def terminated(signum: int, frame: FrameType | None) -> NoReturn:
@@ -860,6 +871,7 @@ def execute(job: Path, metadata: dict[str, Any]) -> int:
         with (job / "log").open("a", buffering=1) as log:
             try:
                 with slot() as index, container_lifetime(podman, container, log):
+                    attempt.queued = time.monotonic() - start
                     running(job, index, log)
                     with slot_resources(index), deadline_alarm(run_timeout()):
                         run_gate(attempt, podman, container, log)
@@ -886,7 +898,9 @@ def execute(job: Path, metadata: dict[str, Any]) -> int:
         )
     finally:
         signal.signal(signal.SIGTERM, previous)
-        duration = round(time.monotonic() - start, 3)
+        total = time.monotonic() - start
+        # A job that never got a slot spent all its time queued.
+        queued = total if attempt.queued is None else attempt.queued
         result = {
             **attempt.metadata,
             "image": attempt.image,
@@ -894,14 +908,13 @@ def execute(job: Path, metadata: dict[str, Any]) -> int:
             "state": attempt.state,
             "startedAt": started,
             "finishedAt": now(),
-            "durationSeconds": duration,
+            "durationSeconds": round(total - queued, 3),
+            "queuedSeconds": round(queued, 3),
         }
         if attempt.reason:
             result["error"] = attempt.reason
         shutil.rmtree(job / "src", ignore_errors=True)
-    return finish(
-        job, result, f"{attempt.state}: {attempt.reason or 'gate'} ({duration:.1f}s)"
-    )
+    return finish(job, result, status_description(result))
 
 
 def build_parser() -> argparse.ArgumentParser:
