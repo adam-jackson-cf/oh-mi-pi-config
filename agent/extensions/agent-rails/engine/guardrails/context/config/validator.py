@@ -831,7 +831,10 @@ def _cross_problems(config: Mapping[str, Any], origin: str | None) -> Problems:
         and ci.get("runner") == "ci-gate"
         and "ci" not in commands
     ):
-        problems.append(("commands.ci", "is missing: the ci-gate runner runs it"))
+        problems.append((
+            "commands.ci",
+            "is missing: a ci-gate repository declares its full CI suite here",
+        ))
     audit = gates.get("audit")
     if (
         isinstance(audit, bool)

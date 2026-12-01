@@ -15,10 +15,9 @@ import unittest
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from test_agentrails_fixture import config as fixture_config
 
 from guardrails.host.process import run_text, start_logged
 
@@ -28,30 +27,13 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci_gate.py"
 PROCESS_TIMEOUT = 60
 REPO = "adam-jackson-cf/oh-mi-pi-config"
 TOKEN_ENV = "NUC_GATE_GITHUB_TOKEN_ADAM_JACKSON_CF"
-# A context other than 'gate' proves the status context comes from the config's ci.requiredContext.
+# A context other than 'gate' proves the status context comes from the declared ci-gate section.
 CONTEXT = "exact-head-gate"
-GATES = {
-    "commitChecks": True,
-    "pathCheck": True,
-    "prove": True,
-    "structureReview": True,
-    "audit": True,
-    "rules": {},
+GATE = {
+    "command": ["bash", "gate script.sh", "a'b"],
+    "context": CONTEXT,
+    "audit": ["bash", "audit script.sh"],
 }
-
-
-def settings(
-    commands: dict[str, list[str]] | None = None, **sections: Any
-) -> dict[str, Any]:
-    """A valid agent-rails config routing REPO's CI to ci-gate; `sections` replace whole sections."""
-    values: dict[str, Any] = {
-        "repo": {"slug": REPO, "defaultBranch": "main"},
-        "ci": {"enabled": True, "runner": "ci-gate", "requiredContext": CONTEXT},
-        "commands": commands or {"commit": ["true"], "audit": ["true"], "ci": ["true"]},
-        "gates": GATES,
-        **sections,
-    }
-    return fixture_config(**values)
 
 
 def mentions(call: list[str], text: str) -> bool:
@@ -138,20 +120,7 @@ class GateFixture(unittest.TestCase):
         self.git("config", "user.name", "Gate Test")
         self.git("config", "user.email", "gate@example.invalid")
         (self.source / ".devcontainer").mkdir()
-        self.config = self.root / "data/ci-gate/configs" / REPO / "config.json"
-        self.write_config(
-            settings({
-                "commit": ["bash", "commit only.sh"],
-                "audit": ["bash", "audit script.sh"],
-                "ci": ["bash", "gate script.sh", "a'b"],
-            })
-        )
-        (self.source / ".devcontainer/devcontainer.json").write_text(
-            json.dumps({
-                "build": {"dockerfile": "Containerfile"},
-                "postCreateCommand": ["echo", "setup words"],
-            })
-        )
+        self.devcontainer()
         (self.source / ".devcontainer/Containerfile").write_text("FROM test-image\n")
         (self.source / "gate script.sh").write_text('exit "${GATE_EXIT:-0}"\n')
         (self.source / "audit script.sh").write_text('exit "${AUDIT_EXIT:-0}"\n')
@@ -228,10 +197,16 @@ class GateFixture(unittest.TestCase):
             ["git", "-C", str(self.source), *args], timeout=PROCESS_TIMEOUT, check=True
         ).stdout.strip()
 
-    def write_config(self, values: dict[str, Any]) -> None:
-        """Place a config where config-import installs it, bypassing the import checks."""
-        self.config.parent.mkdir(parents=True, exist_ok=True)
-        self.config.write_text(json.dumps(values))
+    def devcontainer(self, gate: object = GATE, **fields: object) -> None:
+        """Write the devcontainer.json the gate reads; gate=None leaves out customizations."""
+        values: dict[str, object] = {
+            "build": {"dockerfile": "Containerfile"},
+            "postCreateCommand": ["echo", "setup words"],
+            **fields,
+        }
+        if gate is not None:
+            values["customizations"] = {"ci-gate": gate}
+        (self.source / ".devcontainer/devcontainer.json").write_text(json.dumps(values))
 
     def commit(self) -> str:
         self.git("add", ".")
@@ -471,15 +446,17 @@ class CiGateTests(GateFixture):
             json.loads(self.cli("status", REPO, self.sha).stdout)["state"] == "running"
         )
 
-    def test_missing_config_is_an_error_naming_config_import(self) -> None:
-        self.config.unlink()
-        self.submit()
-        self.cli("run", self.job(), expected=1)
-        result = json.loads(self.cli("wait", REPO, self.sha, expected=1).stdout)
+    def test_an_undeclared_gate_is_an_error_on_the_default_context(self) -> None:
+        self.devcontainer(gate=None)
+        sha = self.commit()
+        self.submit(sha)
+        self.cli("run", self.job(sha), expected=1)
+        result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
         assert result["state"] == "error"
-        assert "No agent-rails config for " + REPO in result["error"]
-        assert "config-import" in (self.job() / "log").read_text()
-        assert self.requests == [], "no status may go to a guessed context"
+        assert "declares no customizations.ci-gate section" in result["error"]
+        assert [r["body"]["context"] for r in self.requests] == ["gate"] * 3
+        assert self.requests[-1]["body"]["state"] == "error"
+        assert not any(argv[0] == "run" for argv in self.calls("podman"))
 
     def test_nonzero_gate_is_failure(self) -> None:
         self.submit()
@@ -551,12 +528,7 @@ class CiGateTests(GateFixture):
             with self.subTest(stage=stage):
                 (self.source / "retry-stage").write_text(stage)
                 if stage == "bootstrap":
-                    (self.source / ".devcontainer/devcontainer.json").write_text(
-                        json.dumps({
-                            "build": {"dockerfile": "Containerfile"},
-                            "postCreateCommand": "test -f bootstrap-ready",
-                        })
-                    )
+                    self.devcontainer(postCreateCommand="test -f bootstrap-ready")
                 sha = self.commit()
                 self.submit(sha)
                 launches = len(self.calls("systemd-run"))
@@ -602,27 +574,17 @@ class CiGateTests(GateFixture):
             "named-user",
         ):
             with self.subTest(failure=failure):
-                self.write_config(
-                    settings({
-                        "commit": ["true"],
-                        "audit": ["true"],
-                        "ci": ["true", failure],
-                    })
-                )
-                sha = self.commit()
+                gate = {**GATE, "command": ["true", failure], "audit": ["true"]}
                 if failure.startswith("bootstrap-"):
                     post = (
                         "exit 7"
                         if failure.endswith("string")
                         else ["bash", "-c", "exit 9"]
                     )
-                    (self.source / ".devcontainer/devcontainer.json").write_text(
-                        json.dumps({
-                            "build": {"dockerfile": "Containerfile"},
-                            "postCreateCommand": post,
-                        })
-                    )
-                    sha = self.commit()
+                    self.devcontainer(gate, postCreateCommand=post)
+                else:
+                    self.devcontainer(gate)
+                sha = self.commit()
                 self.submit(sha)
                 environment = {**self.env}
                 if failure == "build":
@@ -642,66 +604,50 @@ class CiGateTests(GateFixture):
                     assert result["error"] == "Container image user bun must be numeric"
                 assert list(self.job(sha).glob("execute-*")) == []
 
-    def test_config_without_a_ci_gate_route_is_an_unpublished_error(self) -> None:
-        github = {
-            "enabled": True,
-            "runner": "github-actions",
-            "requiredContext": "gate",
+    def test_malformed_declarations_are_errors_on_the_declared_context(self) -> None:
+        cases: dict[str, tuple[object, str, str]] = {
+            "no-command": ({"context": "custom"}, "custom", "command is missing"),
+            "string-command": (
+                {"command": "make ci"},
+                "gate",
+                "command in .devcontainer/devcontainer.json must be a non-empty list",
+            ),
+            "empty-command": ({"command": []}, "gate", "must be a non-empty list"),
+            "empty-argument": ({"command": ["make", ""]}, "gate", "non-empty list"),
+            "bad-audit": (
+                {"command": ["true"], "audit": "audit"},
+                "gate",
+                "customizations.ci-gate.audit",
+            ),
+            "bad-context": (
+                {"command": ["true"], "context": 7},
+                "gate",
+                "context in .devcontainer/devcontainer.json must be a non-empty string",
+            ),
+            "not-an-object": (["true"], "gate", "declares no customizations.ci-gate"),
         }
-        cases: dict[str, tuple[object, str]] = {
-            "missing-config": (None, "No agent-rails config for " + REPO),
-            "malformed-json": ("{", "is not valid JSON"),
-            "ci-disabled": (
-                settings(ci={"enabled": False}),
-                f"config for {REPO} does not route CI to ci-gate",
-            ),
-            "github-actions": (
-                settings(ci=github),
-                f"config for {REPO} does not route CI to ci-gate",
-            ),
-            "other-repo": (
-                settings(repo={"slug": "other/repo", "defaultBranch": "main"}),
-                "but the origin remote names " + repr(REPO),
-            ),
-            "missing-ci-command": (
-                settings({"commit": ["true"], "audit": ["true"]}),
-                "commands.ci: is missing",
-            ),
-            "audit-gate-without-command": (
-                settings({"commit": ["true"], "ci": ["true"]}),
-                "gates.audit: must be true exactly when commands.audit is present",
-            ),
-            "unknown-key": (
-                {**settings(), "colour": "blue"},
-                "colour",
-            ),
-            "wrong-schema": ({**settings(), "schemaVersion": 2}, "schemaVersion"),
-        }
-        for failure, (values, named) in cases.items():
+        for failure, (gate, context, named) in cases.items():
             with self.subTest(failure=failure):
-                if values is None:
-                    self.config.unlink(missing_ok=True)
-                elif isinstance(values, str):
-                    self.config.write_text(values)
-                else:
-                    self.write_config(cast(dict[str, Any], values))
+                self.devcontainer(gate)
                 sha = self.commit()
                 before = len(self.requests)
                 self.submit(sha)
-                assert "context" not in json.loads(
-                    (self.job(sha) / "job.json").read_text()
-                )
                 self.cli("run", self.job(sha), expected=1)
-                waited = self.cli("wait", REPO, sha, expected=1)
-                result = json.loads(waited.stdout)
+                result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
                 assert result["state"] == "error"
-                assert "ci.requiredContext" in result["publicationError"]
-                # The run's error names what the config check refused.
                 assert named in result["error"], result["error"]
-                assert "ci.requiredContext" in waited.stderr
-                assert len(self.requests) == before, (
-                    "no status may go to a guessed context"
-                )
+                published = self.requests[before:]
+                assert [r["body"]["context"] for r in published] == [context] * 3
+                assert published[-1]["body"]["state"] == "error"
+
+    def test_unreadable_devcontainer_is_an_error_on_the_default_context(self) -> None:
+        (self.source / ".devcontainer/devcontainer.json").write_text("{")
+        sha = self.commit()
+        self.submit(sha)
+        self.cli("run", self.job(sha), expected=1)
+        result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
+        assert result["state"] == "error"
+        assert self.requests[-1]["body"]["context"] == "gate"
 
     def test_submit_fails_before_job_state_without_infisical_settings(self) -> None:
         for name in ("CI_GATE_INFISICAL_PROJECT", "CI_GATE_INFISICAL_ENV"):
@@ -851,7 +797,10 @@ class CiGateTests(GateFixture):
 
     def test_image_configuration_without_build(self) -> None:
         (self.source / ".devcontainer/devcontainer.json").write_text(
-            json.dumps({"image": "example/pinned:tag"})
+            json.dumps({
+                "image": "example/pinned:tag",
+                "customizations": {"ci-gate": GATE},
+            })
         )
         sha = self.commit()
         self.submit(sha)
@@ -973,79 +922,20 @@ class SlotTests(GateFixture):
 
 
 class AuditGateTests(GateFixture):
-    def test_gates_audit_off_runs_setup_without_the_audit(self) -> None:
-        self.write_config(
-            settings(
-                {"commit": ["true"], "ci": ["bash", "gate script.sh"]},
-                gates={**GATES, "audit": False},
-            )
-        )
+    def test_no_audit_runs_setup_alone_and_context_defaults_to_gate(self) -> None:
+        self.devcontainer({"command": ["bash", "gate script.sh"]})
+        sha = self.commit()
         self.env["AUDIT_EXIT"] = "3"
-        self.submit()
-        self.cli("run", self.job())
-        result = json.loads(self.cli("wait", REPO, self.sha).stdout)
-        assert (result["state"], result["context"]) == ("success", CONTEXT)
+        self.submit(sha)
+        self.cli("run", self.job(sha))
+        result = json.loads(self.cli("wait", REPO, sha).stdout)
+        assert (result["state"], result["context"]) == ("success", "gate")
         setup, gate = [argv for argv in self.calls("podman") if argv[0] == "run"]
         assert "echo 'setup words'" in setup[-1]
         assert setup[-1].endswith(": > /ci-gate-state/bootstrapped")
         assert "audit script.sh" not in setup[-1]
         assert "--network=none" in gate
         assert gate[-1] == "exec bash 'gate script.sh'"
-
-
-class ConfigImportTests(GateFixture):
-    def test_import_installs_a_valid_allowlisted_config_atomically(self) -> None:
-        self.config.unlink()
-        exported = self.root / "export.json"
-        values = settings(
-            ci={"enabled": True, "runner": "ci-gate", "requiredContext": "imported"}
-        )
-        exported.write_text(json.dumps(values, indent=1))
-        imported = self.cli("config-import", exported)
-        assert str(self.config) in imported.stdout
-        assert json.loads(self.config.read_text()) == values
-        assert sorted(path.name for path in self.config.parent.iterdir()) == [
-            "config.json"
-        ], "no temporary file is left behind"
-        values["ci"]["requiredContext"] = "replaced"
-        exported.write_text(json.dumps(values))
-        self.cli("config-import", exported)
-        assert (
-            json.loads(self.config.read_text())["ci"]["requiredContext"] == "replaced"
-        )
-        self.submit()
-        self.cli("run", self.job())
-        assert [r["body"]["context"] for r in self.requests] == ["replaced"] * 3
-
-    def test_import_refuses_unlisted_invalid_and_unreadable_files(self) -> None:
-        before = self.config.read_text()
-        exported = self.root / "export.json"
-        cases: dict[str, tuple[str | None, str]] = {
-            "unlisted": (
-                json.dumps(
-                    settings(repo={"slug": "other/repo", "defaultBranch": "main"})
-                ),
-                "repo.slug 'other/repo' is not allowlisted in ci-gate-repos.json",
-            ),
-            "invalid": (
-                json.dumps(settings({"commit": ["true"], "ci": ["true"]})),
-                "gates.audit: must be true exactly when commands.audit is present",
-            ),
-            "malformed": ("{", "is not valid JSON"),
-            "missing": (None, "does not exist"),
-        }
-        for case, (text, named) in cases.items():
-            with self.subTest(case=case):
-                if text is None:
-                    exported.unlink(missing_ok=True)
-                else:
-                    exported.write_text(text)
-                refused = self.cli("config-import", exported, expected=1)
-                assert named in refused.stderr, refused.stderr
-                assert self.config.read_text() == before
-                assert sorted(p.name for p in self.config.parent.iterdir()) == [
-                    "config.json"
-                ]
 
 
 class ImageCleanupTests(GateFixture):

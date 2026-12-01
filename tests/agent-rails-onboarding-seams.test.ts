@@ -263,7 +263,7 @@ describe("/agentrails onboard", () => {
 		await s.run("onboard");
 		await recordAll(s);
 		await s.run("configure");
-		assert.match(s.forms[1] ?? "", /commands\.ci: is missing: the ci-gate runner runs it/);
+		assert.match(s.forms[1] ?? "", /commands\.ci: is missing: a ci-gate repository declares its full CI suite here/);
 		assert.deepEqual(runners, ["github-actions", "ci-gate"], "the second form keeps the refused answers");
 		const config = s.read();
 		assert.deepEqual([config.autonomy, config.ci, config.mergePolicies], [

@@ -30,7 +30,7 @@
     "ci.requiredContext: is missing"
   ],
   "ci-gate-without-ci-command.json": [
-    "commands.ci: is missing: the ci-gate runner runs it"
+    "commands.ci: is missing: a ci-gate repository declares its full CI suite here"
   ],
   "dependency-impact-listed.json": [
     "judgments.dependency-severity/impact: is not configurable: the severity rubric needs it"
