@@ -1032,6 +1032,11 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	async function handoffReasons(ctx: ExtensionContext, state: State): Promise<Refusal[]> {
 		const reasons: Refusal[] = [];
 		for (const root of state.pathFailures.keys()) {
+			// A removed worktree took its failing paths with it: nothing is left to check or commit.
+			if (!await access(root).then(() => true, () => false)) {
+				state.pathFailures.delete(root);
+				continue;
+			}
 			const scope = await railsScope(ctx, root);
 			if (scope.kind === "unresolved") reasons.push(unresolvedRefusal(scope.reason));
 			if (scope.kind !== "governed") continue;
