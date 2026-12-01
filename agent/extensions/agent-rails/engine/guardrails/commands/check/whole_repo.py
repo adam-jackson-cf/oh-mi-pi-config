@@ -18,9 +18,9 @@ from guardrails.context.changes import (
 from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.context.config.validator import CHECK_STEPS
+from guardrails.context.scope import git
 from guardrails.foundation.findings import Finding, config_label
 from guardrails.foundation.inventory import InventoryError, as_list, repo_paths
-from guardrails.host.process import run_bytes
 from guardrails.subcommand.dispatch import (
     config_finding,
     module_names,
@@ -198,23 +198,16 @@ def staged_paths(repo: Path) -> set[str]:
     }
 
 
-def _git(repo: Path, *args: str) -> bytes:
-    result = run_bytes(["git", "-C", str(repo), *args], check=False)
-    if result.returncode:
-        raise InventoryError(result.stderr.decode(errors="replace").strip())
-    return result.stdout
-
-
 @contextmanager
 def base_checkout(repo: Path, commit: str) -> Generator[Path, None, None]:
     """The base commit's files in a private repository, so its checkers list them with git."""
     with tempfile.TemporaryDirectory(prefix="omp-check-base-") as scratch:
         root = Path(scratch)
-        archive = _git(repo, "archive", "--format=tar", commit)
+        archive = git(repo, "archive", "--format=tar", commit)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(root, filter="data")
-        _git(root, "init", "-q")
-        _git(root, "add", "-A")
+        git(root, "init", "-q")
+        git(root, "add", "-A")
         yield root
 
 
