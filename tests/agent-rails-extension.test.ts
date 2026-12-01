@@ -4,13 +4,14 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
+import { CI_RUNNER } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 
 const railsConfig = join(import.meta.dir, "../agent/extensions/agent-rails/rails.yml");
 const ciRunner = resolve(import.meta.dir, "../scripts/ci_runner.py");
 
 test("ci-runner commands come from the extension's own location, never a host literal", async () => {
 	const source = readFileSync(join(import.meta.dir, "../agent/extensions/agent-rails/index.ts"), "utf8");
-	assert.ok(source.includes('resolve(import.meta.dir, "../../../scripts/ci_runner.py")'), "path is derived from import.meta.dir");
+	assert.equal(CI_RUNNER, ciRunner, "the rails name the checkout's own scripts/ci_runner.py");
 	for (const literal of [homedir(), "/Users/", "ssh ", "BatchMode", "--timeout", "ci_gate.py"]) {
 		assert.equal(source.includes(literal), false, `rails source must not hold ${literal}`);
 	}

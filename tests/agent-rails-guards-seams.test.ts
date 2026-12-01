@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { test } from "bun:test";
-import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, harness, checkDestinationRepository, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
+import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, harness, checkDestinationRepository, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, ciRunner, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
 
 	test("inspection and look-alikes pass, and the writes the rails cannot check are refused outright", async () => {
 		const h = harness();
@@ -438,6 +438,14 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 		]) assert.equal(await h.call("bash", { command }), undefined, command);
 		const commitTier = join(import.meta.dir, "../scripts/run-ci-quality-gates.sh");
 		assert.equal(isBlocked(await h.call("bash", { command: `bash ${commitTier} --tier commit` })), false, "the repository's own gate script parses");
+		for (const verb of ["submit", "wait", "status", "logs"]) {
+			const command = `python3 ${ciRunner} ${verb} ci-gate owner/repo ${ciHead}`;
+			assert.equal(await h.call("bash", { command }), undefined, `the rails' own CI runner, as their merge refusal names it: ${command}`);
+		}
+		writeFileSync(join(h.root, "ci_runner.py"), readFileSync(ciRunner, "utf8"));
+		for (const command of [`python3 ci_runner.py submit ci-gate owner/repo ${ciHead}`, `python3 ${ciRunner} gh-anything`]) {
+			assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
+		}
 	} finally { h.cleanup(); }
 });
 
