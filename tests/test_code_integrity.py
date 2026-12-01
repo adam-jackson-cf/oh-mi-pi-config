@@ -95,6 +95,28 @@ class IntegrityCommentTests(IntegrityCase):
         findings = self.check({"src/existing.py": "# updated\nx = 2\n"})
         assert [item.rule_id for item in findings] == ["CODE.no-comments"]
 
+    def test_an_owner_exception_covers_a_comment_finding_on_its_path_only(self) -> None:
+        excepted = {
+            **BASE_REPO_CONFIG,
+            "exceptions": [
+                {
+                    "rule": "CODE.no-comments",
+                    "path": "src/existing.py",
+                    "reason": "licence header kept until the vendored module is replaced",
+                    "approvedBy": "owner",
+                    "approvedAt": "2026-12-01",
+                }
+            ],
+        }
+        self.repo.commit({
+            "src/existing.py": "# updated\nx = 2\n",
+            "src/other.py": "# added\ny = 1\n",
+        })
+        findings = integrity.run(self.repo.path, excepted, ["--base", self.base])
+        assert [(item.rule_id, item.path) for item in findings] == [
+            ("CODE.no-comments", "src/other.py")
+        ]
+
     def test_tool_directives_are_exempt(self) -> None:
         python = [
             "#!/usr/bin/env python3",
