@@ -12,7 +12,9 @@ sys.path.insert(
 import pytest
 
 from guardrails.commands.check import placeholder_bodies, product_mocks
+from guardrails.commands.init import repo_controls
 from guardrails.commands.structure_naming import naming
+from guardrails.context.config import ownership
 from guardrails.context.config.suite_files import is_test_source
 from guardrails.foundation import conventions
 from guardrails.foundation.findings import catalogue_rules
@@ -355,6 +357,30 @@ class CodeIntegrityPackTests(unittest.TestCase):
                     assert pack in product_mocks.CHECKS
                     assert vocabulary["libraries"]
                     assert "not_applicable" not in entry
+
+
+class RepoControlCoverageTests(unittest.TestCase):
+    def test_every_ownable_rule_covers_every_language_pack_once(self) -> None:
+        for rule in ownership.ownable_rules():
+            for pack in conventions.language_packs():
+                with self.subTest(rule=rule, pack=pack):
+                    excluded = ownership.not_applicable(rule, pack)
+                    carried = bool(ownership.pack_controls(rule, pack))
+                    judged = pack in ownership.harness_packs(rule)
+                    assert (excluded is None) == (carried or judged)
+                    assert excluded is None or excluded["reason"].strip()
+
+    def test_controls_name_known_kinds_and_catalogue_rows(self) -> None:
+        rows = {rule["id"] for rule in catalogue_rules()}
+        for rule, entry in ownership.controls_data()["controls"].items():
+            assert rule in rows
+            assert entry["source"]
+            for pack in set(entry) - {"source"}:
+                assert pack in conventions.language_packs()
+                for control in entry[pack]:
+                    with self.subTest(rule=rule, pack=pack, control=control):
+                        assert control["kind"] in repo_controls.CONTROL_KINDS
+                        assert control.get("catalogue", rule) in rows
 
 
 class TestSourceTests(unittest.TestCase):

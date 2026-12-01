@@ -12,6 +12,7 @@ from test_diff_checks import BASE_REPO_CONFIG, FixtureRepo, rules
 from guardrails.commands import cli
 from guardrails.commands.check import integrity, whole_repo
 from guardrails.foundation.findings import Finding
+from guardrails.subcommand import dispatch
 
 pytestmark = pytest.mark.seam
 
@@ -463,6 +464,38 @@ class IntegrityCodeTests(IntegrityCase):
         })
         assert {item.path for item in findings} == set(sources)
         assert [item.rule_id for item in findings] == ["CODE.no-product-mocks"] * 6
+
+    def test_a_pack_s_own_code_checker_takes_its_rule_from_the_commit_check(
+        self,
+    ) -> None:
+        sources = {
+            "src/a.py": "from unittest import mock\ndef empty():\n    pass\n",
+            "src/a.ts": "import sinon from 'sinon';\n",
+        }
+        self.repo.commit(sources)
+        carried = {
+            "check": {
+                "repo": {
+                    "python": {
+                        "CODE.no-product-mocks": ["src/existing.py"],
+                    }
+                }
+            }
+        }
+        repo_config = {
+            **BASE_REPO_CONFIG,
+            "checkers": {**BASE_REPO_CONFIG.get("checkers", {}), **carried},
+        }
+        found = dispatch.run_modules(
+            ("guardrails.commands.check.integrity",),
+            self.repo.path,
+            repo_config,
+            ["--base", self.base],
+        )
+        assert sorted((item.path, item.rule_id) for item in found) == [
+            ("src/a.py", "CODE.no-placeholder-bodies"),
+            ("src/a.ts", "CODE.no-product-mocks"),
+        ]
 
     def test_conftest_and_pack_test_files_hold_no_product_mocks(self) -> None:
         findings = self.check({

@@ -11,27 +11,82 @@ from guardrails.foundation.inventory import (
     matches_any,
     tracked_paths,
 )
+from guardrails.host.process import run_bytes
 
 SHEBANG_BYTES = 256
 STEPS_FILE = "check-steps.json"
+BLOB_MODES = frozenset({"100644", "100755"})
+MERGED_STAGE = "0"
+GIT_TIMEOUT_S = 60
 
 
-def first_line(repo: Path, path: str) -> str:
-    target = repo / path
-    if target.is_symlink() or not target.is_file():
-        return ""
-    with target.open("rb") as handle:
-        head = handle.read(SHEBANG_BYTES)
-    return head.split(b"\n", 1)[0].decode(errors="replace")
+def index_git(repo: Path, *args: str, data: bytes | None = None) -> bytes:
+    try:
+        result = run_bytes(
+            ["git", "-C", str(repo), *args],
+            data=data,
+            check=False,
+            timeout=GIT_TIMEOUT_S,
+        )
+    except OSError as error:
+        raise InventoryError(f"cannot run git: {error}") from error
+    if result.returncode != 0:
+        raise InventoryError(
+            result.stderr.decode(errors="replace").strip() or f"git {args[0]} failed"
+        )
+    return result.stdout
 
 
-def path_pack(repo: Path, path: str) -> str | None:
-    name: str = conventions.for_path(path)["name"]
-    if name in conventions.language_packs():
-        return name
-    if PurePosixPath(path).suffix:
-        return None
-    return conventions.shebang_pack(first_line(repo, path))
+def staged_blobs(repo: Path, paths: list[str]) -> dict[str, str]:
+    wanted = set(paths)
+    found = {}
+    for entry in index_git(repo, "ls-files", "-s", "-z").decode().split("\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split("\t", 1)
+        mode, oid, stage = metadata.split()
+        if path in wanted and mode in BLOB_MODES and stage == MERGED_STAGE:
+            found[path] = oid
+    return found
+
+
+def blob_heads(repo: Path, oids: list[str]) -> dict[str, bytes]:
+    output = index_git(
+        repo, "cat-file", "--batch", data="".join(f"{oid}\n" for oid in oids).encode()
+    )
+    heads, offset = {}, 0
+    for oid in oids:
+        end = output.index(b"\n", offset)
+        size = int(output[offset:end].split()[2])
+        heads[oid] = output[end + 1 : end + 1 + min(size, SHEBANG_BYTES)]
+        offset = end + 2 + size
+    return heads
+
+
+def staged_first_lines(repo: Path, paths: list[str]) -> dict[str, str]:
+    oids = staged_blobs(repo, paths) if paths else {}
+    heads = blob_heads(repo, sorted(set(oids.values()))) if oids else {}
+    return {
+        path: heads[oid].split(b"\n", 1)[0].decode(errors="replace")
+        for path, oid in oids.items()
+    }
+
+
+def path_packs(repo: Path, paths: list[str]) -> dict[str, str | None]:
+    found: dict[str, str | None] = {}
+    scripts = []
+    for path in paths:
+        name: str = conventions.for_path(path)["name"]
+        if name in conventions.language_packs():
+            found[path] = name
+        elif PurePosixPath(path).suffix:
+            found[path] = None
+        else:
+            scripts.append(path)
+    lines = staged_first_lines(repo, scripts)
+    for path in scripts:
+        found[path] = conventions.shebang_pack(lines.get(path, ""))
+    return found
 
 
 def owned_paths(repo: Path, config: dict[str, Any]) -> list[str]:
@@ -45,7 +100,7 @@ def owned_paths(repo: Path, config: dict[str, Any]) -> list[str]:
 
 def packs_of(repo: Path, paths: list[str]) -> frozenset[str]:
     return frozenset(
-        pack for path in paths if (pack := path_pack(repo, path)) is not None
+        pack for pack in path_packs(repo, paths).values() if pack is not None
     )
 
 
