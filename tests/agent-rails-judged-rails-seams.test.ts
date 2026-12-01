@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, proveResult, structureResult, prBody } from "./agent-rails-seams.harness.ts";
+import { commitForm, harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, proveResult, structureResult, prBody } from "./agent-rails-seams.harness.ts";
 import { commitMessage, evidenceText, impactConfig, scopeState, sections } from "../agent/extensions/agent-rails/lib/judged-rails.ts";
 import { Approvals, clip, registryDecide } from "../agent/extensions/agent-rails/lib/judge.ts";
 import { storePath } from "../agent/extensions/agent-rails/lib/decision-store.ts";
@@ -60,11 +60,17 @@ describe("implementation-integrity at a governed commit", () => {
 			for (const command of [
 				"git commit -am x", "git commit -a -m x", "git commit --all -m x", "git commit -i existing.ts -m x", "git commit --only existing.ts -m x",
 				"git commit -p", "git commit existing.ts -m x", "git commit -m x -- existing.ts", "git commit --pathspec-from-file=paths.txt -m x",
-			]) assert.ok(reasonOf(await h.call("bash", { command })).includes("commit the staged index only"), command);
+			]) {
+				const reason = reasonOf(await h.call("bash", { command }));
+				assert.ok(reason.includes("commit the staged index only") && reason.endsWith(commitForm), command);
+			}
 			for (const command of [
 				"git add -A && git commit -m x", "git add -f HANDOFF.md && git commit -m x", "git rm --cached existing.ts; git commit -m x",
 				"bash -c 'git add . && git commit -m x'", "git restore --staged . && git commit -m x",
-			]) assert.ok(reasonOf(await h.call("bash", { command })).includes("in a command of its own after staging"), command);
+			]) {
+				const reason = reasonOf(await h.call("bash", { command }));
+				assert.ok(reason.includes("in a command of its own after staging") && reason.endsWith(commitForm), command);
+			}
 			assert.equal(h.judged.calls.length, 0, "a refused shape never reaches the judge");
 			await staged(h, "a.ts", "export const a = 1;\n");
 			assert.equal(await h.call("bash", { command: "git commit -m 'feat: a' --author 'A <a@a>'" }), undefined);
