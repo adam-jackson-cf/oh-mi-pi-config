@@ -27,6 +27,7 @@ CHECKER = "python"
 @dataclass(frozen=True)
 class PythonSettings:
     raw: dict[str, Any]
+    excluded: tuple[str, ...]
 
     def paths(self, key: str) -> list[str]:
         return [
@@ -52,7 +53,10 @@ class PythonSettings:
 
 
 def load_settings(config: dict[str, Any]) -> PythonSettings:
-    return PythonSettings(checker_settings(config, CHECKER))
+    return PythonSettings(
+        checker_settings(config, CHECKER),
+        tuple(as_list(checker_settings(config, "check").get("exclude"))),
+    )
 
 
 def segments(path: str) -> tuple[str, ...]:
@@ -88,9 +92,9 @@ def in_roots(relpath: str, roots: list[str]) -> bool:
 
 def is_excluded(relpath: str, options: PythonSettings) -> bool:
     """A path in a folder no scan reads (installed, generated or tool-state code) or
-    under the configured excluded_paths."""
+    under checkers.check.exclude."""
     return conventions.ignored_path(relpath) or matches_any(
-        relpath, options.paths("excluded_paths")
+        relpath, list(options.excluded)
     )
 
 
