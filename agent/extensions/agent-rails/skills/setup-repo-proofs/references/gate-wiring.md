@@ -72,9 +72,9 @@ exec make check  # substitute the repo's check entrypoint
 
 - Each CI job calls the check entrypoint with its job name (`make check` for the gate tiers, `make proofs` for the validator
   job): a tier job first installs the tools its checks use with the repository's own setup command, then runs that tier's
-  selector; the proofs job does the same, installs the hook, then runs the shipped validator with `--root` naming the repo root.
-  A runner registration holds only checkout, the runtime setup and that call; an aggregate job calls nothing. A claim's `ci`
-  point names the workflow as its `file` and the call as its `ref`, so the validator proves each runner calls the entrypoint.
+  selector; the proofs job does the same, installs the hook, then runs the shipped validator with `--root .` and `--base <resolved
+  base commit>`, so removing or narrowing a claim fails its status. A runner registration holds only checkout, the runtime setup and
+  that call; an aggregate job calls nothing. A claim's `ci` point names the workflow as its `file` and the call as its `ref`.
 - A native `.githooks/pre-commit` is maintained shell, so `SHELLCHECK.*` and `SHFMT.*` apply ([tooling families](tooling-families.md)):
   a target with no other shell pins shfmt and ShellCheck at exact versions that the contributor setup and the CI setup both
   install, and the check entrypoint fails on another version. This is a Step 5 runtime decision.

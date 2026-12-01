@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -91,4 +91,42 @@ test("a parser error is reported on one line with its position", () => {
     output,
     "proofs FAIL: cannot read proofs file: proofs.toml: Invalid TOML document: invalid value (at line 1, column 10)\n",
   );
+});
+
+function git(dir: string, ...args: string[]): void {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const result = spawnSync(
+    "git",
+    ["-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8", env },
+  );
+  assert.equal(result.status, 0, result.stderr);
+}
+
+test("base reads the logical proofs path behind a symlink", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "proofs-validator-"));
+  try {
+    writeFileSync(path.join(dir, "proofs.toml"), CLAIM_TABLE);
+    writeFileSync(path.join(dir, "hook.sh"), "sh check.sh\n");
+    writeFileSync(path.join(dir, "check.sh"), "true\n");
+    writeFileSync(path.join(dir, "good.txt"), "good\n");
+    git(dir, "init", "-q");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    writeFileSync(
+      path.join(dir, "proofs-head.toml"),
+      CLAIM_TABLE.replace('rules = ["A.*"]', 'rules = ["B.*"]').replace('expect = "A.rule"', 'expect = "B.rule"'),
+    );
+    unlinkSync(path.join(dir, "proofs.toml"));
+    symlinkSync("proofs-head.toml", path.join(dir, "proofs.toml"));
+    const result = spawnSync(
+      process.execPath,
+      [VALIDATOR, "--root", dir, "--structure-only", "--base", "HEAD"],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /proofs FAIL: A\.\*: claim removed since base/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

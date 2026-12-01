@@ -13,7 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-const usage = `Usage: proofsvalidator --root <repo> [--proofs <file>] [--catalog <catalogue.json>] [--structure-only] [--live-host-query]
+const usage = `Usage: proofsvalidator --root <repo> [--proofs <file>] [--catalog <catalogue.json>] [--base <commit>] [--structure-only] [--live-host-query]
 
 Reads proofs.toml (default <root>/proofs.toml) and the repo files it names. Exit 0 prints proofs PASS,
 PASS_WITH_APPROVED_EXCLUSIONS or STRUCTURE_ONLY; exit 1 prints every error as "proofs FAIL: <error>";
@@ -25,8 +25,8 @@ func main() {
 }
 
 type options struct {
-	root, proofs, catalog string
-	structureOnly, live   bool
+	root, proofs, catalog, base string
+	structureOnly, live         bool
 }
 
 type printer struct {
@@ -69,6 +69,14 @@ func check(args []string, out, errOut *printer) int {
 		return failed(errOut, []string{err.Error()})
 	}
 	errors, unqueried := validate(resolved, proofs, catalog, !opts.structureOnly, opts.live)
+	if opts.base != "" {
+		removed, err := baseErrors(resolved, opts.proofs, proofs, opts.base)
+		if err != nil {
+			errors = append(errors, err.Error())
+		}
+		errors = append(errors, removed...)
+		sort.Strings(errors)
+	}
 	if len(errors) > 0 {
 		return failed(errOut, errors)
 	}
@@ -84,6 +92,7 @@ func parse(args []string, errOut *printer) (options, bool) {
 	flags.StringVar(&opts.root, "root", "", "the repository root")
 	flags.StringVar(&opts.proofs, "proofs", "", "default: <root>/proofs.toml")
 	flags.StringVar(&opts.catalog, "catalog", "", "prove catalogue coverage (skill runs)")
+	flags.StringVar(&opts.base, "base", "", "fail claims removed since this commit (CI runs)")
 	flags.BoolVar(&opts.structureOnly, "structure-only", false, "check fields and paths without running canaries")
 	flags.BoolVar(&opts.live, "live-host-query", false, "run host claims and host command-evidence exclusions live")
 	err := flags.Parse(args)

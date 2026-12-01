@@ -16,6 +16,12 @@ and args, .githooks/*, .husky/*, lefthook and CI workflow run lines, the root Ma
 they call by plain path, is the kept config for that tool: no root config is proposed and settings are read from it.
 Ruff known-first-party is never proposed: packages directly under . or src are first-party by Ruff's default src.
 Rendered YAML uses plain scalars where YAML reads them as the same string, double quotes elsewhere and 2-space indents.
+Coverage floors: Python gets `.coveragerc` with `[report] fail_under` set to TEST.coverage-floor's minimum from
+guardrail-rules.json only when no coverage.py config (.coveragerc, setup.cfg, tox.ini or pyproject.toml) holds coverage
+settings. A kept config is reported with a gap when its fail_under is missing or below the minimum. TypeScript and
+JavaScript (tracked package.json), Go (go.mod) and shell (tracked .sh, .bash, .bats) configs are never written: their
+floor settings are read, kept when they meet the minimum, and otherwise reported as unproposed entries naming the
+setting to add.
 Writes proposals only under --out outside
 the target checkout; self-test creates and removes temporary fixture repos.
 Prints a JSON report to stdout, or 'self-test ok'. No network access is used.
@@ -330,6 +336,7 @@ def load_data() -> dict[str, Any]:
     oxlint = catalogue_rows("OXLINT.")
     shfmt = catalogue_rows("SHFMT.")
     return {
+        "coverage": {"minimum": coverage_minimum()},
         "ruff": ruff_settings(),
         "mypy": {key.removeprefix("SETTING."): value
                  for key, value in values(catalogue_rows("MYPY."), "").items()},
@@ -658,6 +665,82 @@ def python_gaps(repo: Path, kept: set[str], project: dict[str, Any], data: dict[
     return gaps
 
 
+def coverage_minimum() -> Any:
+    rules = json.loads((ASSETS / "guardrail-rules.json").read_text(encoding="utf-8"))["rules"]
+    return next(row["contract"]["minimum_floor_percent"] for row in rules if row["id"] == "TEST.coverage-floor")
+
+
+def meets(value: Any, minimum: Any) -> bool:
+    try:
+        return float(value) >= minimum
+    except (TypeError, ValueError):
+        return False
+
+
+def dig(value: Any, *keys: str) -> Any:
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def json_object(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def ini_settings(text: str) -> configparser.ConfigParser | None:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(text)
+    except configparser.Error:
+        return None
+    return parser
+
+
+def coverage_config(repo: Path, kept: set[str], project: dict[str, Any]) -> tuple[str, Any] | None:
+    if ".coveragerc" in kept:
+        parser = ini_settings(read_text(repo / ".coveragerc"))
+        return ".coveragerc", None if parser is None else parser.get("report", "fail_under", fallback=None)
+    for name in ("setup.cfg", "tox.ini"):
+        parser = ini_settings(read_text(repo / name)) if name in kept else None
+        if parser is not None and any(section.startswith("coverage:") for section in parser.sections()):
+            return name, parser.get("coverage:report", "fail_under", fallback=None)
+    if dig(project, "tool", "coverage") is not None:
+        return "pyproject.toml", dig(project, "tool", "coverage", "report", "fail_under")
+    return None
+
+
+def js_floors(repo: Path, kept: set[str], folder: str) -> list[tuple[str, Any]]:
+    def label(name: str) -> str:
+        return PurePosixPath(folder, name).as_posix()
+
+    package = json_object(repo / label("package.json"))
+    floors: list[tuple[str, Any]] = []
+    jest = dig(package, "jest", "coverageThreshold", "global", "lines")
+    if jest is not None:
+        floors.append((f"{label('package.json')} jest coverageThreshold lines", jest))
+    c8 = [(label("package.json"), dig(package, "c8"))]
+    if label(".c8rc.json") in kept:
+        c8.append((label(".c8rc.json"), json_object(repo / label(".c8rc.json"))))
+    for name, settings in c8:
+        if dig(settings, "check-coverage") is True and dig(settings, "lines") is not None:
+            floors.append((f"{name} c8 lines", dig(settings, "lines")))
+    pattern = re.compile(r"(?:thresholds|global)\s*:\s*\{[^}]*?\blines\s*:\s*(\d+(?:\.\d+)?)")
+    for path in sorted(kept):
+        candidate = PurePosixPath(path)
+        if candidate.parent == PurePosixPath(folder) and re.fullmatch(
+                r"(?:vitest|vite|jest)\.config\.(?:ts|mts|cts|js|mjs|cjs)", candidate.name):
+            match = pattern.search(read_text(repo / path))
+            if match:
+                floors.append((f"{path} coverage thresholds lines", match[1]))
+    return floors
+
+
 def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None,
          globs: list[str]) -> tuple:
     paths, counts = maintained([path for path in git(repo, "ls-files", "-z", "--cached").split("\0") if path], globs)
@@ -686,6 +769,7 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
     version = f"{match[1]}.{match[2]}" if match else None
     report: dict[str, Any] = {"excluded": counts, "proposed": [], "kept": [], "unproposed": []}
     files = {}
+    minimum = data["coverage"]["minimum"]
 
     def missing(tool: str, reason: str) -> None:
         report["unproposed"].append({"tool": tool, "reason": reason})
@@ -706,6 +790,15 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
             files[path] = content
             report["proposed"].append({"tool": tool, "path": path})
 
+    def proofs_check(gap: str) -> None:
+        floor = dig(tomllib.loads(read_text(repo / "proofs.toml")), "coverage", "floor") if "proofs.toml" in kept_paths else None
+        if floor is None:
+            missing("coverage", gap)
+        elif meets(floor, minimum):
+            report["kept"].append({"tool": "coverage", "path": "proofs.toml [coverage] floor"})
+        else:
+            missing("coverage", f"proofs.toml [coverage] floor = {floor}; TEST.coverage-floor wants >= {minimum}")
+
     python = "pyproject.toml" in kept_paths or names or any(path.endswith(".py") for path in paths)
     if python:
         propose("ruff", "ruff.toml", lambda: (
@@ -717,11 +810,32 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
             (None, "the repo has no package with __init__.py")))
         for tool, gap in python_gaps(repo, kept_paths, project, data, ruffs, invoked):
             missing(tool, gap)
+        coverage = coverage_config(repo, kept_paths, project)
+        if coverage is None:
+            files[".coveragerc"] = f"[report]\nfail_under = {minimum}\n"
+            report["proposed"].append({"tool": "coverage", "path": ".coveragerc"})
+        else:
+            name, value = coverage
+            report["kept"].append({"tool": "coverage", "path": name})
+            if value is None:
+                missing("coverage", f"{name} lacks TEST.coverage-floor fail_under >= {minimum}")
+            elif not meets(value, minimum):
+                missing("coverage", f"{name} sets fail_under = {value}; TEST.coverage-floor wants >= {minimum}")
     if tiers or package:
         propose("importlinter", ".importlinter", lambda: (
             (render_layers(package, tiers), None) if package and len(tiers) >= 2 else
             (None, "provide --tiers with at least two layers and --import-package")))
     tracked = [PurePosixPath(path) for path in paths if "node_modules" not in PurePosixPath(path).parts]
+    for folder in sorted({path.parent.as_posix() for path in tracked if path.name == "package.json"}):
+        where = PurePosixPath(folder, "package.json").as_posix()
+        floors = js_floors(repo, kept_paths, folder)
+        if not floors:
+            missing("coverage", f"{where} lacks TEST.coverage-floor lines >= {minimum}; add coverageThreshold.global.lines (Jest), test.coverage.thresholds.lines (Vitest) or c8 lines with check-coverage")
+        for label, value in floors:
+            if meets(value, minimum):
+                report["kept"].append({"tool": "coverage", "path": label})
+            else:
+                missing("coverage", f"{label} sets lines = {value}; TEST.coverage-floor wants >= {minimum}")
     tsc_paths = {PurePosixPath(item["path"]).parent.as_posix(): item["path"] for item in invoked.get("tsc", [])}
     configs = {path.parent.as_posix() for path in tracked if path.name == "tsconfig.json"} | set(tsc_paths)
     sources = [path.as_posix() for path in tracked if path.suffix in (".ts", ".tsx", ".mts", ".cts")]
@@ -765,6 +879,17 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
             config["formatters"]["settings"] = {"goimports": {"local-prefixes": modules}}
             return to_yaml(config), None
         propose("golangci-lint", ".golangci.yml", go_config)
+        threshold = next((name for name in (".testcoverage.yml", ".testcoverage.yaml") if name in kept_paths), None)
+        if threshold is None:
+            proofs_check(f"Go has no coverage floor; add threshold.total: {minimum} to .testcoverage.yml or [coverage] floor = {minimum} to proofs.toml")
+        else:
+            total = re.search(r"^[ \t]*total:[ \t]*(\d+(?:\.\d+)?)[ \t]*(?:#.*)?$", read_text(repo / threshold), re.MULTILINE)
+            if total is None:
+                missing("coverage", f"{threshold} lacks TEST.coverage-floor threshold.total >= {minimum}")
+            elif meets(total[1], minimum):
+                report["kept"].append({"tool": "coverage", "path": f"{threshold} threshold.total"})
+            else:
+                missing("coverage", f"{threshold} sets threshold.total = {total[1]}; TEST.coverage-floor wants >= {minimum}")
     shell_suffixes = sorted({PurePosixPath(path).suffix for path in paths} & {".sh", ".bash", ".bats"})
     if shell_suffixes:
         rc = [f"enable={name}" for name in data["shellcheck"]["enable"]]
@@ -781,6 +906,7 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
                 if any(editor_values(text, f"script{suffix}").get(key) != setting_text(value)
                        for suffix in shell_suffixes):
                     missing("shfmt", f".editorconfig lacks SHFMT.{key}: {setting_text(value)}")
+        proofs_check(f"shell scripts have no coverage floor; add [coverage] floor = {minimum} to proofs.toml; kcov and bashcov have no floor setting")
     return files, report
 
 
@@ -832,6 +958,7 @@ def staged(repo: Path, out: Path, tiers: list[str], package: str | None,
 
 def self_test() -> None:
     assert_catalogue_consistency(load_data())
+    minimum = load_data()["coverage"]["minimum"]
     root = Path(tempfile.mkdtemp(prefix="tool-configs-test-"))
     try:
         repo, out = root / "repo", root / "out"
@@ -842,7 +969,8 @@ def self_test() -> None:
         project = '[project]\nname = "target"\nrequires-python = ">=3.11"\n'
         (repo / "pyproject.toml").write_text(project)
         report = staged(repo, out, ["core", "cli"], "target")
-        assert {item["tool"] for item in report["proposed"]} == {"ruff", "mypy", "importlinter"}
+        assert {item["tool"] for item in report["proposed"]} == {"ruff", "mypy", "importlinter", "coverage"}
+        assert (out / ".coveragerc").read_text() == f"[report]\nfail_under = {minimum}\n"
         ruff = tomllib.loads((out / "ruff.toml").read_text())
         assert ruff["target-version"] == "py311"
         assert "known-first-party" not in ruff["lint"]["isort"], ruff
@@ -973,6 +1101,7 @@ def self_test() -> None:
         (invoked / "shared/__init__.py").write_text("")
         (invoked / "shared/config/ruff.toml").write_text("line-length = 100\n")
         (invoked / "shared/config/mypy.ini").write_text("[mypy]\nstrict = True\n")
+        (invoked / ".coveragerc").write_text(f"[report]\nfail_under = {minimum}\n")
         (invoked / ".pre-commit-config.yaml").write_text(
             "repos:\n  - repo: local\n    hooks:\n      - id: lint\n"
             "        entry: ruff check --config shared/config/ruff.toml\n      - id: types\n"
@@ -993,6 +1122,7 @@ def self_test() -> None:
         (multi / "pyproject.toml").write_text('[project]\nname = "app"\nrequires-python = ">=3.12"\n')
         (multi / "a/ruff.toml").write_text('[lint]\nselect = ["ALL"]\n')
         (multi / "b/ruff.toml").write_text("line-length = 100\n")
+        (multi / ".coveragerc").write_text(f"[report]\nfail_under = {minimum}\n")
         (multi / ".pre-commit-config.yaml").write_text(
             "repos:\n  - repo: local\n    hooks:\n      - id: a\n"
             "        entry: ruff check --config a/ruff.toml a\n      - id: b\n"
@@ -1004,6 +1134,43 @@ def self_test() -> None:
         reasons = [item["reason"] for item in report["unproposed"]]
         assert "b/ruff.toml: ruff config lacks lint.select C901" in reasons, reasons
         assert not any(reason.startswith("a/ruff.toml: ruff config lacks lint.select") for reason in reasons), reasons
+        below = root / "coverage-below"
+        below.mkdir()
+        git(below, "init", "-q")
+        (below / "pyproject.toml").write_text(project + f"\n[tool.coverage.report]\nfail_under = {minimum - 5}\n")
+        report = staged(below, root / "coverage-below-out", [], None)
+        assert {"tool": "coverage", "path": "pyproject.toml"} in report["kept"], report
+        assert f"pyproject.toml sets fail_under = {minimum - 5}; TEST.coverage-floor wants >= {minimum}" in [item["reason"] for item in report["unproposed"]], report
+        assert not any(item["tool"] == "coverage" for item in report["proposed"]), report
+        at_minimum = root / "coverage-minimum"
+        at_minimum.mkdir()
+        git(at_minimum, "init", "-q")
+        (at_minimum / "pyproject.toml").write_text(project + f"\n[tool.coverage.report]\nfail_under = {minimum}\n")
+        report = staged(at_minimum, root / "coverage-minimum-out", [], None)
+        assert {"tool": "coverage", "path": "pyproject.toml"} in report["kept"], report
+        assert not any(item["tool"] == "coverage" for item in report["unproposed"] + report["proposed"]), report
+        go_floor = root / "go-floor"
+        go_floor.mkdir()
+        git(go_floor, "init", "-q")
+        (go_floor / "go.mod").write_text("module example.com/shop\n")
+        report = staged(go_floor, root / "go-floor-out", [], None)
+        assert not any(item["tool"] == "coverage" for item in report["proposed"]), report
+        assert any(item["tool"] == "coverage" and "threshold.total" in item["reason"] for item in report["unproposed"]), report
+        vitest = root / "vitest"
+        vitest.mkdir()
+        git(vitest, "init", "-q")
+        (vitest / "package.json").write_text("{}")
+        (vitest / "vitest.config.ts").write_text("export default { test: { coverage: { thresholds: { lines: %d } } } };\n" % minimum)
+        report = staged(vitest, root / "vitest-out", [], None)
+        assert {"tool": "coverage", "path": "vitest.config.ts coverage thresholds lines"} in report["kept"], report
+        assert not any(item["reason"].startswith("package.json lacks") for item in report["unproposed"]), report
+        shell_floor = root / "shell-floor"
+        shell_floor.mkdir()
+        git(shell_floor, "init", "-q")
+        (shell_floor / "run.sh").write_text("#!/bin/sh\n")
+        (shell_floor / "proofs.toml").write_text(f"[coverage]\nfloor = {minimum - 5}\n")
+        report = staged(shell_floor, root / "shell-floor-out", [], None)
+        assert f"proofs.toml [coverage] floor = {minimum - 5}; TEST.coverage-floor wants >= {minimum}" in [item["reason"] for item in report["unproposed"]], report
         plain = root / "plain"
         plain.mkdir()
         git(plain, "init", "-q")

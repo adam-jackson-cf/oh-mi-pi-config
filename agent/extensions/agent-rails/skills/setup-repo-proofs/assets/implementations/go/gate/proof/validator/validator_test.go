@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,5 +67,42 @@ func TestUnknownArgumentsExitTwo(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := execute([]string{"--root", t.TempDir(), "--no-such-flag"}, &stdout, &stderr); code != 2 {
 		t.Fatalf("exit %d", code)
+	}
+}
+
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func TestBaseReadsTheLogicalProofsPathBehindASymlink(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "proofs.toml", claimTable)
+	write(t, dir, "hook.sh", "sh check.sh\n")
+	write(t, dir, "check.sh", "true\n")
+	write(t, dir, "good.txt", "good\n")
+	gitRun(t, dir, "init", "-q")
+	gitRun(t, dir, "add", "-A")
+	gitRun(t, dir, "commit", "-q", "-m", "base")
+	write(t, dir, "proofs-head.toml", strings.NewReplacer(`rules = ["A.*"]`, `rules = ["B.*"]`, `expect = "A.rule"`, `expect = "B.rule"`).Replace(claimTable))
+	if err := os.Remove(filepath.Join(dir, "proofs.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("proofs-head.toml", filepath.Join(dir, "proofs.toml")); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := execute([]string{"--root", dir, "--structure-only", "--base", "HEAD"}, &stdout, &stderr)
+	output := stdout.String() + stderr.String()
+	if code != 1 || !strings.Contains(output, "A.*: claim removed since base") {
+		t.Fatalf("exit %d: %s", code, output)
 	}
 }

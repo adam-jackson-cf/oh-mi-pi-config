@@ -247,7 +247,8 @@
         "validator_runs_in_its_own_ci_job": true,
         "job_status_is_its_claims_ci_status": true,
         "status_required_by_host_protection": "GIT.required-checks",
-        "validator_runs_from_the_repo_without_the_skill": true
+        "validator_runs_from_the_repo_without_the_skill": true,
+        "ci_run_compares_claims_with_the_base_commit": "the CI validator job passes --base; a rule pattern a claim held at the base commit and no claim holds now fails unless a [[not_applicable]] entry or an unexpired check = \"claim\" exception names it"
       },
       "summary": "Run the repo's proofs validator as its own required CI status so removing it blocks merges."
     },
@@ -1370,9 +1371,26 @@
         "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov)",
         "inline_coverage_pragmas": "Python # pragma: no cover and configured exclude_lines or exclude_also patterns; TypeScript istanbul, c8 and v8 ignore comments; Go go-test-coverage // coverage-ignore comments; shell kcov --exclude-line and --exclude-region markers and bashcov # :nocov: blocks; plain go test -cover has none",
         "added_inline_coverage_pragma_is_failure": true,
-        "lowered_floor_or_added_or_changed_exclusion_config_requires_approval_reference": true
+        "lowered_floor_or_added_or_changed_exclusion_config_requires_exception": "an unexpired [[exception]] for TEST.coverage-ratchet whose path matches the changed file and whose check is unset or names the check: floor (a lowered or removed floor), exclusion (an added, changed or removed exclusion setting) or pragma (an added inline pragma)"
       },
-      "summary": "Reject new coverage exclusions and unapproved floor or exclusion changes."
+      "summary": "Reject new coverage exclusions and floor or exclusion changes no exception approves."
+    },
+    {
+      "id": "TEST.coverage-floor",
+      "kind": "bespoke",
+      "applicability": "always",
+      "evidence_kind": "local_ci",
+      "contract": {
+        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov); exactly one home",
+        "metric": "line coverage of owned code over CI's full T1 and T2 run, or the tool's single total where it has one (coverage.py fail_under, go-test-coverage threshold.total)",
+        "minimum_floor_percent": 95,
+        "missing_floor_or_floor_below_minimum_is_failure": true,
+        "floor_below_minimum_requires_exception": "an unexpired [[exception]] for TEST.coverage-floor whose check is unset or minimum and whose path matches the floor's file; never the default: a repository measured below the minimum holds the rule blocked until it reaches it",
+        "measured_below_floor_is_failure": "the tool's own threshold where it has one, else the checker reading the CI run's coverage report",
+        "missing_or_unparsable_report_is_failure": true,
+        "gate": "ci; the hook never measures coverage, since it runs only the affected tests"
+      },
+      "summary": "Require a coverage floor of at least 95% and fail CI when owned-code coverage falls below it."
     },
     {
       "id": "TEST.golden-change-record",

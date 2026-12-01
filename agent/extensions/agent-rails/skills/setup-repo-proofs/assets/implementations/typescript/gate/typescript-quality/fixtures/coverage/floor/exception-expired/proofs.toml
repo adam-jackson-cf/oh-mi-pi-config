@@ -1,0 +1,7 @@
+[[exception]]
+rule = "TEST.coverage-floor"
+path = "vitest.config.ts"
+reason = "legacy suite"
+approved_by = "owner"
+expires = "2020-01-01"
+check = "minimum"

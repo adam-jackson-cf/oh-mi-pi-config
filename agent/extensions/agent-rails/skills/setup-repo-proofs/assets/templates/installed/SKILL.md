@@ -11,8 +11,6 @@ description: "Use when adding, moving, renaming or restructuring code, folders o
   this skill's and the instruction files' alike. Fix what it reports; never restate, weaken or bypass it.
 - This repository's instruction files (`AGENTS.md`, `CLAUDE.md`) and its other agent skills take precedence over the rest
   of this skill; this skill fills the gaps they leave.
-- The `Repository decisions` below record this repository's choices and override this skill's other sections;
-  they never override a check.
 
 ## Repository facts
 
@@ -61,5 +59,7 @@ description: "Use when adding, moving, renaming or restructuring code, folders o
   Delete migration scaffolding once its callers have moved.
 
 ## Repository decisions
+
+These bullets record this repository's choices and override this skill's other sections; they never override a check.
 
 {{repository_decisions}}

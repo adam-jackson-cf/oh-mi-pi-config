@@ -20,7 +20,9 @@ instruction, not an absence claim, and applies instead.
 - `inputs_pattern`: how production code receives time, randomness, IDs and processes, with a real example, then
   `; tests pass <helper>` per helper; fallback, also when code reads them directly: `parameters with production defaults, such as a clock argument`.
 - `naming_example`: a repository test name that states behaviour, condition and outcome.
-- `coverage`: `floors in <config>: <values>`; fallback `no floor is configured; add none`.
+- `coverage`: when `proofs.toml` claims `TEST.coverage-floor`, `CI fails below the floor of <value>% in <home>; add no exclusions
+  or pragmas`, then `, under an interim exception until <expires>` when a `TEST.coverage-floor` exception covers it; else
+  `floors in <config>: <values>`; fallback `no floor is configured; add none`.
   `timeout_config`: `<config> sets <limit>`; fallback `none configured`.
 - `evasion_approvals`: where a check reads skip, retry or timeout approvals (`proofs.toml` `[[exception]]`, test ID as
   `path`); fallback `a Repository decisions bullet`. `identity_artefacts`: `proofs.toml` `[identity_artefacts]` paths.

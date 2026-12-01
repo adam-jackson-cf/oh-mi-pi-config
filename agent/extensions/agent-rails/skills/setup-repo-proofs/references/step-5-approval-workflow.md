@@ -63,7 +63,11 @@ Make the owner's scope, tier, path and ownership decisions the boundary before a
    and the owner identity. A tier answer states the owner identity as the origin repository owner and approves the recommended `approved_by` values
    (`<identity>, <date>`). Record as a `blocked` decision whose `subject` is the rule ID
    (Step 7 checks against them) each rule ID the chosen tier leaves unenforced, each rule whose control is `blocked: not built`,
-   and each rule of a `hold` control (with its finding count).
+   and each rule of a `hold` control (with its finding count; for `TEST.coverage-floor`, the measured percentage).
+   A coverage floor is never recommended below the catalogue's `minimum_floor_percent`. A repository measured below it keeps
+   `TEST.coverage-floor` held; only when the owner asks for an interim floor instead does the result record a `TEST.coverage-floor`
+   exception with `check = "minimum"`, the floor's file as its `path`, the measured percentage and the owner's reason, and the floor set
+   to the measured percentage rounded down; never offer it as the default.
    An approved `changed` or `paths` scope lists the claims of its `land narrowed` controls in `proofs.toml` `[scope]` `claims`.
 9. If the owner chooses a scope other than the recommended one, a narrower rule set, or adds or drops the structure guidance skill,
    recompute the candidate diff, findings, `proofs.toml` and proposal (re-rendering that skill per

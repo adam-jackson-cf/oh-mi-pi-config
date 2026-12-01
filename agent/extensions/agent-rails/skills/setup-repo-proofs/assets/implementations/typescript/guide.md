@@ -22,9 +22,9 @@ later runs the `.ts` files directly; they use only erasable syntax. The dependen
 
 `proof/validator.ts` is a port of the [Python](../python/guide.md) validator that follows the [validator
 contract](../../../references/validator-contract.md). Run it from the repo root as `node gate/proof/validator.ts --root .` through
-the check entrypoint; the validator claim's `ci` `ref` is that entrypoint call in the workflow. Its own tests cover only the TOML
-decoder's typing; the skill's conformance run (`scripts/check_validator_conformance.py -- node <path>/validator.ts`) proves the
-shared behaviour.
+the check entrypoint; the validator claim's `ci` `ref` is that entrypoint call in the workflow; the CI validator job adds
+`--base <resolved base commit>`, so a removed or narrowed claim fails it. Its own tests cover only the TOML decoder's typing;
+the skill's conformance run (`scripts/check_validator_conformance.py -- node <path>/validator.ts`) proves the shared behaviour.
 
 ## Checkers
 
@@ -34,6 +34,8 @@ shared behaviour.
 | `CODE.no-product-mocks` | `typescript-quality/product-mocks.ts`: a mock library or `jest`/`vi` mock call in product code | `node main.ts` |
 | `STRUCT.dependency-direction` | dependency-cruiser `forbidden` rules written from the approved `[structure]` tiers | dependency-cruiser |
 | `TEST.*` run reports | the runner's own JUnit reporter (Vitest, `jest-junit`, Bun); no adapter code | the check entrypoint per tier |
+| `TEST.coverage-floor` | `typescript-quality/coverage-floor.ts` (settings read by `coverage-configs.ts`): the line floor in Vitest (under `test.coverage`), Jest, c8 or `proofs.toml` is at least 95 | `node coverage.ts floor [--repo-root DIR]` |
+| `TEST.coverage-ratchet` | `typescript-quality/coverage-ratchet.ts` (base content read by `coverage-git.ts`): no added pragma, lowered floor or changed exclusion without an exception | `node coverage.ts ratchet [--repo-root DIR] --base COMMIT` |
 
 `typescript-quality/main.ts [--repo-root DIR] [--exclude GLOB]... [PATH]...` checks the given paths, or every tracked TypeScript
 and JavaScript file, and exits nonzero with `<file>:<line>: <rule>: <problem>; <fix>` per finding. The checkers report whole
