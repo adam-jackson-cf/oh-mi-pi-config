@@ -14,6 +14,8 @@ DESCRIPTION = """Validate an agent-rails config (<main checkout>/.agentrails/con
 Each problem is a CONFIG.complete problem: a value missing, malformed or contradicting an approval.
 
   --repo DIR                     the main checkout's config, checked against DIR's origin
+                                 and against the language packs DIR's checkout holds:
+                                 checkers.check.run may not name a step for a missing pack
   --file PATH [--slug OWNER/NAME]  any config file; --slug checks repo.slug against it
   --section NAME --file PATH     one section value
   --list-rules                   the code-check rule ids gates.rules may switch off

@@ -1,0 +1,45 @@
+{
+  "about": "The steps guardrails check can run. packs names the language packs (engine/data/conventions) a step judges: a step runs only in a repository that has one of them, and an empty list judges every repository. A step with default false runs only when checkers.check.run lists it. repo_checkers maps a pack to the files of its setup-repo-proofs reference implementation that carry the step, matched by their path below the checks home; guardrails init gives the step to the repository (checkers.check.repo) when every such file of a pack it has is tracked.",
+  "steps": {
+    "python-quality": {
+      "packs": ["python"],
+      "default": true,
+      "repo_checkers": {
+        "python": ["python_quality/code_rules.py"]
+      },
+      "source": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/python/guide.md#checkers"
+    },
+    "python-fanout": {
+      "packs": ["python"],
+      "default": true,
+      "repo_checkers": {
+        "python": ["python_quality/fanout.py"]
+      },
+      "source": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/python/guide.md#checkers"
+    },
+    "python-scalability": {
+      "packs": ["python"],
+      "default": true,
+      "repo_checkers": {
+        "python": ["python_quality/scalability.py"]
+      },
+      "source": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/python/guide.md#checkers"
+    },
+    "surface-lint": {
+      "packs": [],
+      "default": true,
+      "repo_checkers": {}
+    },
+    "adapter lint": {
+      "packs": [],
+      "default": true,
+      "repo_checkers": {}
+    },
+    "python-subprocess-timeouts": {
+      "packs": ["python"],
+      "default": false,
+      "repo_checkers": {},
+      "source": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/python/guide.md#checkers"
+    }
+  }
+}

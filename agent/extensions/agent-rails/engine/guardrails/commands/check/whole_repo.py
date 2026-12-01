@@ -15,6 +15,7 @@ from guardrails.context.changes import (
     range_finding,
     staged_range,
 )
+from guardrails.context.config import packs
 from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.context.config.validator import CHECK_STEPS, DEFAULT_STEPS
@@ -57,9 +58,11 @@ def settings_finding(message: str, fix: str) -> Finding:
     return Finding(RULE, config_label("checkers"), message, fix)
 
 
-def selected_steps(declared: object) -> tuple[list[str], list[Finding]]:
+def selected_steps(
+    declared: object, present: frozenset[str]
+) -> tuple[list[str], list[Finding]]:
     if declared is None:
-        return list(DEFAULT_STEPS), []
+        return [step for step in DEFAULT_STEPS if packs.serves(step, present)], []
     steps = as_list(declared)
     unknown = [step for step in steps if step not in CHECK_STEPS]
     if not steps or unknown:
@@ -123,9 +126,11 @@ def dead_settings(
     return findings
 
 
-def configured_steps(config: dict[str, Any]) -> tuple[list[str], list[Finding]]:
+def configured_steps(
+    config: dict[str, Any], present: frozenset[str]
+) -> tuple[list[str], list[Finding]]:
     declared = checker_settings(config, CHECKER).get("run")
-    steps, findings = selected_steps(declared)
+    steps, findings = selected_steps(declared, present)
     owned, problems = owned_steps(config)
     findings += problems
     clash = sorted(set(as_list(declared)) & set(owned))
@@ -214,7 +219,7 @@ def finding_key(finding: Finding) -> tuple[str, str, str]:
 
 
 def base_findings(
-    repo: Path, config: dict[str, Any], base: str
+    repo: Path, config: dict[str, Any], base: str, steps: list[str]
 ) -> set[tuple[str, str, str]]:
     if base == EMPTY_TREE:
         return set()
@@ -222,13 +227,14 @@ def base_findings(
         found = [
             finding
             for step in CROSS_FILE_STEPS
+            if step in steps
             for finding in run_step(root, config, step, full_scan=False)
         ]
     return {finding_key(f) for f in outside_exclusions(found, config)}
 
 
 def in_staged_diff(
-    repo: Path, config: dict[str, Any], findings: list[Finding]
+    repo: Path, config: dict[str, Any], findings: list[Finding], steps: list[str]
 ) -> list[Finding]:
     """Findings on files the diff touches, findings on no repo file, and the cross-file findings
     the change introduced elsewhere."""
@@ -243,7 +249,7 @@ def in_staged_diff(
             and f.path not in staged
             and f.rule_id.startswith(CROSS_FILE_RULES)
         ]
-        existing = base_findings(repo, config, diff.base) if elsewhere else set()
+        existing = base_findings(repo, config, diff.base, steps) if elsewhere else set()
     except (DiffError, InventoryError, OSError, tarfile.TarError) as error:
         return [
             Finding(
@@ -270,7 +276,15 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
             )
         ]
     full_scan = argv == [FULL_SCAN]
-    steps, findings = configured_steps(config)
+    try:
+        present = packs.repo_packs(repo, config)
+    except InventoryError as error:
+        return [
+            Finding(
+                RULE, "guardrails check", str(error), "run check inside a git checkout"
+            )
+        ]
+    steps, findings = configured_steps(config, present)
     integrity_findings = commit_findings(repo, config) + staged_diff_findings(
         repo, config
     )
@@ -280,5 +294,5 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
         findings.extend(run_step(repo, config, step, full_scan))
     findings = outside_exclusions(findings, config)
     if not full_scan:
-        findings = in_staged_diff(repo, config, findings)
+        findings = in_staged_diff(repo, config, findings, steps)
     return integrity_findings + findings

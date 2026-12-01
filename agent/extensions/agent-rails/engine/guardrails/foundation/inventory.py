@@ -22,20 +22,10 @@ class InventoryError(Exception):
     pass
 
 
-def repo_paths(repo: Path) -> list[str]:
+def listed_paths(repo: Path, *options: str) -> list[str]:
     try:
         result = run_bytes(
-            [
-                "git",
-                "-C",
-                str(repo),
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],
-            check=False,
+            ["git", "-C", str(repo), "ls-files", "-z", *options], check=False
         )
     except OSError as error:
         raise InventoryError(f"cannot run git: {error}") from error
@@ -48,6 +38,14 @@ def repo_paths(repo: Path) -> list[str]:
         for path in result.stdout.decode().split("\0")
         if path and not is_rails_state(path)
     })
+
+
+def repo_paths(repo: Path) -> list[str]:
+    return listed_paths(repo, "--cached", "--others", "--exclude-standard")
+
+
+def tracked_paths(repo: Path) -> list[str]:
+    return listed_paths(repo, "--cached")
 
 
 def normalized_path(repo: Path, raw: str) -> str | None:

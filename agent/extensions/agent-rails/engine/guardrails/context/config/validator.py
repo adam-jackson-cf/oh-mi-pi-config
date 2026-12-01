@@ -11,11 +11,12 @@ from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
-from guardrails.context.config import section_schema
-from guardrails.context.config.reader import config_section
+from guardrails.context.config import packs, section_schema
+from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.foundation.child_env import clean_environment
 from guardrails.foundation.decision_store import shadow_capable
 from guardrails.foundation.findings import catalogue_rules
+from guardrails.foundation.inventory import InventoryError
 from guardrails.host.process import run_text
 
 CONFIG_DIR = ".agentrails"
@@ -64,16 +65,8 @@ APPROVAL_KINDS = ("budget", "ratchet", "skip", "exemption")
 NOT_CONFIGURABLE = frozenset({"in-scope/ask_first", "dependency-severity/impact"})
 MERGE_METHODS = ("rebase", "merge")
 SKILLS = ("setup-repo-proofs", "test-guidance")
-CHECK_STEPS = (
-    "python-quality",
-    "python-fanout",
-    "python-scalability",
-    "surface-lint",
-    "adapter lint",
-    "python-subprocess-timeouts",
-)
-OPT_IN_STEPS = ("python-subprocess-timeouts",)
-DEFAULT_STEPS = tuple(step for step in CHECK_STEPS if step not in OPT_IN_STEPS)
+CHECK_STEPS = tuple(packs.steps())
+DEFAULT_STEPS = packs.default_steps()
 FANOUT_STEP = "python-fanout"
 DRAFTED_BY_INIT = "guardrails init drafts it from pyproject.toml"
 CODE_RULE_KINDS = frozenset({"tool", "bespoke"})
@@ -245,9 +238,40 @@ def load_config(cwd: str | os.PathLike[str]) -> dict[str, Any]:
         )
     config = read_config(path)
     problems = validate(config, origin=origin)
+    if not problems:
+        problems = _rendered(pack_problems(cast(dict[str, Any], config), cwd))
     if problems:
         raise ConfigError("invalid", path, problems)
     return cast(dict[str, Any], config)
+
+
+def checkout_root(cwd: str | os.PathLike[str]) -> Path:
+    result = _git(cwd, "rev-parse", "--show-toplevel")
+    if result.returncode != 0:
+        raise _failed(f"git rev-parse --show-toplevel in {cwd}", result)
+    return Path(result.stdout.strip())
+
+
+def pack_problems(config: dict[str, Any], cwd: str | os.PathLike[str]) -> Problems:
+    run = checker_settings(config, "check").get("run")
+    if run is None:
+        return []
+    root = checkout_root(cwd)
+    try:
+        present = packs.repo_packs(root, config)
+    except InventoryError as error:
+        raise ConfigError("unresolved", None, [str(error)]) from error
+    absent = packs.unserved(run, present)
+    if not absent:
+        return []
+    have = sorted(present) or "no language pack"
+    return [
+        (
+            "checkers.check.run",
+            f"names steps {absent} for language packs this repository lacks "
+            f"(it has {have}); remove them",
+        )
+    ]
 
 
 @cache
