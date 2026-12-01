@@ -85,7 +85,12 @@ class CheckPathsTests(unittest.TestCase):
         self.assert_clean(self.check("source.txt"))
 
     def test_misplaced_tests_require_root_test_folder(self) -> None:
-        for path in ("foo.test.ts", "src/test_feature.py", "tests/nested/foo.test.ts"):
+        for path in (
+            "foo.test.ts",
+            "src/test_feature.py",
+            "tests/nested/foo.test.ts",
+            "tests/nested/shared.harness.ts",
+        ):
             with self.subTest(path=path):
                 self.file(path, allowed=True)
                 self.assert_error(
@@ -95,7 +100,7 @@ class CheckPathsTests(unittest.TestCase):
     def test_test_sources_require_test_names(self) -> None:
         for path, pattern in (
             ("tests/helper.py", "test_*.py"),
-            ("tests/helper.ts", "*.test.ts"),
+            ("tests/helper.ts", "*.test.ts (shared helpers: *.harness.ts)"),
         ):
             with self.subTest(path=path):
                 self.file(path, allowed=True)
@@ -107,6 +112,7 @@ class CheckPathsTests(unittest.TestCase):
         paths = (
             "tests/test_feature.py",
             "tests/feature.test.ts",
+            "tests/shared.harness.ts",
             "tests/fixture.json",
             "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/python/tests/test_scope.py",
             "agent/extensions/agent-rails/skills/test-guidance/assets/main.test.ts",

@@ -35,8 +35,8 @@ $approve approval <budget|ratchet|skip|exemption> <target> -- <reason>
 $revoke approval <kind> <target>
 ```
 
-After changing the config of a repository whose CI runner is `ci-gate`, run
-`/agentrails export <file>`, then `ci_gate.py config-import <file>` on the NUC.
+The NUC `ci-gate` runner reads nothing from this config: a repository declares its gate in
+`.devcontainer/devcontainer.json` under `customizations.ci-gate` (see the repository readme).
 
 Run the engine with `UV_PROJECT_ENVIRONMENT=<checkout>/.venv-engine uv run --project engine
 guardrails --help`, as the rails do (`lib/engine-run.ts`); each subcommand has its own `--help`.

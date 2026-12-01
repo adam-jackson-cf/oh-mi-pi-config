@@ -193,10 +193,6 @@ Subcommands that prompt need an interactive omp session.
 | Onboarding draft | `<git-common-dir>/agentrails/draft.json` |
 | Decision store | `~/.omp/agent/agent-rails/agent-rails.db` |
 | Restart reviews | `~/.omp/agent/agent-rails-reviews.json` |
-| NUC `ci-gate` config | `~/.local/share/ci-gate/configs/<owner>/<name>/config.json` on the NUC |
-
-The NUC copy comes from `/agentrails export` on the Mac, then `ci_gate.py config-import <file>` on
-the NUC; `XDG_DATA_HOME` replaces `~/.local/share` when set.
 
 ## Normal workflow
 
@@ -268,15 +264,25 @@ missing from `scripts/ci-gate-repos.json` needs a setup PR, never a CI waiver.
 ### ci-gate service
 
 The `ci-gate` role is `scripts/ci_gate.py` on the owner's Linux NUC, running
-exact-SHA gates in rootless Podman with gVisor. Only repositories in
-`scripts/ci-gate-repos.json` can run, and any of them may declare runner
-`ci-gate`. The NUC reads its own copy of each repository's config, which
-`ci_gate.py config-import <file>` validates and installs under
-`${XDG_DATA_HOME:-~/.local/share}/ci-gate/configs/<owner>/<name>/config.json`.
-It posts the GitHub commit status context named by the config's `ci.requiredContext`,
-recorded in the job's `job.json`. A missing or invalid config, or one that does not route
-CI to `ci-gate`, gets an `error` result with a `publicationError` and no status, so rails
-never sees a guessed context.
+exact-SHA gates in rootless Podman with gVisor on its KVM platform. Only repositories in
+`scripts/ci-gate-repos.json` can run. A repository needs nothing else on the NUC and no
+agent-rails onboarding: it declares its gate in the checked-out commit's
+`.devcontainer/devcontainer.json`, beside the image and `postCreateCommand`:
+
+```json
+"customizations": {
+  "ci-gate": {
+    "command": ["bash", "scripts/run-ci-quality-gates.sh"],
+    "context": "gate",
+    "audit": ["bash", "scripts/audit-dependencies.sh"]
+  }
+}
+```
+
+`command` is required. `context` names the commit status and defaults to `gate`. `audit` is
+optional. A missing or malformed declaration is an `error` result posted on the declared
+context, or on `gate` when none can be read. An agent-rails repository that routes CI to
+`ci-gate` keeps `ci.requiredContext` equal to that context.
 
 Resubmitting a running SHA does not launch another job. Successful and failed
 gate results stay cached; an infrastructure `error` is retried on resubmission.
@@ -285,9 +291,9 @@ for success, 1 for gate failure/error or status-publication failure, and 2 when 
 wait expires. Publication failures preserve the gate outcome in `result.json`,
 add a `publicationError`, and print the publication error to stderr.
 The runner uses two containers on the same checkout. The first has network: it runs the
-devcontainer's `postCreateCommand`, then the config's `commands.audit` dependency audit when
-`gates.audit` is true. The second runs `commands.ci` with `--network=none`. A failed audit is
-a cached `failure` and skips `commands.ci`. Bootstrap or install failures before the audit are
+devcontainer's `postCreateCommand`, then the declared `audit` when there is one. The second
+runs the declared `command` with `--network=none`. A failed audit is a cached `failure` and
+skips the gate command. Bootstrap or install failures before the audit are
 infrastructure `error` results, so normal resubmission recreates the checkout and retries
 them. A phase marker outside the checkout distinguishes them from a nonzero audit result.
 When the image's `USER` is a numeric non-root user, both containers map the checkout owner
@@ -296,9 +302,17 @@ to it with `--userns=keep-id`; a named non-root user is an infrastructure `error
 Logs and atomic `result.json` files remain under
 `${XDG_STATE_HOME:-~/.local/state}/ci-gate/jobs/<owner>/<repo>/<sha>/`;
 checkouts are removed after completion. Bare mirrors live under
-`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. Jobs default to one
-global slot (`CI_GATE_SLOTS`), with a 1,200-second systemd runtime limit
-(`CI_GATE_TIMEOUT`). Retained logs/results and cached images need owner-managed
+`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. Jobs share two global slots
+(`CI_GATE_SLOTS`), each pinned to an even share of the NUC's CPUs; gVisor reports
+that share as the container's CPU count, so `-n auto` style parallelism fits the slot.
+A job waits up to 3,600 seconds for a slot (`CI_GATE_QUEUE_TIMEOUT`, error `queue timeout`)
+and then runs up to 1,200 seconds (`CI_GATE_TIMEOUT`, error `timeout`), so queueing never
+eats the gate's own time. The status reads `Queued on NUC` until the job holds a slot, then
+`Running on NUC (slot n)`. The unit's systemd `RuntimeMaxSec` is their sum plus 120 seconds,
+a backstop only. The `ci-gate` role's wait timeout in `scripts/device-rollout-hosts.json`
+covers both. Run other container work on the NUC (a trial gate for a new repository, a
+benchmark) through `ci_gate.py hold -- <command>`, which holds a slot and its CPUs, so it
+never competes with gates. Retained logs/results and cached images need owner-managed
 retention; the service never globally prunes Podman resources.
 
 Infisical injects each allowlisted repository's `tokenEnv` into host-side fetches

@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, greenCi, mockPrCi } from "./agent-rails-guards-seams.test";
+import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, greenCi, mockPrCi } from "./agent-rails-seams.harness.ts";
 import { extensionDiff, extensionRevision } from "../agent/extensions/agent-rails/lib/restart-review.ts";
 import { MAX_FOLLOW_UPS, ranCommand, shellJoin } from "../agent/extensions/agent-rails/lib/obligations.ts";
 

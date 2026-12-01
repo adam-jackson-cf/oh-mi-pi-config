@@ -2798,8 +2798,8 @@ def parse_dependency_audit(output: object) -> dict[str, list[dict[str, Any]]]:
 def dependency_audit_findings(repo: StrPath) -> dict[str, Any]:
     """Run the config's commands.commit in `repo` and parse its SECURITY.dependency-audit lines.
 
-    The triage runs whatever gates.audit says: gates.audit only decides whether ci_gate runs
-    commands.audit, and audit lines in commands.commit output always block (every commit).
+    The triage runs whatever gates.audit says: audit lines in commands.commit output always
+    block (every commit).
     Returns `{ok, repo, advisories, failures}`; triage_advisories() reads the severity
     judgment's effective modes from `repo`'s config.
     """

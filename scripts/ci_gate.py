@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Run allowlisted exact-revision CI gates in rootless Podman on the NUC.
 
-The gate policy comes from the repo's agent-rails config, never from the checked-out tree: a
-NUC-local copy at <XDG_DATA_HOME or ~/.local/share>/ci-gate/configs/<owner>/<name>/config.json.
-The engine's config validator validates it. Only a config with ci.enabled true and ci.runner "ci-gate"
-runs here: commands.ci is the offline gate, ci.requiredContext the status context, and
-commands.audit runs online after the devcontainer setup when gates.audit is true.
+A repository in ci-gate-repos.json declares its gate in the checked-out commit's
+.devcontainer/devcontainer.json, beside the image and postCreateCommand the gate already uses:
 
-`ci_gate.py config-import <file>` installs a config made by `/agentrails export`: it validates
-the file, checks its repo.slug is allowlisted in ci-gate-repos.json and writes it atomically.
+    "customizations": {"ci-gate": {"command": [...], "context": "gate", "audit": [...]}}
+
+`command` runs offline in the second container; `context` names the commit status (default
+"gate"); the optional `audit` runs online after postCreateCommand. Nothing else is required.
+
+Jobs share CI_GATE_SLOTS slots (default 2), each pinned to an even share of the CPUs. A job waits
+at most CI_GATE_QUEUE_TIMEOUT seconds for a slot, then runs for at most CI_GATE_TIMEOUT seconds.
+`ci_gate.py hold -- <command>` runs other container work (a trial gate, a benchmark) in a slot.
 """
 
 import argparse
@@ -33,20 +36,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
-from typing import IO, Any, NoReturn, TextIO, cast
-
-# The agent-rails engine's config validator, located from this file.
-sys.path.insert(
-    0,
-    str(
-        Path(__file__).resolve().parents[1]
-        / "agent"
-        / "extensions"
-        / "agent-rails"
-        / "engine"
-    ),
-)
-from guardrails.context.config import validator
+from typing import IO, Any, NoReturn, TextIO
 
 SELF = Path(__file__).resolve()
 
@@ -101,94 +91,69 @@ def load(path: Path) -> Any:
     return json.loads(path.read_text())
 
 
-def config_file(repo: str) -> Path:
-    """The NUC-local agent-rails config of an allowlisted owner/name (lowercase path)."""
-    owner, name = repo.lower().split("/")
-    return root("DATA") / "configs" / owner / name / validator.CONFIG_FILE
+DEFAULT_CONTEXT = "gate"
+DEVCONTAINER = ".devcontainer/devcontainer.json"
 
 
-def checked_config(config: object, slug: str, where: Path) -> dict[str, Any]:
-    """The config when the engine validator accepts it for slug; else RuntimeError naming its problems."""
-    problems = validator.validate(config, origin=slug)
-    if problems:
-        raise RuntimeError(
-            f"Invalid agent-rails config {where}: {'; '.join(problems)}"
-            " (no ci.requiredContext)"
-        )
-    return cast(dict[str, Any], config)
+@dataclass
+class GateSpec:
+    """The gate a repository declares under customizations.ci-gate in its devcontainer.json."""
+
+    command: list[str]
+    context: str
+    audit: list[str] | None
 
 
-def repo_settings(repo: str) -> dict[str, Any]:
-    """The allowlisted repo's agent-rails config, validated, that routes its CI to ci-gate."""
-    path = config_file(repo)
-    try:
-        config = validator.read_config(path)
-    except validator.ConfigError as error:
-        if error.kind == "missing":
-            raise RuntimeError(
-                f"No agent-rails config for {repo} at {path}; run ci_gate.py config-import "
-                "with a file made by /agentrails export (no ci.requiredContext)"
-            ) from None
-        raise RuntimeError(
-            f"Invalid agent-rails config {path}: {error} (no ci.requiredContext)"
-        ) from None
-    settings = checked_config(config, repo.lower(), path)
-    ci = settings["ci"]
-    if not ci["enabled"] or ci["runner"] != "ci-gate":
-        raise RuntimeError(f"config for {repo} does not route CI to ci-gate")
-    return settings
-
-
-def required_context(settings: dict[str, Any]) -> str:
-    """The commit status context: ci.requiredContext."""
-    context: str = settings["ci"]["requiredContext"]
-    return context
-
-
-def gate_argv(settings: dict[str, Any]) -> list[str]:
-    """The offline gate: commands.ci, which the validator requires for the ci-gate runner."""
-    argv: list[str] = settings["commands"]["ci"]
-    return argv
-
-
-def audit_argv(settings: dict[str, Any]) -> list[str] | None:
-    """commands.audit when gates.audit is on, else None (the validator ties the two)."""
-    if not settings["gates"]["audit"]:
+def argv_field(section: dict[str, Any], key: str) -> list[str] | None:
+    value = section.get(key)
+    if value is None:
         return None
-    argv: list[str] = settings["commands"]["audit"]
-    return argv
-
-
-def config_import(source: Path) -> int:
-    """Validate an exported config, check its slug is allowlisted and install it atomically."""
-    try:
-        config = validator.read_config(source)
-    except validator.ConfigError as error:
-        raise RuntimeError(f"Cannot import {source}: {error}") from None
-    repo = config.get("repo") if isinstance(config, dict) else None
-    slug = repo.get("slug") if isinstance(repo, dict) else None
-    if not isinstance(slug, str) or slug not in {
-        name.lower() for name in repositories()
-    }:
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(arg, str) and arg for arg in value)
+    ):
         raise RuntimeError(
-            f"Cannot import {source}: repo.slug {slug!r} is not allowlisted in ci-gate-repos.json"
+            f"customizations.ci-gate.{key} in {DEVCONTAINER} must be a non-empty list of strings"
         )
-    checked_config(config, slug, source)
-    target = config_file(slug)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=".config.")
+    return value
+
+
+def gate_section(config: object) -> dict[str, Any]:
+    customizations = config.get("customizations") if isinstance(config, dict) else None
+    section = (
+        customizations.get("ci-gate") if isinstance(customizations, dict) else None
+    )
+    if not isinstance(section, dict):
+        raise RuntimeError(
+            f"{DEVCONTAINER} declares no customizations.ci-gate section with a command"
+        )
+    return section
+
+
+def gate_spec(config: object) -> GateSpec:
+    """The declared gate, or RuntimeError naming what is missing or malformed."""
+    section = gate_section(config)
+    context = section.get("context", DEFAULT_CONTEXT)
+    if not isinstance(context, str) or not context:
+        raise RuntimeError(
+            f"customizations.ci-gate.context in {DEVCONTAINER} must be a non-empty string"
+        )
+    command = argv_field(section, "command")
+    if command is None:
+        raise RuntimeError(
+            f"customizations.ci-gate.command is missing in {DEVCONTAINER}"
+        )
+    return GateSpec(command, context, argv_field(section, "audit"))
+
+
+def declared_context(src: Path) -> str:
+    """The status context to report on, even when the rest of the declaration is broken."""
     try:
-        with os.fdopen(handle, "w") as stream:
-            json.dump(config, stream, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-    print(f"Imported the agent-rails config for {slug} to {target}")
-    return 0
+        context = gate_section(load(checkout_file(src, DEVCONTAINER))).get("context")
+    except (OSError, ValueError, RuntimeError):
+        return DEFAULT_CONTEXT
+    return context if isinstance(context, str) and context else DEFAULT_CONTEXT
 
 
 @contextmanager
@@ -199,28 +164,84 @@ def lock(path: Path) -> Generator[None, None, None]:
         yield
 
 
+def seconds(name: str, default: int) -> int:
+    value = int(os.environ.get(name, str(default)))
+    if value < 1:
+        raise RuntimeError(name + " must be positive")
+    return value
+
+
+def run_timeout() -> int:
+    """CI_GATE_TIMEOUT: the gate's own limit, counted from when it takes a slot."""
+    return seconds("CI_GATE_TIMEOUT", 1200)
+
+
+def queue_timeout() -> int:
+    """CI_GATE_QUEUE_TIMEOUT: how long a job may wait for a free slot."""
+    return seconds("CI_GATE_QUEUE_TIMEOUT", 3600)
+
+
+def slot_cpus(cpus: set[int], index: int, count: int) -> set[int]:
+    """Slot index's even share of cpus (all of them when there are fewer CPUs than slots)."""
+    ordered = sorted(cpus)
+    share = len(ordered) // count
+    return set(ordered[index * share : (index + 1) * share]) or cpus
+
+
 @contextmanager
-def slot() -> Generator[None, None, None]:
-    count = int(os.environ.get("CI_GATE_SLOTS", "1"))
-    if count < 1:
-        raise RuntimeError("CI_GATE_SLOTS must be positive")
+def slot() -> Generator[int, None, None]:
+    """Hold one of CI_GATE_SLOTS slot locks, waiting at most CI_GATE_QUEUE_TIMEOUT; yields its index."""
+    count = seconds("CI_GATE_SLOTS", 2)
+    deadline = time.monotonic() + queue_timeout()
     streams: list[TextIO] = []
     try:
         directory = root("STATE") / "locks"
         directory.mkdir(parents=True, exist_ok=True)
         streams = [(directory / f"slot-{i}").open("a") for i in range(count)]
         while True:
-            for stream in streams:
+            for index, stream in enumerate(streams):
                 try:
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    yield
+                    yield index
                     return
                 except BlockingIOError:
                     continue
+            if time.monotonic() >= deadline:
+                raise RuntimeError("queue timeout")
             time.sleep(0.05)
     finally:
         for stream in streams:
             stream.close()
+
+
+@contextmanager
+def slot_resources(index: int) -> Generator[None, None, None]:
+    """Pin this run (and the Podman, conmon and runsc processes it starts) to the slot's CPUs.
+
+    gVisor reports the inherited affinity as the container's CPU count, so `-n auto` style
+    parallelism inside the gate sizes itself to the slot. Linux only: the gate runs on the NUC.
+    """
+    if sys.platform != "linux":
+        yield
+        return
+    previous = os.sched_getaffinity(0)
+    os.sched_setaffinity(0, slot_cpus(previous, index, seconds("CI_GATE_SLOTS", 2)))
+    try:
+        yield
+    finally:
+        os.sched_setaffinity(0, previous)
+
+
+@contextmanager
+def deadline_alarm(limit: int) -> Generator[None, None, None]:
+    """Raise the timeout error when `limit` seconds pass; the unit's RuntimeMaxSec is only a backstop."""
+    previous = signal.signal(signal.SIGALRM, terminated)
+    signal.alarm(limit)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def repo_lock(repo: str) -> Path:
@@ -258,11 +279,6 @@ def publish(job: Path, state: str, description: str) -> None:
     token = os.environ.get(name)
     if not token:
         raise RuntimeError(f"Missing GitHub token environment variable: {name}")
-    if not metadata.get("context"):
-        raise RuntimeError(
-            "No ci.requiredContext recorded for this job; check the repo's agent-rails config "
-            "(ci_gate.py config-import)"
-        )
     body = json.dumps({
         "context": metadata["context"],
         "state": state,
@@ -287,9 +303,6 @@ def publish(job: Path, state: str, description: str) -> None:
 
 def pending(job: Path, log: TextIO) -> None:
     metadata = load(job / "job.json")
-    if not metadata.get("context"):
-        log.write("No ci.requiredContext recorded; pending status not published.\n")
-        return
     if os.environ.get(repositories()[metadata["repo"]]["tokenEnv"]):
         publish(job, "pending", "Queued on NUC (0s)")
     else:
@@ -407,19 +420,10 @@ def checkout(job: Path, repo: str, sha: str, log: TextIO) -> None:
     run_logged(
         git + ["-C", str(job / "src"), "checkout", "--detach", sha], log, check=True
     )
-    try:
-        context = required_context(repo_settings(repo))
-        save(job / "job.json", {"repo": repo, "sha": sha, "context": context})
-    except (OSError, RuntimeError) as error:
-        # run() records the same failure as an error result.
-        log.write(
-            (
-                str(error)
-                if isinstance(error, RuntimeError)
-                else "Unreadable agent-rails config"
-            )
-            + "\n"
-        )
+    save(
+        job / "job.json",
+        {"repo": repo, "sha": sha, "context": declared_context(job / "src")},
+    )
 
 
 def start_unit(job: Path, repo: str, sha: str, log: TextIO, *, retry: bool) -> None:
@@ -443,7 +447,8 @@ def start_unit(job: Path, repo: str, sha: str, log: TextIO, *, retry: bool) -> N
         unit,
         "--collect",
         "-p",
-        "RuntimeMaxSec=" + os.environ.get("CI_GATE_TIMEOUT", "1200"),
+        # A backstop only: the run enforces its queue and gate limits itself, and needs time to publish.
+        "RuntimeMaxSec=" + str(queue_timeout() + run_timeout() + 120),
         "-p",
         "TimeoutStopSec=45",
         "-p",
@@ -522,12 +527,19 @@ def now() -> str:
 def runtime_flags(*, build: bool = False) -> list[str]:
     # NUC Podman 6.1.4 passes --no-new-keyring during builds; runsc rejects it.
     # Build only the owner's allowlisted repositories' Containerfiles with
-    # Podman's default runtime. Actual gate execution stays inside gVisor.
+    # Podman's default runtime. Actual gate execution stays inside gVisor, on its
+    # KVM platform: the NUC's /dev/kvm cut a seam-test run from 62.5 s to 49.9 s
+    # against the default systrap platform (2026-12-01 trial, same SHA and CPUs).
     key = "CI_GATE_BUILD_RUNTIME_FLAGS" if build else "CI_GATE_RUNTIME_FLAGS"
     default = (
         []
         if build
-        else ["--runtime", "/usr/local/bin/runsc", "--runtime-flag=ignore-cgroups"]
+        else [
+            "--runtime",
+            "/usr/local/bin/runsc",
+            "--runtime-flag=ignore-cgroups",
+            "--runtime-flag=platform=kvm",
+        ]
     )
     flags: list[str] = json.loads(os.environ.get(key, json.dumps(default)))
     return flags
@@ -760,14 +772,10 @@ def user_mapping(podman: str, image: str, log: TextIO) -> list[str]:
 
 
 def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None:
-    """Resolve the repo's config, prepare the image and run the gate, recording each step on ``attempt``."""
+    """Read the declared gate, prepare the image and run the gate, recording each step on ``attempt``."""
     src = attempt.job / "src"
-    settings = repo_settings(attempt.metadata["repo"])
-    attempt.metadata = {**attempt.metadata, "context": required_context(settings)}
-    save(attempt.job / "job.json", attempt.metadata)
-    audit = audit_argv(settings)
-    gate = gate_argv(settings)
-    config = load(checkout_file(src, ".devcontainer/devcontainer.json"))
+    config = load(checkout_file(src, DEVCONTAINER))
+    spec = gate_spec(config)
     post = post_create(config)
     with lock(repo_lock(attempt.metadata["repo"])):
         attempt.image, dockerfile = configured_image(
@@ -786,7 +794,7 @@ def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None
         str(src) + ":/work:rw",
     ]
     attempt.code, bootstrapped = container_exit(
-        attempt.job, run_argv, image, bootstrap_command(post, audit), log
+        attempt.job, run_argv, image, bootstrap_command(post, spec.audit), log
     )
     if not bootstrapped:
         raise RuntimeError(f"Container bootstrap failed (exit {attempt.code})")
@@ -797,10 +805,25 @@ def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None
         attempt.job,
         [*run_argv, *offline_flags(runtime_flags())],
         image,
-        "exec " + shlex.join(gate),
+        "exec " + shlex.join(spec.command),
         log,
     )
     attempt.state = "success" if attempt.code == 0 else "failure"
+
+
+def running(job: Path, index: int, log: TextIO) -> None:
+    """Replace the queued pending status once the job holds a slot; a failure only loses that hint."""
+    try:
+        publish(job, "pending", f"Running on NUC (slot {index})")
+    except (RuntimeError, OSError) as error:
+        log.write(
+            (
+                str(error)
+                if isinstance(error, RuntimeError)
+                else "Running status publication failed"
+            )
+            + "\n"
+        )
 
 
 def finish(job: Path, result: dict[str, Any], description: str) -> int:
@@ -836,8 +859,10 @@ def execute(job: Path, metadata: dict[str, Any]) -> int:
     try:
         with (job / "log").open("a", buffering=1) as log:
             try:
-                with slot(), container_lifetime(podman, container, log):
-                    run_gate(attempt, podman, container, log)
+                with slot() as index, container_lifetime(podman, container, log):
+                    running(job, index, log)
+                    with slot_resources(index), deadline_alarm(run_timeout()):
+                        run_gate(attempt, podman, container, log)
             except (
                 OSError,
                 ValueError,
@@ -896,8 +921,22 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("job", type=Path)
     command.add_argument("state")
     command.add_argument("description")
-    commands.add_parser("config-import").add_argument("file", type=Path)
+    command = commands.add_parser(
+        "hold", help="run a command (a trial gate, a benchmark) inside a gate slot"
+    )
+    command.add_argument("argv", nargs=argparse.REMAINDER)
     return parser
+
+
+def hold(argv: list[str]) -> int:
+    """Run argv while holding a gate slot pinned to its CPUs, so ad-hoc container work never competes with gates."""
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    if not argv:
+        raise RuntimeError("hold needs a command: ci_gate.py hold -- <command>")
+    with slot() as index, slot_resources(index):
+        print(f"Holding gate slot {index}", file=sys.stderr, flush=True)
+        return subprocess.call(argv)
 
 
 def show_logs(job: Path, tail: int | None) -> None:
@@ -938,8 +977,8 @@ def main() -> int:
         return submit(args.repo, args.sha)
     if args.command == "run":
         return run(args.job)
-    if args.command == "config-import":
-        return config_import(args.file)
+    if args.command == "hold":
+        return hold(args.argv)
     if args.command == "fetch":
         fetch(args.job)
     elif args.command == "publish":
