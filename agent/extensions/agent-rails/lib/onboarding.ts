@@ -68,8 +68,8 @@ export function onboardingInstruction(slug: string, root: string, gaps: string[]
 			"on this machine (about 640 MB, on the first run only) and builds this repository's index, which the PR duplication judgments read. " +
 			"If it reports a DUPLICATION.code-index finding, fix what it names (for example install the missing dependency) and run it again.",
 		"4. Do not edit .git/info/exclude: the extension keeps /.agentrails/ and /.proofs/ out of Git. Set core.hooksPath only to a directory inside the repository (for example .githooks); any other value is refused.",
-		"5. When every section is recorded, ask the owner to run /agentrails onboard again: one form, preset to the recommended answers, " +
-			"asks the Q&A and the budget and exemption approvals the tests section needs, then writes .agentrails/config.json.",
+		"5. When every section is recorded, end your turn: the owner's Q&A form opens then. It is one form, preset to the recommended answers, " +
+			"that asks the Q&A and the budget and exemption approvals the tests section needs, then writes .agentrails/config.json.",
 	].join("\n");
 }
 
@@ -216,7 +216,7 @@ async function offerHooksPath(run: Run, main: string): Promise<string | undefine
 async function startOnboarding(run: Run, state: Located, slug: string, gaps: string[]): Promise<void> {
 	await ensureRepoExcludes(run.pi, state.main);
 	run.deps.session(run.ctx).onboarding.add(state.main);
-	say(run.ctx, `Agent rails: onboarding ${slug} started. The agent runs the setup skills and records: ${gaps.join(", ")}. Then run /agentrails onboard again.`);
+	say(run.ctx, `Agent rails: onboarding ${slug} started. The agent runs the setup skills and records: ${gaps.join(", ")}. The Q&A form opens when it has recorded them.`);
 	await run.pi.sendUserMessage(onboardingInstruction(slug, state.main, gaps, resolve(run.deps.engineDir, "..", "setup", "code-index.sh")));
 }
 
@@ -230,7 +230,7 @@ async function finishOnboarding(run: Run, state: Located, slug: string, draft: D
 	}
 	const env = await qaEnv(run, { main: state.main, slug, branch }, assembled.base, undefined);
 	const outcome = await answeredConfig(run, state.main, assembled.base, env);
-	if (outcome === "cancelled") return say(run.ctx, "Agent rails: onboarding Q&A cancelled; nothing was written.");
+	if (outcome === "cancelled") return say(run.ctx, "Agent rails: onboarding Q&A cancelled; nothing was written. Run /agentrails onboard to answer it.");
 	if (outcome !== "written") return say(run.ctx, `Agent rails: the onboarding config was not written: ${outcome.failure}`, "error");
 	await deleteDraft(run.pi, state.main);
 	run.deps.session(run.ctx).onboarding.delete(state.main);
@@ -379,7 +379,10 @@ async function liveWrite(run: Run, state: Extract<ConfigState, { kind: "ok" }>, 
 	return written.ok ? `Agent rails: ${params.section} written to ${state.path}.` : refused(`the config with this ${params.section} is refused:\n${written.problems.join("\n")}`);
 }
 
-async function draftWrite(run: Run, state: Located, params: ToolParams, value: EngineSection): Promise<string> {
+// Main checkouts whose last setup section was recorded this turn: the Q&A form opens when the turn ends.
+type QaDue = Set<string>;
+
+async function draftWrite(run: Run, state: Located, params: ToolParams, value: EngineSection, due: QaDue): Promise<string> {
 	if (!run.deps.session(run.ctx).onboarding.has(state.main)) {
 		return refused("no onboarding is in progress for this repository in this session; ask the owner to run /agentrails onboard.");
 	}
@@ -389,12 +392,12 @@ async function draftWrite(run: Run, state: Located, params: ToolParams, value: E
 	draft.skills[skill] = { version: await skillVersion(join(run.deps.skillsDir, skill)), ranAt: new Date().toISOString(), scope: params.scope };
 	await writeDraft(run.pi, state.main, draft);
 	const gaps = draftGaps(draft);
-	return gaps.length
-		? `Agent rails: ${params.section} recorded in the onboarding draft. Still missing: ${gaps.join(", ")}.`
-		: "Agent rails: every setup section is recorded. Ask the owner to run /agentrails onboard again to answer the Q&A.";
+	if (gaps.length) return `Agent rails: ${params.section} recorded in the onboarding draft. Still missing: ${gaps.join(", ")}.`;
+	due.add(state.main);
+	return "Agent rails: every setup section is recorded. End your turn: the owner's Q&A form opens when it ends.";
 }
 
-async function recordSection(run: Run, params: ToolParams): Promise<string> {
+async function recordSection(run: Run, params: ToolParams, due: QaDue): Promise<string> {
 	if (run.ctx.agent.kind !== "main") return refused("only the main agent records config sections.");
 	const skill = SECTION_SKILL[params.section];
 	if (!hasRead(run.deps.session(run.ctx).reads, skill)) return refused(`read skill://${skill} in this session before recording ${params.section}.`);
@@ -403,7 +406,15 @@ async function recordSection(run: Run, params: ToolParams): Promise<string> {
 	const value: EngineSection = JSON.parse(JSON.stringify(params.value));
 	const verdict = await checkSection(run.pi, run.deps.check, state.main, params.section, value);
 	if (!verdict.ok) return refused(`the ${params.section} value is refused:\n${verdict.problems.join("\n")}`);
-	return state.kind === "ok" ? liveWrite(run, state, params, value) : draftWrite(run, state, params, value);
+	return state.kind === "ok" ? liveWrite(run, state, params, value) : draftWrite(run, state, params, value, due);
+}
+
+// The Q&A the last recorded section made due, once the agent's turn ends, as /agentrails onboard would show it.
+async function dueQa(run: Run, due: QaDue): Promise<void> {
+	if (!due.size || run.ctx.agent.kind !== "main" || !run.ctx.hasUI) return;
+	const state = await resolveConfig(run.pi, run.deps.engineDir, run.ctx.cwd);
+	if (!("main" in state) || !due.delete(state.main) || state.kind === "ok") return;
+	await subcommand(run, "onboard");
 }
 
 /** Registers /agentrails, the agentrails_config tool and the owner's $approve/$revoke config lines. */
@@ -414,6 +425,7 @@ export function registerOwnerSurface(pi: AgentRailsApi, deps: AgentRailsDeps): v
 
 /** Registers /agentrails and the agentrails_config tool. */
 export function registerAgentRails(pi: AgentRailsApi, deps: AgentRailsDeps): void {
+	const due: QaDue = new Set();
 	pi.registerCommand("agentrails", {
 		description: "Agent rails: onboard, configure, export, import or status for this repository's .agentrails/config.json",
 		getArgumentCompletions: prefix => Object.entries(SUBCOMMANDS)
@@ -430,8 +442,9 @@ export function registerAgentRails(pi: AgentRailsApi, deps: AgentRailsDeps): voi
 		parameters: toolParams,
 		approval: "write",
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const text = await recordSection({ pi, deps, ctx }, toolParams.parse(params));
+			const text = await recordSection({ pi, deps, ctx }, toolParams.parse(params), due);
 			return { ...reply(text), details: text.startsWith(refused("")) ? { code: WRITE_REFUSED } : {} };
 		},
 	});
+	pi.on("agent_end", (_event, ctx) => dueQa({ pi, deps, ctx }, due));
 }

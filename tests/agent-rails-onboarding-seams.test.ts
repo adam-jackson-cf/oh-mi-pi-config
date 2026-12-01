@@ -189,7 +189,7 @@ describe("the onboarding Q&A", () => {
 		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
 		for (const fragment of [
 			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "/agentrails onboard again", "budget and exemption approvals",
+			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "end your turn: the owner's Q&A form opens then", "budget and exemption approvals",
 		]) assert.ok(text.includes(fragment), fragment);
 	});
 });
@@ -217,10 +217,10 @@ describe("/agentrails onboard", () => {
 		}
 		assert.match((await s.record("tests", tests)).text, /read skill:\/\/test-guidance/);
 		s.session.reads.add("skill://test-guidance");
-		assert.match((await s.record("tests", tests, { kind: "paths", paths: ["tests"] })).text, /every setup section is recorded/);
-		assert.equal(existsSync(s.config), false, "the draft never writes the config");
+		assert.match((await s.record("tests", tests, { kind: "paths", paths: ["tests"] })).text, /every setup section is recorded. End your turn/);
+		assert.deepEqual([existsSync(s.config), s.forms.length], [false, 0], "the draft never writes the config, and the form waits for the agent's turn to end");
 
-		await s.run("onboard");
+		await s.emit("agent_end", {});
 		assert.match(s.notes.at(-1) ?? "", /example-owner\/ledger is onboarded .* core.hooksPath is .githooks\./);
 		const [first = "", second = ""] = s.forms;
 		const parsed = parseHtmlForm(first);
@@ -300,14 +300,28 @@ describe("/agentrails onboard", () => {
 		assert.match(await s.run("bogus"), /usage: \/agentrails <onboard\|configure\|export\|import\|status>/);
 	}, TIMEOUT_MS);
 
-	test("a cancelled Q&A writes nothing and keeps the draft", async () => {
+	test("a cancelled Q&A writes nothing, keeps the draft and opens again only through /agentrails onboard", async () => {
 		const s = open({ form: () => undefined });
 		await s.run("onboard");
 		await recordAll(s);
-		assert.equal(await s.run("onboard"), "Agent rails: onboarding Q&A cancelled; nothing was written.");
+		await s.emit("agent_end", {});
+		assert.equal(s.notes.at(-1), "Agent rails: onboarding Q&A cancelled; nothing was written. Run /agentrails onboard to answer it.");
+		await s.emit("agent_end", {});
+		assert.equal(s.forms.length, 1, "a later turn's end does not reopen a cancelled form");
+		await s.run("onboard");
+		assert.equal(s.forms.length, 2);
 		assert.equal(existsSync(s.config), false);
 		assert.ok(existsSync(s.draft()));
 		assert.match(await s.run("status"), /config missing at .*\nonboarding in this session: in progress\ndraft: .*sections: commands, checkers, structure, houseStyle, tests; missing: nothing/);
+	}, TIMEOUT_MS);
+
+	test("a subagent's turn end or a session without UI opens no form", async () => {
+		const s = open();
+		await s.run("onboard");
+		await recordAll(s);
+		await s.emit("agent_end", {}, { ...s.ctx, agent: { kind: "task", id: "t1", name: "task", depth: 1 } });
+		await s.emit("agent_end", {}, { ...s.ctx, hasUI: false });
+		assert.equal(s.forms.length, 0);
 	}, TIMEOUT_MS);
 
 	test("a host that cannot draw forms is told so before any question", async () => {
