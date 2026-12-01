@@ -286,17 +286,33 @@ class ConfigCompleteTests(unittest.TestCase):
                         config["checkers"]["check"] = {"run": run}
                     assert keys_of(problems(config)) == expected
         unread = {"maintained_roots": ["src"]}
-        for check in (
-            {"run": ["python-quality"]},
-            {
-                "run": ["python-quality"],
-                "repo": {"python-fanout": ["checks/fanout.py"]},
-            },
+        fanout = ["checks/fanout.py"]
+        for check, expected in (
+            ({"run": ["python-quality"]}, set()),
+            (
+                {
+                    "run": ["python-quality", "python-fanout"],
+                    "repo": {
+                        "python": {
+                            "FANOUT.general": fanout,
+                            "FANOUT.large-module": fanout,
+                        }
+                    },
+                },
+                set(),
+            ),
+            (
+                {"repo": {"python": {"FANOUT.general": fanout}}},
+                {
+                    "checkers.python.source_roots",
+                    "checkers.python.fanout.root_packages",
+                },
+            ),
         ):
             with self.subTest(check=check):
                 config = fixture()
                 config["checkers"] = {"python": unread, "check": check}
-                assert problems(config) == []
+                assert keys_of(problems(config)) == expected
 
     def test_checker_settings_may_hold_regular_expressions(self) -> None:
         config = fixture()
@@ -344,6 +360,51 @@ class ConfigCompleteTests(unittest.TestCase):
                 config = fixture()
                 config["exceptions"] = entries
                 assert problems(config) == []
+
+
+class RepoControlConfigTests(unittest.TestCase):
+    def test_repo_controls_map_a_language_pack_s_rules_to_their_files(self) -> None:
+        files = ["gate/python_quality/fanout.py"]
+        cases: dict[str, tuple[object, set[str]]] = {
+            "per pack and rule": (
+                {
+                    "python": {"FANOUT.general": files},
+                    "typescript": {"FANOUT.general": [".oxlintrc.json"]},
+                },
+                set(),
+            ),
+            "the old step form": (
+                {"python-fanout": files},
+                {"checkers.check.repo.python-fanout"},
+            ),
+            "not a map": (["python"], {"checkers.check.repo"}),
+            "no packs": ({}, {"checkers.check.repo"}),
+            "a rule no control can carry": (
+                {"python": {"CODE.no-comments": files}},
+                {"checkers.check.repo.python.CODE.no-comments"},
+            ),
+            "a rule that does not apply to the pack": (
+                {"go": {"FANOUT.general": files}},
+                {"checkers.check.repo.go.FANOUT.general"},
+            ),
+            "one file as text": (
+                {"python": {"FANOUT.general": files[0]}},
+                {"checkers.check.repo.python.FANOUT.general"},
+            ),
+            "no files": (
+                {"python": {"FANOUT.general": []}},
+                {"checkers.check.repo.python.FANOUT.general"},
+            ),
+            "rules as a list": (
+                {"python": ["FANOUT.general"]},
+                {"checkers.check.repo.python"},
+            ),
+        }
+        for name, (repo, expected) in cases.items():
+            with self.subTest(case=name):
+                config = fixture()
+                config["checkers"] = {"check": {"run": ["adapter lint"], "repo": repo}}
+                assert keys_of(problems(config)) == expected
 
 
 if __name__ == "__main__":

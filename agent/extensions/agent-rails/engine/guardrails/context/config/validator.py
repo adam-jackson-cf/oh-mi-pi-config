@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
-from guardrails.context.config import packs, section_schema
+from guardrails.context.config import ownership, packs, section_schema
 from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.foundation.child_env import clean_environment
 from guardrails.foundation.decision_store import shadow_capable
@@ -249,13 +249,27 @@ def checkout_root(cwd: str | os.PathLike[str]) -> Path:
 
 def pack_problems(config: dict[str, Any], cwd: str | os.PathLike[str]) -> Problems:
     run = checker_settings(config, "check").get("run")
-    if run is None:
+    owned = ownership.owned(config)
+    if run is None and not owned:
         return []
     present = packs.listed_packs(checkout_root(cwd), config)
     if isinstance(present, str):
         raise ConfigError("unresolved", None, [present])
-    problem = packs.lacking(run, present)
-    return [("checkers.check.run", problem)] if problem else []
+    problems = [
+        (key, problem)
+        for key, problem in (
+            ("checkers.check.run", packs.lacking(as_steps(run), present)),
+            ("checkers.check.repo", ownership.lacking(owned, present)),
+        )
+        if problem
+    ]
+    return problems
+
+
+def as_steps(run: object) -> list[str]:
+    return (
+        [step for step in run if isinstance(step, str)] if isinstance(run, list) else []
+    )
 
 
 @cache
@@ -539,11 +553,12 @@ def engine_runs(checkers: dict[str, Any], step: str) -> bool:
     check = checkers.get("check")
     settings = check if isinstance(check, dict) else {}
     run = settings.get("run", list(DEFAULT_STEPS))
-    owned = settings.get("repo")
+    served = frozenset(packs.steps()[step]["packs"])
+    owned = ownership.owned({"checkers": checkers})
     return (
         isinstance(run, list)
         and step in run
-        and not (isinstance(owned, dict) and step in owned)
+        and not ownership.step_owned(step, owned, served)
     )
 
 
@@ -600,6 +615,8 @@ def _checkers(value: object, path: str, problems: Problems) -> None:
     check = value.get("check")
     if isinstance(check, dict) and "run" in check:
         _check_run(check["run"], f"{path}.check.run", problems)
+    if isinstance(check, dict) and "repo" in check:
+        problems.extend(ownership.shape_problems(check["repo"], f"{path}.check.repo"))
 
 
 def _code_rule_key(key: str) -> str | None:

@@ -535,62 +535,77 @@ class CheckerCliTests(CheckerCase):
         assert code == 1
         assert "check takes no paths and only --all" in out
 
-    def test_check_leaves_out_the_steps_the_repo_checkers_own(self) -> None:
+    def test_check_leaves_out_a_step_only_when_the_repo_carries_its_every_rule(
+        self,
+    ) -> None:
         from guardrails.commands.check import whole_repo
         from guardrails.context.config import validator
 
-        owned = {
-            "checkers": {
-                "check": {"repo": {"python-fanout": ["src/orders/cli/main.py"]}}
-            }
-        }
-        steps, problems = whole_repo.configured_steps(owned, PYTHON)
-        assert problems == []
-        assert steps == [
-            step for step in validator.DEFAULT_STEPS if step != "python-fanout"
-        ]
+        fanout = ["src/orders/cli/main.py"]
+        for carried, runs in (
+            ({"FANOUT.general": fanout}, True),
+            ({"FANOUT.general": fanout, "FANOUT.large-module": fanout}, False),
+        ):
+            with self.subTest(carried=sorted(carried)):
+                owned = {"checkers": {"check": {"repo": {"python": carried}}}}
+                steps, problems = whole_repo.configured_steps(owned, PYTHON)
+                assert problems == []
+                assert steps == [
+                    step
+                    for step in validator.DEFAULT_STEPS
+                    if runs or step != "python-fanout"
+                ]
         self.repo_config["checkers"]["check"] = {
             "run": ["python-subprocess-timeouts"],
-            "repo": {
-                "naming": ["src/orders/cli/main.py"],
-                "structure": ["src/orders/cli/main.py"],
-            },
+            "repo": {"python": {"PYS250": ["src/orders/cli/main.py"]}},
         }
         self.write_repo_config()
         assert self.run_cli("check") == (0, "check: ok\n")
 
-    def test_check_refuses_a_repo_owned_step_the_harness_cannot_trust(self) -> None:
+    def test_a_rule_a_repo_control_carries_is_never_judged_on_its_pack_s_files(
+        self,
+    ) -> None:
+        self.write("src/orders/contract/fetch.py", "import requests.adapters\n")
+        self.write("scratch/notes.txt")
+        self.write_repo_config()
+        for name in ("structure", "path-check"):
+            with self.subTest(name=name):
+                _, out = self.run_cli(name, "--all")
+                assert (
+                    "src/orders/contract/fetch.py: STRUCT.dependency-direction" in out
+                )
+        self.write("src/orders/engine/clock.go", "package engine\n")
+        self.commit_all("go")
+        carried = {"STRUCT.dependency-direction": ["pyproject.toml"]}
+        for pack, judged in (("python", False), ("go", True)):
+            self.repo_config["checkers"]["check"] = {"repo": {pack: carried}}
+            self.write_repo_config()
+            for name in ("structure", "path-check"):
+                with self.subTest(name=name, pack=pack):
+                    _, out = self.run_cli(name, "--all")
+                    assert (
+                        "src/orders/contract/fetch.py: STRUCT.dependency-direction"
+                        in out
+                    ) == judged
+                    assert "scratch/: STRUCT.folder-placement" in out
+
+    def test_check_refuses_repo_controls_it_cannot_trust(self) -> None:
+        main = ["src/orders/cli/main.py"]
         cases = {
-            "unknown step": (
-                {"repo": {"python-lint": ["checks/lint.py"]}},
-                "checkers.check.repo names 'python-lint'",
-            ),
-            "harness path check": (
-                {"repo": {"path-check": ["src/orders/cli/main.py"]}, "exclude": ["**"]},
-                "checkers.check.repo names 'path-check', which the repo cannot own",
-            ),
-            "listed twice": (
+            "every rule of a run step carried": (
                 {
-                    "run": ["python-fanout"],
-                    "repo": {"python-fanout": ["src/orders/cli/main.py"]},
+                    "run": ["python-scalability"],
+                    "repo": {"python": {"PYS000": main, "PYS250": main}},
                 },
-                "checkers.check.run lists repo-owned steps ['python-fanout']",
+                "checkers.check.run lists ['python-scalability'], whose every rule "
+                "the repository's controls carry",
             ),
-            "missing checker": (
-                {"repo": {"naming": ["src/orders/cli/main.py", "checks/absent.py"]}},
-                "checkers.check.repo.naming names checks/absent.py, which is not in the repository",
-            ),
-            "not a map": ({"repo": ["naming"]}, "checkers.check.repo must map steps"),
-            "single path": (
-                {"repo": {"naming": "src/orders/cli/main.py"}},
-                "checkers.check.repo.naming must list the repo checker files",
-            ),
-            "no checkers": (
-                {"repo": {"naming": []}},
-                "checkers.check.repo.naming must list",
+            "missing control": (
+                {"repo": {"python": {"PYS250": [*main, "checks/absent.py"]}}},
+                "checkers.check.repo.python.PYS250 names checks/absent.py, which is "
+                "not in the repository",
             ),
         }
-        self.repo_config["checkers"].pop("naming", None)
         for name, (check, expected) in cases.items():
             with self.subTest(name=name):
                 self.repo_config["checkers"]["check"] = check
@@ -602,30 +617,31 @@ class CheckerCliTests(CheckerCase):
                     in out
                 )
 
-    def test_check_rejects_settings_only_repo_owned_steps_read(self) -> None:
-        owned = {
-            "python-quality": ["src/orders/cli/main.py"],
-            "python-fanout": ["src/orders/cli/main.py"],
-            "python-scalability": ["src/orders/cli/main.py"],
-        }
-        self.repo_config["checkers"]["python"] = {"maintained_roots": ["src"]}
-        self.repo_config["checkers"]["check"] = {"run": ["adapter lint"], "repo": owned}
-        self.write_repo_config()
-        code, out = self.run_cli("check")
-        assert code == 1
-        assert "checkers.python configures only repo-owned steps" in out
-        self.repo_config["checkers"]["check"]["run"].append(
-            "python-subprocess-timeouts"
+    def test_check_reports_python_settings_only_when_no_running_step_reads_them(
+        self,
+    ) -> None:
+        main = ["src/orders/cli/main.py"]
+        every = dict.fromkeys(
+            ("FANOUT.general", "FANOUT.large-module", "PYS000", "PYS250")
+            + ("PYQ200", "PYQ203", "PYQ220", "PYQ221", "PYQ230", "PYQ231", "PYQ299"),
+            main,
         )
-        self.write_repo_config()
-        assert "checkers.python configures" not in self.run_cli("check")[1]
-        self.repo_config["checkers"]["naming"] = {"skip": ["vendor/**"]}
-        self.repo_config["checkers"]["check"] = {
-            "run": ["python-subprocess-timeouts"],
-            "repo": {"naming": ["src/orders/cli/main.py"]},
-        }
-        self.write_repo_config()
-        assert self.run_cli("check") == (0, "check: ok\n")
+        self.repo_config["checkers"]["python"] = {"maintained_roots": ["src"]}
+        partial = {rule: files for rule, files in every.items() if rule != "PYS250"}
+        cases: list[tuple[dict[str, Any], bool]] = [
+            ({"repo": {"python": every}}, True),
+            ({"run": ["adapter lint"]}, True),
+            ({"repo": {"python": partial}}, False),
+            ({"run": ["python-subprocess-timeouts"], "repo": {"python": every}}, False),
+        ]
+        for check, unread in cases:
+            with self.subTest(check=check):
+                self.repo_config["checkers"]["check"] = check
+                self.write_repo_config()
+                _, out = self.run_cli("check")
+                assert ("checkers.python is read by no step that runs here" in out) == (
+                    unread
+                )
 
 
 class ImportGraphTests(unittest.TestCase):

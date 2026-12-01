@@ -210,15 +210,46 @@ class CheckPackTests(CliCase):
             rule.startswith(PYTHON_STEP_RULES) for rule in self.check_rules()
         )
 
-    def test_config_check_refuses_a_run_step_for_a_missing_pack(self) -> None:
+    def test_a_script_s_pack_comes_from_its_staged_shebang(self) -> None:
         values = fixture()
-        values["checkers"] = {"check": {"run": ["python-fanout", "surface-lint"]}}
+        values["checkers"] = {"check": {"run": ["python-subprocess-timeouts"]}}
+        for staged, working, have in (
+            ("#!/usr/bin/env bash\necho deploy\n", "deploy notes\n", "['shell']"),
+            (
+                "deploy notes\n",
+                "#!/usr/bin/env bash\necho deploy\n",
+                "no language pack",
+            ),
+        ):
+            with self.subTest(staged=staged):
+                self.repository("script", {"bin/deploy": staged})
+                (self.repo / "bin/deploy").write_text(working)
+                self.write_config(values)
+                _, out, _ = self.run_cli(*self.located("config-check"))
+                assert json.loads(out)["problems"] == [
+                    "checkers.check.run: names steps ['python-subprocess-timeouts'] "
+                    f"for language packs this repository lacks (it has {have}); "
+                    "remove them"
+                ]
+
+    def test_config_check_refuses_a_run_step_or_repo_rule_for_a_missing_pack(
+        self,
+    ) -> None:
+        values = fixture()
+        values["checkers"] = {
+            "check": {
+                "run": ["python-fanout", "surface-lint"],
+                "repo": {"python": {"PYS250": ["gate/python_quality/scalability.py"]}},
+            }
+        }
         for name, problems in (
             (
                 "typescript",
                 [
                     "checkers.check.run: names steps ['python-fanout'] for language "
-                    "packs this repository lacks (it has ['typescript']); remove them"
+                    "packs this repository lacks (it has ['typescript']); remove them",
+                    "checkers.check.repo: names language packs ['python'] this "
+                    "repository lacks (it has ['typescript']); remove them",
                 ],
             ),
             ("python", []),

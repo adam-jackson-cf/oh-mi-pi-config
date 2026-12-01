@@ -6,11 +6,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from guardrails.context.config import adapter_declarations
+from guardrails.context.config import adapter_declarations, ownership, packs
 from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.foundation.findings import CONFIG_LABEL, Finding, config_label
-from guardrails.foundation.inventory import as_list, matches_any
+from guardrails.foundation.inventory import InventoryError, as_list, matches_any
 
 
 @dataclass(frozen=True)
@@ -26,8 +26,9 @@ SUBCOMMANDS: dict[str, Subcommand] = {
     "check": Subcommand(
         ("guardrails.commands.check.whole_repo",),
         "the harness commit checks over the staged diff: the steps of the language packs "
-        "the repository's tracked, owned files hold (pack-neutral steps always run; a step "
-        "the repository owns in checkers.check.repo never does) judge every added, "
+        "the repository's tracked, owned files hold (pack-neutral steps always run; a rule "
+        "a repository control carries for a pack, checkers.check.repo, is never judged on "
+        "that pack's files) judge every added, "
         "modified or renamed file whole, then CODE.* and the TEST diff rules (any finding "
         "blocks); --all scans the whole repository on the owner's request",
     ),
@@ -239,6 +240,24 @@ def switched_off(config: dict[str, Any]) -> frozenset[str]:
     return frozenset(rule for rule, enabled in rules.items() if enabled is False)
 
 
+def outside_repo_controls(
+    findings: list[Finding], repo: Path, config: dict[str, Any]
+) -> list[Finding]:
+    owned = ownership.owned(config)
+    if not owned:
+        return findings
+    paths = sorted({f.path for f in findings if not f.path.startswith(CONFIG_LABEL)})
+    try:
+        by_path = packs.path_packs(repo, paths)
+    except InventoryError:
+        return findings
+    return [
+        finding
+        for finding in findings
+        if not ownership.owns(owned, by_path.get(finding.path), finding.rule_id)
+    ]
+
+
 def run_modules(
     modules: tuple[str, ...], repo: Path, config: dict[str, Any], argv: list[str]
 ) -> list[Finding]:
@@ -247,7 +266,8 @@ def run_modules(
         module = checker_module(module_name)
         findings.extend(module.run(repo, config, argv))
     off = switched_off(config)
-    return [finding for finding in findings if finding.rule_id not in off]
+    kept = [finding for finding in findings if finding.rule_id not in off]
+    return outside_repo_controls(kept, repo, config)
 
 
 def config_finding(error: ConfigValueError) -> Finding:
