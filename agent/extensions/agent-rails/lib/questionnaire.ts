@@ -91,7 +91,7 @@ function controls(env: QaEnv, prior: Prior): string[] {
 	return [
 		select(prior, "autonomy", "Agent autonomy", autonomyChoices(env).map(entry => [entry.value, entry.name]), presetOf(env.current?.autonomy)),
 		select(prior, "ci_runner", "Required CI: runner", RUNNER_KEYS.map(runner => [runner, RUNNERS[runner].name]), chosenCi.runner),
-		textInput(prior, "ci_context", "Required CI: exact status name", chosenCi.context, "e.g. gate"),
+		textInput(prior, "ci_context", "Required CI: exact status name", chosenCi.context, "e.g. nuc-ci"),
 		multiSelect(prior, "gates", "Gates (selected = on)", GATE_KEYS.map(key => [key, GATES[key].name]), GATE_KEYS.filter(key => gates === undefined || gates[key])),
 		select(prior, "review_rules", `Code-check rules (${off} of ${env.rules.length} off)`, [["keep", "Keep as they are"], ["review", "Review after submit"]], "keep"),
 	];
