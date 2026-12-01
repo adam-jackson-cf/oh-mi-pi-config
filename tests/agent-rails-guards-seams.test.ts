@@ -389,6 +389,29 @@ test("command substitutions enforce hook checks without executing shell expansio
 	} finally { h.cleanup(); }
 });
 
+test("Python launchers: the rails read the script or local module any launcher runs, and trust only their own CI runner", async () => {
+	const h = harness();
+	try {
+		h.govern();
+		for (const command of [`pypy3 ${ciRunner} status ci-gate owner/repo ${ciHead}`, `uv run python3 ${ciRunner} logs ci-gate owner/repo ${ciHead}`,
+			`cd ${resolve(ciRunner, "../..")} && python3 -m scripts.ci_runner wait ci-gate owner/repo ${ciHead}`]) {
+			assert.equal(await h.call("bash", { command }), undefined, `the CI runner through any Python launcher: ${command}`);
+		}
+		const pushes = "import subprocess\nsubprocess.run(['git', 'push', 'origin', 'main'])\n";
+		mkdirSync(join(h.root, "app"));
+		for (const file of ["push.py", "pushmod.py", "app/__main__.py"]) writeFileSync(join(h.root, file), pushes);
+		writeFileSync(join(h.root, "tidy.py"), "print(1)\n");
+		for (const command of [
+			"python3 push.py -m x", "python3 -X dev push.py", "python3 -W ignore push.py", "pypy3 -u push.py", "python3 -m pushmod",
+			"python3 -mpushmod", "python3 -m app", "uv run push.py", "uv run python -m pushmod", "python3 -m pytest git push",
+			"python3 tidy.py gh", "python3 -uc 'import os; os.system(\"git push\")'",
+		]) assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
+		for (const command of ["python3 tidy.py", "uv run tidy.py", "python3 -m pytest -q tests", "uv run pytest -q", "python3 -m http.server"]) {
+			assert.equal(await h.call("bash", { command }), undefined, command);
+		}
+	} finally { h.cleanup(); }
+});
+
 test("shell indirection fails closed: stdin shells, variable command words, unknown launchers, scripts and inline code", async () => {
 	const h = harness();
 	try {

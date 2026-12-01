@@ -1,7 +1,7 @@
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext, type ToolCallEvent, type ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 import { RailError, refuse, type Refusal } from "./rails-ledger.ts";
 
@@ -351,11 +351,46 @@ async function interpreterScript(target: string | undefined, cwd: string | undef
 
 const CI_RUNNER = resolve(import.meta.dir, "../../../../scripts/ci_runner.py");
 const CI_RUNNER_VERBS = ["submit", "wait", "status", "logs"];
-async function ciRunnerCall(executable: string, target: string, words: string[], cwd: string | undefined): Promise<boolean> {
-	const called = absolute(target, cwd ?? "/");
-	if (!called || !/^python[\d.]*$/.test(executable) || !CI_RUNNER_VERBS.includes(words[words.indexOf(target) + 1] ?? "")) return false;
-	const [script, runner] = await Promise.all([realpath(called), realpath(CI_RUNNER)].map(path => path.catch(() => undefined)));
+async function ciRunnerCall(path: string, args: string[]): Promise<boolean> {
+	if (!CI_RUNNER_VERBS.includes(args[0] ?? "")) return false;
+	const [script, runner] = await Promise.all([realpath(path), realpath(CI_RUNNER)].map(found => found.catch(() => undefined)));
 	return script !== undefined && script === runner;
+}
+
+type PythonTarget = { kind: "inline" | "script" | "module" | "stdin"; name: string; args: string[] };
+type PythonOption = { next: number; target?: PythonTarget | undefined };
+const PYTHON_VALUED_FLAGS = "cmWX";
+const PYTHON_CODE_FLAGS = new Map<string, PythonTarget["kind"]>([["c", "inline"], ["m", "module"]]);
+function pythonTarget(words: string[]): PythonTarget {
+	for (let index = 0; index < words.length; index++) {
+		const word = words[index] ?? "";
+		if (word.startsWith("<")) continue;
+		if (word === "-" || !word.startsWith("-")) return { kind: word === "-" ? "stdin" : "script", name: word, args: words.slice(index + 1) };
+		const option = pythonOption(words, index);
+		if (option.target) return option.target;
+		index = option.next;
+	}
+	return { kind: "stdin", name: "", args: [] };
+}
+
+function pythonOption(words: string[], index: number): PythonOption {
+	const word = words[index] ?? "";
+	if (word.startsWith("--")) return { next: word === "--check-hash-based-pycs" ? index + 1 : index };
+	const at = word.slice(1).split("").findIndex(flag => PYTHON_VALUED_FLAGS.includes(flag)) + 1;
+	if (at === 0) return { next: index };
+	const attached = word.slice(at + 1);
+	const next = attached ? index : index + 1;
+	const kind = PYTHON_CODE_FLAGS.get(word[at] ?? "");
+	return { next, target: kind && { kind, name: attached || (words[next] ?? ""), args: words.slice(next + 1) } };
+}
+
+async function moduleFile(name: string, cwd: string | undefined): Promise<string | undefined> {
+	if (!cwd || !/^[\w.]+$/.test(name)) return undefined;
+	const base = resolve(cwd, ...name.split("."));
+	for (const candidate of [`${base}.py`, join(base, "__main__.py")]) {
+		if ((await stat(candidate).catch(() => null))?.isFile()) return candidate;
+	}
+	return undefined;
 }
 
 function skipHeader(tokens: string[], start: number): number {
@@ -572,6 +607,7 @@ class ShellScan {
 			throw new RailError("shell-unparseable", `${launcher} exec/x requires -- before the wrapped command; cannot parse safely`);
 		}
 		await this.skipToolOptions(launcher, tool, separatesWrappedCommand(launcher, tool, this.words));
+		if (launcher === "uv" && (this.words[0] ?? "").endsWith(".py")) this.words.unshift("python");
 		if (!isGitWord(this.words[0] ?? "") && this.words.some(isGitWord)) {
 			throw new RailError("shell-unparseable", `${launcher} wrapped command could not be parsed safely; put git first after options or use --`);
 		}
@@ -680,15 +716,35 @@ class ShellScan {
 			if (this.words.some(mentionsGit)) throw unseen(`inline ${executable} code`);
 			return;
 		}
-		if (/^(?:python|pypy)/.test(executable) && this.words.includes("-m")) return;
+		if (/^(?:python|pypy)/.test(executable)) { await this.python(executable); return; }
 		const target = this.words.find(item => !item.startsWith("-") && !item.startsWith("<"));
 		if (target === undefined) {
 			if (mentionsProcess(this.scan.source)) throw unseen(`${executable} reading stdin`);
 			return;
 		}
-		if (await ciRunnerCall(executable, target, this.words, this.cwd)) return;
 		const text = await interpreterScript(target, this.cwd);
 		if (text !== undefined && mentionsGit(text)) throw unseen(`${executable} ${target}`);
+	}
+
+	async python(executable: string): Promise<void> {
+		const target = pythonTarget(this.words);
+		if (this.pythonWithoutFile(executable, target.kind)) return;
+		const path = await this.pythonFile(target);
+		if (path && await ciRunnerCall(path, target.args)) return;
+		const called = `${executable} ${target.kind === "module" ? `-m ${target.name}` : target.name}`;
+		if (target.args.some(isProcessWord)) throw unseen(called);
+		const text = path ? await interpreterScript(path, this.cwd) : undefined;
+		if (text !== undefined && mentionsGit(text)) throw unseen(called);
+	}
+
+	async pythonFile(target: PythonTarget): Promise<string | undefined> {
+		return target.kind === "module" ? moduleFile(target.name, this.cwd) : absolute(target.name, this.cwd ?? "/");
+	}
+
+	pythonWithoutFile(executable: string, kind: PythonTarget["kind"]): boolean {
+		if (kind === "inline" && this.words.some(mentionsGit)) throw unseen(`inline ${executable} code`);
+		if (kind === "stdin" && mentionsProcess(this.scan.source)) throw unseen(`${executable} reading stdin`);
+		return kind === "inline" || kind === "stdin";
 	}
 
 	/** Throws `reason` when the whole command has a git/gh word: what the scan cannot see may run Git. */
