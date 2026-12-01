@@ -198,16 +198,17 @@ class ChangedPathScopeTests(NamingScopeCase):
         self,
     ) -> None:
         from guardrails.commands.check import whole_repo
+        from guardrails.context.config import validator
 
         for checker in ("naming", "structure", "path-check"):
             with self.subTest(checker=checker):
-                selected, findings = whole_repo.configured_steps({
-                    "checkers": {"check": {"run": [checker]}}
-                })
+                selected, findings = whole_repo.configured_steps(
+                    {"checkers": {"check": {"run": [checker]}}}, frozenset({"python"})
+                )
                 assert selected == []
                 assert any(f.rule_id == "CONFIG.complete" for f in findings)
-        assert "naming" not in whole_repo.DEFAULT_STEPS
-        assert "structure" not in whole_repo.DEFAULT_STEPS
+        assert "naming" not in validator.DEFAULT_STEPS
+        assert "structure" not in validator.DEFAULT_STEPS
 
 
 class StructureScopeTests(NamingScopeCase):

@@ -7,7 +7,7 @@ import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { machineName, storePath, withStore } from "../agent/extensions/agent-rails/lib/decision-store.ts";
-import { harness, execute, reasonOf, isBlocked, repoCommand, ciHead, greenCi, mockPrCi, forbidGh, askAutonomy, ciGate, ciRunner, harnessConfig, type Input, originRemote, proveResult, structureResult, railsConfig, watchedProofCall } from "./agent-rails-seams.harness.ts";
+import { commitForm, harness, execute, reasonOf, isBlocked, repoCommand, ciHead, greenCi, mockPrCi, forbidGh, askAutonomy, ciGate, ciRunner, harnessConfig, type Input, originRemote, proveResult, structureResult, railsConfig, watchedProofCall } from "./agent-rails-seams.harness.ts";
 
 function assertRefused(result: Parameters<typeof reasonOf>[0], fragment: string): void {
 	assert.equal(isBlocked(result), true, fragment);
@@ -234,12 +234,14 @@ describe("agent-rails extension", () => {
 		try {
 			h.config({ commands: { commit: ["true"] } });
 			h.govern();
-			assert.ok((await h.call("bash", { command: "git add -A && git commit -m x" }))?.reason?.includes("in a command of its own"));
+			assert.ok(reasonOf(await h.call("bash", { command: "git add -A && git commit -m x" })).endsWith(commitForm));
 			for (const command of [
 				"git -c core.editor=true commit", "git commit", "git commit -e -m x", "git status && git commit -m x", "cd . && git commit -m x",
+				"git commit -m x > commit.log 2>&1", "git commit -m x &>commit.log",
 			]) assert.equal(await h.call("bash", { command }), undefined, command);
 			for (const command of ["echo bad > src.ts && git commit -m x", "git commit -m x; git push"]) {
-				assert.ok(reasonOf(await h.call("bash", { command })).includes("as its own bash command"), command);
+				const reason = reasonOf(await h.call("bash", { command }));
+				assert.ok(reason.includes("as its own bash command") && reason.endsWith(commitForm), command);
 			}
 			await execute("git", ["add", "existing.ts"], { cwd: h.root });
 			writeFileSync(join(h.root, "existing.ts"), "export const answer = 0;\n");
@@ -1242,6 +1244,23 @@ describe("rails ledger", () => {
 			});
 			const stored = JSON.stringify(entries);
 			for (const body of ["COMMIT-BODY", "STAGED-BODY", "SKIP-VALUE"]) assert.equal(stored.includes(body), false, body);
+		} finally { h.cleanup(); rmSync(scratch, { recursive: true, force: true }); }
+	});
+
+	test("a failed commit check shows its failing step, the end of its output, and where the full output is", async () => {
+		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-commit-output-")));
+		const script = join(scratch, "gate.sh");
+		writeFileSync(script, "#!/bin/sh\necho 'step audit: start'\nfor i in $(seq 400); do echo \"audit noise line $i checked statuses\" >&2; done\necho 'step tests: FAILING-STEP tests/test_x.py::test_y'\nexit 1\n", { mode: 0o755 });
+		const h = harness();
+		try {
+			h.config({ commands: { commit: [script] } });
+			h.govern();
+			const reason = reasonOf(await h.call("bash", { command: "git commit -m x" }));
+			assert.ok(reason.includes("FAILING-STEP tests/test_x.py::test_y"), `the failing step's output is shown: ${reason.slice(0, 300)}`);
+			assert.ok(reason.indexOf("audit noise line 400") < reason.indexOf("FAILING-STEP"), "output keeps the order the steps wrote it in");
+			const log = /full output: (\S+)/.exec(reason)?.[1] ?? "";
+			const text = readFileSync(log, "utf8");
+			for (const line of ["step audit: start", "audit noise line 1 checked", "FAILING-STEP"]) assert.ok(text.includes(line), `the full output keeps ${line}`);
 		} finally { h.cleanup(); rmSync(scratch, { recursive: true, force: true }); }
 	});
 

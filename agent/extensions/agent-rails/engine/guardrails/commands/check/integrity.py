@@ -15,6 +15,7 @@ from guardrails.context.changes import (
     parse_range,
     range_finding,
 )
+from guardrails.context.config.house_style import apply_exceptions
 from guardrails.context.config.reader import checker_settings
 from guardrails.context.config.suite_files import is_test_source
 from guardrails.foundation import conventions
@@ -362,7 +363,7 @@ def check_files(
         if not patch and file_at(repo, base, change.old_path or path) is None:
             added.update(range(1, len(text.splitlines()) + 1))
         findings.extend(inspect(text, path, added, config))
-    return findings
+    return apply_exceptions(findings, config)
 
 
 def commit_findings(repo: Path, config: dict[str, Any]) -> list[Finding]:

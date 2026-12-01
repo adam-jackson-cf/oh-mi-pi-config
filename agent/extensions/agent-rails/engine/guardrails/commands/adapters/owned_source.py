@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from guardrails.context.config.entry_points import EntryPoint, entry_points
+from guardrails.commands.adapters.entry_points import EntryPoint, entry_points
 from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.foundation import conventions
 from guardrails.foundation.findings import Finding, config_label

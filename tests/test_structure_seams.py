@@ -32,6 +32,9 @@ pytestmark = pytest.mark.seam
 CLEAN = json.loads((FIXTURES / "clean-repo.json").read_text())
 
 
+PYTHON = frozenset({"python"})
+
+
 def rule_paths(findings: list[Finding], rule_id: str) -> set[str]:
     return {finding.path for finding in findings if finding.rule_id == rule_id}
 
@@ -513,15 +516,18 @@ class CheckerCliTests(CheckerCase):
         self.write_repo_config()
         assert self.run_cli("check") == (2, ""), "config-check refuses the unknown step"
         from guardrails.commands.check import whole_repo
+        from guardrails.context.config import validator
 
-        _, problems = whole_repo.configured_steps({
-            "checkers": {"check": {"run": ["diff-check"]}}
-        })
+        _, problems = whole_repo.configured_steps(
+            {"checkers": {"check": {"run": ["diff-check"]}}}, PYTHON
+        )
         assert [item.path for item in problems] == [".agentrails/config.json#checkers"]
         assert "checkers.check.run names unknown steps" in problems[0].message
 
-        steps, problems = whole_repo.configured_steps({"checkers": {"check": {}}})
-        assert (steps, problems) == (list(whole_repo.DEFAULT_STEPS), [])
+        steps, problems = whole_repo.configured_steps(
+            {"checkers": {"check": {}}}, PYTHON
+        )
+        assert (steps, problems) == (list(validator.DEFAULT_STEPS), [])
         assert "adapter lint" in steps
         self.repo_config["checkers"]["check"] = {}
         self.write_repo_config()
@@ -531,16 +537,17 @@ class CheckerCliTests(CheckerCase):
 
     def test_check_leaves_out_the_steps_the_repo_checkers_own(self) -> None:
         from guardrails.commands.check import whole_repo
+        from guardrails.context.config import validator
 
         owned = {
             "checkers": {
                 "check": {"repo": {"python-fanout": ["src/orders/cli/main.py"]}}
             }
         }
-        steps, problems = whole_repo.configured_steps(owned)
+        steps, problems = whole_repo.configured_steps(owned, PYTHON)
         assert problems == []
         assert steps == [
-            step for step in whole_repo.DEFAULT_STEPS if step != "python-fanout"
+            step for step in validator.DEFAULT_STEPS if step != "python-fanout"
         ]
         self.repo_config["checkers"]["check"] = {
             "run": ["python-subprocess-timeouts"],

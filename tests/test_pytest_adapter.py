@@ -23,6 +23,7 @@ from test_agentrails_fixture import config, write_config
 
 from guardrails.commands import cli
 from guardrails.commands.adapters import pytest as adapter
+from guardrails.commands.adapters.entry_points import entry_points
 from guardrails.commands.adapters.owned_source import Source
 from guardrails.commands.adapters.pytest import guards, mutation, symbol_usage
 from guardrails.commands.adapters.pytest.cases import (
@@ -31,7 +32,6 @@ from guardrails.commands.adapters.pytest.cases import (
 )
 from guardrails.commands.adapters.pytest.dialect import DIALECT
 from guardrails.commands.test_evidence import propagation
-from guardrails.context.config.entry_points import entry_points
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.source import tree
 from guardrails.host.process import run_text

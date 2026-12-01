@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 // turn end the rails re-check every obligation; an unmet one sends a follow-up turn naming it, at most
 // MAX_FOLLOW_UPS times, after which the owner is told and the rails stop asking.
 export const MAX_FOLLOW_UPS = 3;
+export const FOLLOW_UP_PREFIX = "Agent rails: unmet obligations before this work ends: ";
+const FOLLOW_UP_ID = /(?:^|; )\[([^\]\s]+)\] /g;
 /** met: done, dropped; unmet: ask for it now; waiting: keep, but nothing to ask yet (e.g. CI running). */
 export type ObligationStatus = "met" | "unmet" | "waiting";
 export type Obligation = {
@@ -23,11 +25,16 @@ export class ObligationBook {
 
 	add(obligation: Obligation): void {
 		this.#items.set(obligation.id, obligation);
-		this.#asked.delete(obligation.id);
 	}
 
 	satisfy(id: string): void {
 		this.#items.delete(id);
+		this.#asked.delete(id);
+	}
+
+	restore(followUp: string): void {
+		if (!followUp.startsWith(FOLLOW_UP_PREFIX)) return;
+		for (const [, id = ""] of followUp.slice(FOLLOW_UP_PREFIX.length).matchAll(FOLLOW_UP_ID)) this.#asked.set(id, (this.#asked.get(id) ?? 0) + 1);
 	}
 
 	ids(): string[] {
@@ -45,7 +52,7 @@ export class ObligationBook {
 			else if (status === "unmet" && this.#ask(obligation, notify)) due.push(obligation);
 		}
 		if (!due.length) return undefined;
-		return `Agent rails: unmet obligations before this work ends: ${due.map(item => `[${item.id}] ${item.text}`).join("; ")}.`;
+		return `${FOLLOW_UP_PREFIX}${due.map(item => `[${item.id}] ${item.text}`).join("; ")}.`;
 	}
 
 	#ask(obligation: Obligation, notify: Notify): boolean {
@@ -55,7 +62,7 @@ export class ObligationBook {
 		if (asked === MAX_FOLLOW_UPS + 1) {
 			notify(`Agent rails: obligation [${obligation.id}] is still unmet after ${MAX_FOLLOW_UPS} follow-ups; the rails stop asking. ${obligation.text}`);
 		}
-		this.satisfy(obligation.id);
+		this.#items.delete(obligation.id);
 		return false;
 	}
 }

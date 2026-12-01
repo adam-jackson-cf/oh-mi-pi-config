@@ -11,8 +11,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
-from guardrails.context.config import section_schema
-from guardrails.context.config.reader import config_section
+from guardrails.context.config import packs, section_schema
+from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.foundation.child_env import clean_environment
 from guardrails.foundation.decision_store import shadow_capable
 from guardrails.foundation.findings import catalogue_rules
@@ -64,14 +64,10 @@ APPROVAL_KINDS = ("budget", "ratchet", "skip", "exemption")
 NOT_CONFIGURABLE = frozenset({"in-scope/ask_first", "dependency-severity/impact"})
 MERGE_METHODS = ("rebase", "merge")
 SKILLS = ("setup-repo-proofs", "test-guidance")
-CHECK_STEPS = (
-    "python-quality",
-    "python-fanout",
-    "python-scalability",
-    "surface-lint",
-    "adapter lint",
-    "python-subprocess-timeouts",
-)
+CHECK_STEPS = tuple(packs.steps())
+DEFAULT_STEPS = packs.default_steps()
+FANOUT_STEP = "python-fanout"
+DRAFTED_BY_INIT = "guardrails init drafts it from pyproject.toml"
 CODE_RULE_KINDS = frozenset({"tool", "bespoke"})
 TEST_KEYS = (
     "tiers",
@@ -97,8 +93,16 @@ CHECKERS_SCHEMA = {
     for section in section_schema.CHECKER_SECTIONS
 }
 MOVED_CHECKER_KEYS = {
-    ("coverage_ratchet", "approvals"): "ratchet",
-    ("test_evidence", "approved_skips"): "skip",
+    (
+        "coverage_ratchet",
+        "approvals",
+    ): "record each entry in approvals as kind 'ratchet'",
+    (
+        "test_evidence",
+        "approved_skips",
+    ): "record each entry in approvals as kind 'skip'",
+    ("python", "excluded_paths"): "list these paths in checkers.check.exclude, "
+    "which every language's checks honour",
 }
 NOT_CONFIGURABLE_REASONS = {
     "in-scope/ask_first": "is not configurable: the ask-first rail is always on and enforced",
@@ -241,9 +245,29 @@ def load_config(cwd: str | os.PathLike[str]) -> dict[str, Any]:
         )
     config = read_config(path)
     problems = validate(config, origin=origin)
+    if not problems:
+        problems = _rendered(pack_problems(cast(dict[str, Any], config), cwd))
     if problems:
         raise ConfigError("invalid", path, problems)
     return cast(dict[str, Any], config)
+
+
+def checkout_root(cwd: str | os.PathLike[str]) -> Path:
+    result = _git(cwd, "rev-parse", "--show-toplevel")
+    if result.returncode != 0:
+        raise _failed(f"git rev-parse --show-toplevel in {cwd}", result)
+    return Path(result.stdout.strip())
+
+
+def pack_problems(config: dict[str, Any], cwd: str | os.PathLike[str]) -> Problems:
+    run = checker_settings(config, "check").get("run")
+    if run is None:
+        return []
+    present = packs.listed_packs(checkout_root(cwd), config)
+    if isinstance(present, str):
+        raise ConfigError("unresolved", None, [present])
+    problem = packs.lacking(run, present)
+    return [("checkers.check.run", problem)] if problem else []
 
 
 @cache
@@ -523,17 +547,71 @@ def _check_run(value: object, path: str, problems: Problems) -> None:
         ))
 
 
+def engine_runs(checkers: dict[str, Any], step: str) -> bool:
+    check = checkers.get("check")
+    settings = check if isinstance(check, dict) else {}
+    run = settings.get("run", list(DEFAULT_STEPS))
+    owned = settings.get("repo")
+    return (
+        isinstance(run, list)
+        and step in run
+        and not (isinstance(owned, dict) and step in owned)
+    )
+
+
+def _package_names(value: object) -> str | None:
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, str) and item.isidentifier() for item in value)
+    ):
+        return None
+    return "must be a non-empty list of top-level Python package names"
+
+
+def _source_roots(value: object) -> str | None:
+    if isinstance(value, list) and section_schema.texts_problem(value) is None:
+        return None
+    return "must be a non-empty list of repo-relative folders"
+
+
+def _fanout_roots(python: dict[str, Any], path: str, problems: Problems) -> None:
+    roots = python.get("source_roots")
+    if roots is None:
+        problems.append((
+            f"{path}.source_roots",
+            f"is missing: {FANOUT_STEP} needs the folders the first-party packages "
+            'import from (["src"] for a src layout, ["."] for packages at the '
+            f"repository root); {DRAFTED_BY_INIT}",
+        ))
+    elif problem := _source_roots(roots):
+        problems.append((f"{path}.source_roots", problem))
+    fanout = python.get("fanout", {})
+    if not isinstance(fanout, dict):
+        problems.append((f"{path}.fanout", "must be an object"))
+        return
+    packages = fanout.get("root_packages")
+    if packages is None:
+        problems.append((
+            f"{path}.fanout.root_packages",
+            f"is missing: {FANOUT_STEP} needs the first-party top-level packages "
+            f'whose imports it counts (["shop"] for src/shop); {DRAFTED_BY_INIT}',
+        ))
+    elif problem := _package_names(packages):
+        problems.append((f"{path}.fanout.root_packages", problem))
+
+
 def _checkers(value: object, path: str, problems: Problems) -> None:
     section_schema.check_section(value, CHECKERS_SCHEMA, path, problems, CONFIG_RULES)
     if not isinstance(value, dict):
         return
-    for (section, key), kind in MOVED_CHECKER_KEYS.items():
+    python = value.get("python")
+    if isinstance(python, dict) and engine_runs(value, FANOUT_STEP):
+        _fanout_roots(python, f"{path}.python", problems)
+    for (section, key), home in MOVED_CHECKER_KEYS.items():
         settings = value.get(section)
         if isinstance(settings, dict) and key in settings:
-            problems.append((
-                f"{path}.{section}.{key}",
-                f"is refused: record each entry in approvals as kind {kind!r}",
-            ))
+            problems.append((f"{path}.{section}.{key}", f"is refused: {home}"))
     check = value.get("check")
     if isinstance(check, dict) and "run" in check:
         _check_run(check["run"], f"{path}.check.run", problems)

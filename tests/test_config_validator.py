@@ -17,8 +17,8 @@ sys.path.insert(
 import pytest
 
 from guardrails.commands import cli
-from guardrails.commands.check import whole_repo
-from guardrails.context.config import entry_points, section_schema, validator
+from guardrails.commands.adapters import entry_points
+from guardrails.context.config import section_schema, validator
 from guardrails.context.config.validator import ConfigError, OfferedQuestion
 from guardrails.foundation import decision_store
 
@@ -255,7 +255,6 @@ class EntryPointTests(unittest.TestCase):
             entry_points.EntryPoint("web/src", "web/src/index.ts", "App"),
             entry_points.EntryPoint("cart", "example.com/shop/cart", "Total"),
         )
-        assert entry_points.packages(config) == ("ledger", "web/src", "cart")
         assert entry_points.entry_points({}) == ()
         assert entry_points.entry_points({"tests": {"public_entry_points": {}}}) == ()
 
@@ -288,7 +287,7 @@ class Constants(unittest.TestCase):
             "identity_artefacts",
             "run_events.nightly_scheduler",
         }
-        assert whole_repo.DEFAULT_STEPS == (
+        assert validator.DEFAULT_STEPS == (
             "python-quality",
             "python-fanout",
             "python-scalability",

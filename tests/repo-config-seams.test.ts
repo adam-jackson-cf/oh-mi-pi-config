@@ -46,7 +46,10 @@ function repository(path: string, origin?: string): string {
 beforeAll(() => {
 	const temp = realpathSync(mkdtempSync(join(tmpdir(), "repo-config-")));
 	const main = repository(join(temp, "main"), "https://github.com/example-owner/ledger.git");
-	git("-C", main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "init");
+	mkdirSync(join(main, "src/ledger"), { recursive: true });
+	writeFileSync(join(main, "src/ledger/__init__.py"), "");
+	git("-C", main, "add", "src/ledger/__init__.py");
+	git("-C", main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init");
 	const worktree = join(temp, "worktree");
 	git("-C", main, "worktree", "add", "-q", "-b", "agent/x", worktree);
 	repos = { temp, main, worktree, config: configPathFor(main) };

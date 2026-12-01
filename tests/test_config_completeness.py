@@ -236,6 +236,68 @@ class ConfigCompleteTests(unittest.TestCase):
         config["checkers"]["python"] = ["src"]
         assert keys_of(problems(config)) == {"checkers.namig", "checkers.python"}
 
+    def test_python_settings_name_the_fanout_roots_while_the_engine_runs_fanout(
+        self,
+    ) -> None:
+        roots = {"source_roots": ["src"], "fanout": {"root_packages": ["ledger"]}}
+        cases: dict[str, tuple[dict[str, Any], set[str]]] = {
+            "both roots": (roots, set()),
+            "packages at the repository root": (
+                {**roots, "source_roots": ["."]},
+                set(),
+            ),
+            "no source roots": (
+                {"fanout": roots["fanout"]},
+                {"checkers.python.source_roots"},
+            ),
+            "no fanout table": (
+                {"source_roots": ["src"]},
+                {"checkers.python.fanout.root_packages"},
+            ),
+            "only fanout limits": (
+                {"source_roots": ["src"], "fanout": {"architectural_max": 8}},
+                {"checkers.python.fanout.root_packages"},
+            ),
+            "a source root as text": (
+                {**roots, "source_roots": "src"},
+                {"checkers.python.source_roots"},
+            ),
+            "a placeholder source root": (
+                {**roots, "source_roots": ["<directory>"]},
+                {"checkers.python.source_roots"},
+            ),
+            "a folder as a root package": (
+                {**roots, "fanout": {"root_packages": ["src/ledger"]}},
+                {"checkers.python.fanout.root_packages"},
+            ),
+            "fanout as text": (
+                {**roots, "fanout": "ledger"},
+                {"checkers.python.fanout"},
+            ),
+        }
+        for run in (None, ["python-quality", "python-fanout"]):
+            for name, (settings, expected) in cases.items():
+                with self.subTest(run=run, case=name):
+                    config = fixture()
+                    config["checkers"] = {
+                        "python": {"maintained_roots": ["src"], **settings}
+                    }
+                    if run is not None:
+                        config["checkers"]["check"] = {"run": run}
+                    assert keys_of(problems(config)) == expected
+        unread = {"maintained_roots": ["src"]}
+        for check in (
+            {"run": ["python-quality"]},
+            {
+                "run": ["python-quality"],
+                "repo": {"python-fanout": ["checks/fanout.py"]},
+            },
+        ):
+            with self.subTest(check=check):
+                config = fixture()
+                config["checkers"] = {"python": unread, "check": check}
+                assert problems(config) == []
+
     def test_checker_settings_may_hold_regular_expressions(self) -> None:
         config = fixture()
         config["checkers"]["naming"] = {"pattern": r"(?P<name>[a-z]+)"}

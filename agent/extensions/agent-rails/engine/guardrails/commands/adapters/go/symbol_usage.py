@@ -7,9 +7,9 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING
 
+from guardrails.commands.adapters.entry_points import EntryPoint
 from guardrails.commands.adapters.go.ownership import GoModules
 from guardrails.commands.adapters.symbol_tally import Defined, Key, Tally
-from guardrails.context.config.entry_points import EntryPoint
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.source import go
 from guardrails.foundation.source.modules import SymbolUse, folder_of

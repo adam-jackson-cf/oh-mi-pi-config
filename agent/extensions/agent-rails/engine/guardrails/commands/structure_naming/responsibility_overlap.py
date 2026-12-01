@@ -217,9 +217,7 @@ def overlap_candidates(
 
 
 def excluded_paths(config: dict[str, Any]) -> list[str]:
-    return as_list(checker_settings(config, "check").get("exclude")) + as_list(
-        checker_settings(config, "python").get("excluded_paths")
-    )
+    return as_list(checker_settings(config, "check").get("exclude"))
 
 
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:

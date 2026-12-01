@@ -98,6 +98,11 @@ function repoCommand(command: string, args: string[]): [string, string[]] {
 		assert.ok(inner, "env runs a command");
 		[command, args] = [inner, rest];
 	}
+	if (command === "sh" && args[0] === "-c" && args[1] === 'exec "$@" 2>&1') {
+		const [inner, ...rest] = args.slice(3);
+		assert.ok(inner, "commit checks run a command with stderr merged into stdout");
+		[command, args] = [inner, rest];
+	}
 	if (command === "env" && args[0] === environment) {
 		const [inner, ...rest] = args.slice(1);
 		assert.ok(inner, "env runs a command");
@@ -401,6 +406,7 @@ function restoreEnvironment(name: string, previous: string | undefined): void {
 }
 
 const ciHead = "a".repeat(40);
+const commitForm = "Allowed form: git add <paths> (or -A) in one bash call, then git commit -m \"<message>\" alone in the next.";
 const greenCi = [
 	{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
 	{ __typename: "CheckRun", name: "optional", status: "COMPLETED", conclusion: "NEUTRAL" },
@@ -498,5 +504,5 @@ async function structureResult(h: EvidenceHarness, head = ciHead) {
 	}, "await structure_review(repo, parent, head)");
 }
 
-export { configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, wrappedPublishing, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, bandedBridge, kernelScript, bandedDecideCommand, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, checkDestinationRepository, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, ciRunner, originRemote, evidenceCall, watchedProofCall, proveResult, structureResult };
+export { commitForm, configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, wrappedPublishing, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, bandedBridge, kernelScript, bandedDecideCommand, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, checkDestinationRepository, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, ciRunner, originRemote, evidenceCall, watchedProofCall, proveResult, structureResult };
 export type { ConfigPatch, Input, Details, Event, Result, Handler, FixtureContext, Tool, ToolParams, Command, ExecuteOptions, ExtensionOptions, CommandChoices, JudgeStub, Registry, Harness, PrCiHarness, PrView, EvidenceHarness };

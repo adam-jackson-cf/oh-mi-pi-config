@@ -25,7 +25,9 @@ class Subcommand:
 SUBCOMMANDS: dict[str, Subcommand] = {
     "check": Subcommand(
         ("guardrails.commands.check.whole_repo",),
-        "the harness commit checks over the staged diff: the steps judge every added, "
+        "the harness commit checks over the staged diff: the steps of the language packs "
+        "the repository's tracked, owned files hold (pack-neutral steps always run; a step "
+        "the repository owns in checkers.check.repo never does) judge every added, "
         "modified or renamed file whole, then CODE.* and the TEST diff rules (any finding "
         "blocks); --all scans the whole repository on the owner's request",
     ),
