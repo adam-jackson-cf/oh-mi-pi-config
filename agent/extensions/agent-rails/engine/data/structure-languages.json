@@ -1,5 +1,5 @@
 {
-  "about": "Per-language definitions for the structure rules; each language reads its extensions from the convention pack its source names. Each value names its published source; a rule a language cannot use is listed under not_applicable with its reason. A language with no measured cutoff for a scored rule does not run that rule until one is measured.",
+  "about": "Per-language definitions for the structure rules; each language reads its extensions from the convention pack its source names. Each value names its published source; a rule a language pack cannot use is listed under not_applicable, by rule ID, with its reason, so every rule defines or excludes every language pack. A language with no measured cutoff for a scored rule does not run that rule until one is measured.",
   "languages": {
     "python": {
       "source": "engine/data/conventions/python.json"
@@ -157,9 +157,73 @@
       "go": {
         "reason": "A Go folder is a package. Moving prefixed files into a folder named for the concept creates a new package, which changes identifier visibility and import paths: a design change, not a placement fix. Go keeps related files in one package, often with a shared prefix.",
         "source": "https://go.dev/ref/spec#Packages"
+      },
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
       }
     },
-    "all structure rules": {
+    "STRUCT.dependency-direction": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.tier-readership": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.sibling-isolation": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.single-owner-placement": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.runtime-data-placement": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.entry-point-placement": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.overlapping-responsibilities": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "RENAME.residue": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.kind-candidates": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.consumer-candidates": {
+      "shell": {
+        "reason": "Shell scripts have no packages, imports or definitions the rules read.",
+        "source": "engine/data/conventions/shell.json"
+      }
+    },
+    "STRUCT.name-pairs": {
       "shell": {
         "reason": "Shell scripts have no packages, imports or definitions the rules read.",
         "source": "engine/data/conventions/shell.json"
