@@ -219,7 +219,7 @@ class GateFixture(unittest.TestCase):
         result = run_text(
             [sys.executable, str(SCRIPT), *map(str, args)],
             env=env or self.env,
-            timeout=20,
+            timeout=PROCESS_TIMEOUT,
         )
         assert result.returncode == expected, result.stdout + result.stderr
         return result
