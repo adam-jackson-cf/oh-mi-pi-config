@@ -145,6 +145,7 @@
     "exempt_decorators": ["abstractmethod", "overload"],
     "exempt_bases": ["Protocol"],
     "declarers": ["typing", "typing_extensions", "abc"],
+    "exempt_paths": "test_source",
     "exempt_files": ["*.pyi"]
   },
   "product_mocks": {
