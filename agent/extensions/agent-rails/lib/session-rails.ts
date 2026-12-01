@@ -2,8 +2,8 @@
 // restart and handoffs between sessions. index.ts wires them into the Git rails and the agentrails tool.
 import { fileURLToPath } from "node:url";
 import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { gitActions, matches, policyEvent, repoRoot, SUBPROCESS_TIMEOUT_MS, type GitAction, type ToolEvent } from "./rails-runtime.ts";
-import { OriginError, repoSlug, unresolvedText } from "./git-paths.ts";
+import { gitActions, matches, policyEvent, RailError, repoRoot, SUBPROCESS_TIMEOUT_MS, type GitAction, type ToolEvent } from "./rails-runtime.ts";
+import { mainCheckout, OriginError, repoSlug, unresolvedText } from "./git-paths.ts";
 import { ObligationBook, ranCommand, shellJoin, type Obligation, type ObligationSource, type ObligationStatus, type Step } from "./obligations.ts";
 import { consumeHandoff, readHandoff, stagedHandoffReason, writeHandoff } from "./handoff.ts";
 import { defaultReviewsPath, extensionDiff, extensionRevision, storedRevision, storeRevision } from "./restart-review.ts";
@@ -188,12 +188,19 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		await replay(ctx, sessionFor(ctx));
 	});
 
+	// Whether the rails run for the repository holding cwd; a rollout request elsewhere gets no rails reply.
+	async function railsHere(ctx: ExtensionContext): Promise<boolean> {
+		const root = await repoRoot(ctx.cwd);
+		return root ? deps.railsOn(ctx, root) : false;
+	}
+
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (deps.loadError() || ctx.agent.kind !== "main" || event.reason !== "prompt") return;
 		const session = sessionFor(ctx);
 		const parts = session.started ? [] : await firstPromptMessages(session, ctx);
 		session.started = true;
-		if ((event.prompt ?? "").split("\n").some(line => ROLLOUT_DIRECTIVE.test(line.trim()))) parts.push(await rails.optInRollout(ctx));
+		const rollout = (event.prompt ?? "").split("\n").some(line => ROLLOUT_DIRECTIVE.test(line.trim()));
+		if (rollout && await railsHere(ctx)) parts.push(await rails.optInRollout(ctx));
 		return parts.length ? agentMessage(parts.join("\n\n")) : undefined;
 	});
 
@@ -227,25 +234,37 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		session.book.add(judged.duplicationObligation(ctx, target));
 	}
 
+	// The main checkout of the repository holding cwd. PR and afterMerge obligations belong to the
+	// repository, so removing the worktree they started in neither drops them nor strands them on a
+	// directory that no longer exists. A bare repository or separate git dir keeps the checkout itself.
+	async function repository(cwd: string): Promise<string | undefined> {
+		const root = await repoRoot(cwd);
+		if (!root) return undefined;
+		return mainCheckout(pi, root).catch((error: Error) => {
+			if (error instanceof RailError) return root;
+			throw error;
+		});
+	}
+
 	async function trackPr(action: GitAction, ctx: ExtensionContext, session: Session): Promise<void> {
 		if (!action.cwd) return;
-		const root = await repoRoot(action.cwd);
-		if (!root) return;
+		const repo = await repository(action.cwd);
+		if (!repo) return;
 		const flag = action.args.findIndex(arg => arg === "--head" || arg === "-H");
 		const branch = flag >= 0 ? action.args[flag + 1] : await currentBranch(action.cwd);
-		if (branch) trackBranch(ctx, session, { cwd: action.cwd, root, branch });
+		if (branch) trackBranch(ctx, session, { cwd: repo, root: repo, branch });
 	}
 
 	// A PR this session did not open (earlier session, gh api, another tool): the current branch's open PR, once pushed.
 	async function discoverPr(ctx: ExtensionContext, session: Session): Promise<void> {
 		if (ctx.agent.kind !== "main") return;
-		const root = await repoRoot(ctx.cwd);
-		if (!root || !await governed(ctx, root)) return;
+		const repo = await repository(ctx.cwd);
+		if (!repo || !await governed(ctx, repo)) return;
 		const branch = await currentBranch(ctx.cwd);
-		if (!branch || session.discovered.has(`${root}:${branch}`)) return;
+		if (!branch || session.discovered.has(`${repo}:${branch}`)) return;
 		const pushed = await pi.exec("git", ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`], { cwd: ctx.cwd, timeout: SUBPROCESS_TIMEOUT_MS });
 		if (pushed.code !== 0 || !await deps.prOpen(ctx, ctx.cwd, branch)) return;
-		trackBranch(ctx, session, { cwd: ctx.cwd, root, branch });
+		trackBranch(ctx, session, { cwd: repo, root: repo, branch });
 	}
 
 	async function afterMergeStep(root: string | undefined) {
@@ -262,20 +281,22 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	}
 
 	async function requireAfterMerge(action: GitAction, session: Session): Promise<void> {
-		const root = action.cwd ? await repoRoot(action.cwd) : undefined;
-		const step = await afterMergeStep(root);
-		if (!root || !step || !action.cwd || !await mergeMatches(action, action.cwd, step.paths)) return;
+		const repo = action.cwd ? await repository(action.cwd) : undefined;
+		const step = await afterMergeStep(repo);
+		if (!repo || !step || !action.cwd || !await mergeMatches(action, action.cwd, step.paths)) return;
 		const command = shellJoin(step.argv);
-		session.book.add({ id: `afterMerge:${root}`, root, text: `the config's afterMerge step has not exited 0 since the merge; run \`${command}\` in ${root}`,
+		session.book.add({ id: `afterMerge:${repo}`, root: repo, text: `the config's afterMerge step has not exited 0 since the merge; run \`${command}\` in a checkout of ${repo}`,
 			status: async () => "unmet" });
 	}
 
+	// The step counts in any checkout of the repository: its argv resolves against the checkout it ran in.
 	async function satisfied(event: ToolEvent, cwd: string, session: Session): Promise<void> {
 		const command = event.input.command ?? "";
 		if (ranCommand(command, rolloutStep, cwd)) session.book.satisfy(ROLLOUT_ID);
-		const root = await repoRoot(cwd);
-		const step = await afterMergeStep(root);
-		if (root && step && ranCommand(command, { argv: step.argv, root }, cwd)) session.book.satisfy(`afterMerge:${root}`);
+		const checkout = await repoRoot(cwd);
+		const repo = checkout ? await repository(checkout) : undefined;
+		const step = await afterMergeStep(repo);
+		if (checkout && repo && step && ranCommand(command, { argv: step.argv, root: checkout }, cwd)) session.book.satisfy(`afterMerge:${repo}`);
 	}
 
 	async function bashResult(event: ToolEvent, ctx: ExtensionContext, session: Session): Promise<void> {
@@ -353,6 +374,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 			"The next session here receives it as context and deletes it after its first turn.",
 		parameters: handoffParams,
 		approval: "write",
+		defaultInactive: true,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const root = await repoRoot(ctx.cwd);
 			const text = !root ? "Agent rails: handoff needs a Git worktree."

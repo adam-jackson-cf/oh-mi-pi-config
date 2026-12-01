@@ -2,7 +2,7 @@ import { access, readFile, realpath, stat } from "node:fs/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { z, type ExtensionContext, type ToolCallEvent, type ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
+import { z, type ExtensionAPI, type ExtensionContext, type ToolCallEvent, type ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 import { RailError, refuse, type Refusal } from "./rails-ledger.ts";
 
 // The one hang guard for the rails' own short git/gh reads and the harness path check.
@@ -922,10 +922,21 @@ function note(state: State, ctx: ExtensionContext, message: string): void {
 	state.notes.add(message);
 	ctx.ui.notify(message, "info");
 }
-export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES };
+// The rails' own tools are registered inactive. They switch on only in a session that reaches a
+// repository the rails run for, or one whose onboarding the owner starts, so a repository that does
+// not use agent-rails never sees them.
+const RAIL_TOOLS = ["agentrails", "agentrails_config", "handoff"];
+type RailToolsApi = Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">;
+/** Adds the rails' tools to the session's active tools; a no-op once they are active. */
+async function activateRailTools(pi: RailToolsApi): Promise<void> {
+	const active = pi.getActiveTools();
+	const missing = RAIL_TOOLS.filter(name => !active.includes(name));
+	if (missing.length) await pi.setActiveTools([...active, ...missing]);
+}
+export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools };
 export { loadMapping, recordRead, SUBPROCESS_TIMEOUT_MS, mappingSchema, detailsSchema, policyEvent, absolute, canonicalPath, worktreeTarget, absentFile, repoRoot, pathArguments, paths, subagentPathReason, matches, gitActions, commitBypass, note };
 export { fileErrorSchema };
-export type { Mapping, GitAction, State, ToolEvent };
+export type { Mapping, GitAction, State, ToolEvent, RailToolsApi };
 export {
 	blockLine, closeEpisodes, coded, insertEntries, openEpisode, RailError, refuse, resolvedLine, storePath,
 	type Episode, type LedgerLine, type RailCode, type Refusal,

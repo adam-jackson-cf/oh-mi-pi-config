@@ -25,8 +25,10 @@ MAX_PROOFS = 16
 CHECK_TIMEOUT = 900
 # Harness prechecks have their own budget, independent of repo proof execution.
 HARNESS_CHECK_TIMEOUT = 900
-# Every refusal for a repo without a valid .agentrails/config.json routes to onboarding.
+# A refusal for an invalid or unresolvable .agentrails/config.json routes to onboarding.
 ONBOARDING_PREREQUISITE = "ask the owner to run /agentrails onboard"
+# A repository with no config (or outside a GitHub repository) does not use agent rails.
+OPTED_OUT_KINDS = frozenset({"missing", "outside"})
 HEAD_RUNS = 2
 JOURNEY_RUNS = 3
 # Every current manifest and proof field; any other field is rejected by name.
@@ -194,7 +196,15 @@ def _repo_config() -> Any:
 
 
 def not_onboarded_reason(repo: StrPath, kind: str) -> str:
-    """The refusal for a repo whose config is missing, invalid, unresolved or outside."""
+    """The refusal for a repo whose config is missing, invalid, unresolved or outside.
+
+    A repo without a config does not use agent rails, so the refusal names no onboarding step.
+    """
+    if kind in OPTED_OUT_KINDS:
+        return (
+            f"agent rails: {repo} does not use agent rails (.agentrails/config.json {kind}); "
+            "freeze(), prove() and dependency_audit_findings() apply only to repositories with a config"
+        )
     return (
         f"agent rails: {repo} is not onboarded (.agentrails/config.json {kind}); "
         f"{ONBOARDING_PREREQUISITE}"

@@ -123,6 +123,26 @@ describe("end-of-turn obligations", () => {
 		} finally { h.cleanup(); }
 	});
 
+	test("a worktree removed after its PR and edits keeps the PR obligation on the repository and never blocks on the missing directory", async () => {
+		const h = harness();
+		try {
+			h.govern();
+			await execute("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "x"], { cwd: h.root });
+			const linked = join(h.machine, "linked");
+			await execute("git", ["worktree", "add", "-qb", "agent/linked", linked], { cwd: h.root });
+			h.pathFailure("bad path");
+			writeFileSync(join(linked, "added.ts"), "export const added = 1;\n");
+			await h.call("edit", { path: join(linked, "added.ts") });
+			await h.emit("tool_result", { toolName: "bash", toolCallId: "linked-pr", input: { command: "gh pr create --fill", cwd: linked }, isError: false });
+			await execute("git", ["worktree", "remove", "--force", linked], { cwd: h.root });
+			mockPrCi(h, greenCi, { selector: "agent/linked" });
+			const reason = reasonOf(await h.emit("session_stop"));
+			assert.ok(reason.includes("[pr:agent/linked]") && !reason.includes("could not resolve") && !reason.includes("path check"), reason);
+			h.unconfigure();
+			assert.equal(await h.emit("session_stop"), undefined, "a repository without a config holds nothing");
+		} finally { h.cleanup(); }
+	});
+
 	test("a repository that is onboarding adds no obligations", async () => {
 		const h = harness();
 		try {

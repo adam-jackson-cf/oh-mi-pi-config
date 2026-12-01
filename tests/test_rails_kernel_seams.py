@@ -960,7 +960,7 @@ class ConfigGateTests(RepositoryCase):
     def config_file(self) -> Path:
         return self.repo / ".agentrails/config.json"
 
-    def test_prove_without_a_config_routes_to_onboarding(self) -> None:
+    def test_prove_without_a_config_says_the_repo_does_not_use_the_rails(self) -> None:
         self.config_file().unlink()
         self.change()
         with patch.object(
@@ -969,8 +969,10 @@ class ConfigGateTests(RepositoryCase):
             side_effect=AssertionError("trees must not be built"),
         ):
             result = self.prove()
-        self.assert_block(result, rails_kernel.ONBOARDING_PREREQUISITE)
-        self.assert_block(result, "is not onboarded (.agentrails/config.json missing)")
+        self.assert_block(
+            result, "does not use agent rails (.agentrails/config.json missing)"
+        )
+        assert rails_kernel.ONBOARDING_PREREQUISITE not in "\n".join(result["blocking"])
 
     def test_prove_requires_a_commit_command(self) -> None:
         self.change()
@@ -987,7 +989,7 @@ class ConfigGateTests(RepositoryCase):
         git(self.repo, "remote", "remove", "origin")
         self.change()
         self.assert_block(
-            self.prove(), "is not onboarded (.agentrails/config.json outside)"
+            self.prove(), "does not use agent rails (.agentrails/config.json outside)"
         )
 
     def test_linked_worktree_reads_the_main_checkout_config(self) -> None:
@@ -1019,7 +1021,9 @@ class ConfigGateTests(RepositoryCase):
         self.config_file().unlink()
         with pytest.raises(rails_kernel.RailsKernelError) as raised:
             self.freeze([self.proof()])
-        assert "is not onboarded (.agentrails/config.json missing)" in str(raised.value)
+        assert "does not use agent rails (.agentrails/config.json missing)" in str(
+            raised.value
+        )
         assert not self.manifest_path.exists()
         with pytest.raises(TypeError, match="project_setup"):
             self.freeze([self.proof()], project_setup=True)

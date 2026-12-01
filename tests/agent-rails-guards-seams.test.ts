@@ -224,6 +224,7 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 	const branch: object[] = [];
 	let sessionId = "first";
 	let pathFailure: string | undefined;
+	let activeTools: string[] = [];
 	const identity: ExtensionContext["agent"] = { kind: "main", id: root, name: "main", depth: 0 };
 	const context: FixtureContext = {
 		cwd: root,
@@ -240,6 +241,8 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 		},
 		registerCommand(name: string, command: Command) { commands.set(name, command); },
 		registerTool(tool: Tool) { tools.set(tool.name, tool); },
+		getActiveTools: () => [...activeTools],
+		async setActiveTools(names: string[]) { activeTools = names; },
 		async sendUserMessage() {},
 		async exec(command: string, args: string[], options: { cwd: string; timeout?: number }) {
 			const [name, paths] = repoCommand(command, args);
@@ -305,6 +308,8 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 		worktreeBase(value: string) { writeFileSync(join(machine, "worktree-base"), `${value}\n`); },
 		/** Governs the repository: writes its config with the current patch. */
 		govern() { writeConfig(); },
+		/** The tools the extension switched on for the agent (setActiveTools). */
+		activeTools: () => activeTools,
 		/** Removes the repository's config: the rails then refuse ordinary work until the owner onboards. */
 		unconfigure() { rmSync(repoConfigPath, { force: true }); },
 		/** The owner runs /agentrails onboard in this session, which starts onboarding a repository with no valid config. */
@@ -998,7 +1003,7 @@ test("uv and poetry separator commits pass the tool-call handler", async () => {
 	}
 });
 
-test("an invalid rails.yml mapping fails the load", async () => {
+test("an invalid rails.yml mapping fails the load, and reaches only a repository the rails run for", async () => {
 	const source = readFileSync(railsConfig, "utf8");
 	const dir = mkdtempSync(join(tmpdir(), "agent-rails-guards-config-"));
 	try {
@@ -1008,6 +1013,13 @@ test("an invalid rails.yml mapping fails the load", async () => {
 		try {
 			await h.emit("session_start");
 			assert.ok(h.notes.some(note => note.includes("cannot load rails.yml")), h.notes.join("; "));
+			const edit = { toolName: "edit", toolCallId: "outside", input: { path: "existing.ts" }, isError: false };
+			assert.equal(await h.emit("tool_result", edit), undefined, "a repository without a config gets no rails context");
+			assert.equal(await h.emit("session_stop"), undefined, "nor a blocked handoff");
+			h.govern();
+			assert.ok(isBlocked(await h.call("edit", { path: "existing.ts" })));
+			assert.match((await h.emit("tool_result", { ...edit, toolCallId: "governed" }))?.additionalContext ?? "", /cannot load rails.yml/);
+			assert.match(reasonOf(await h.emit("session_stop")), /cannot load rails.yml/, "a governed repository still fails closed");
 		} finally { h.cleanup(); }
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -1028,6 +1040,11 @@ test("a repository with no config is outside the rails: nothing is refused, chec
 		for (const [tool, input] of outsideCalls) assert.equal(await h.call(tool, input), undefined, `${tool} ${JSON.stringify(input)}`);
 		assert.match(await h.tool("handoff", { content: "state" }), /handoff needs a repository the rails run for/);
 		assert.equal(await h.emit("session_stop"), undefined, "no path check is asked of an unconfigured repository");
+		assert.equal(await h.emit("before_agent_start", { reason: "prompt", prompt: "$rollout" }), undefined, "a rollout request gets no rails reply");
+		assert.deepEqual(h.activeTools(), [], "no rail tool is offered to the agent");
+		h.govern();
+		await h.emit("session_start");
+		assert.deepEqual(h.activeTools(), ["agentrails", "agentrails_config", "handoff"], "a repository with a config gets the rails' tools");
 		assert.deepEqual(h.errors, []);
 	} finally { h.cleanup(); }
 });

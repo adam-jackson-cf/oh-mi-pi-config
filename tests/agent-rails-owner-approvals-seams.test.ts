@@ -63,6 +63,8 @@ function owner(withConfig = true) {
 		on(name: string, handler: Function) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
 		registerCommand() {},
 		registerTool() {},
+		getActiveTools: () => [],
+		async setActiveTools() {},
 		async sendUserMessage() {},
 	};
 	registerOwnerSurface(pi, { check: { argv: CHECK }, engineDir: ENGINE, skillsDir: temp, session: () => session });
