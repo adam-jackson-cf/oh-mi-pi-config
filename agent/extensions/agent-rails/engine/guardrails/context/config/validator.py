@@ -16,7 +16,6 @@ from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.foundation.child_env import clean_environment
 from guardrails.foundation.decision_store import shadow_capable
 from guardrails.foundation.findings import catalogue_rules
-from guardrails.foundation.inventory import InventoryError
 from guardrails.host.process import run_text
 
 CONFIG_DIR = ".agentrails"
@@ -264,22 +263,11 @@ def pack_problems(config: dict[str, Any], cwd: str | os.PathLike[str]) -> Proble
     run = checker_settings(config, "check").get("run")
     if run is None:
         return []
-    root = checkout_root(cwd)
-    try:
-        present = packs.repo_packs(root, config)
-    except InventoryError as error:
-        raise ConfigError("unresolved", None, [str(error)]) from error
-    absent = packs.unserved(run, present)
-    if not absent:
-        return []
-    have = sorted(present) or "no language pack"
-    return [
-        (
-            "checkers.check.run",
-            f"names steps {absent} for language packs this repository lacks "
-            f"(it has {have}); remove them",
-        )
-    ]
+    present = packs.listed_packs(checkout_root(cwd), config)
+    if isinstance(present, str):
+        raise ConfigError("unresolved", None, [present])
+    problem = packs.lacking(run, present)
+    return [("checkers.check.run", problem)] if problem else []
 
 
 @cache
