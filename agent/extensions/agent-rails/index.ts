@@ -235,7 +235,9 @@ const dependencyAuditNote =
 const harnessOnlyNote =
 	"commands.commit passed. Checks come from .agentrails/config.json commands; the owner changes them through the " +
 	"setup-repo-proofs writer. If a repo checker already enforces a failing step's rules, do not reshape repo code to " +
-	"the harness copy: report it to the owner, who can give the step to the repo checker (checkers.check.repo).";
+	"the harness copy: report it to the owner, who can give the step to the repo checker (checkers.check.repo). " +
+	"A finding in a touched file is fixed now, however old; one that cannot be fixed in this change needs the owner's " +
+	"exceptions entry {rule, path, reason} in .agentrails/config.json, so ask the owner for it.";
 
 async function gitValue(pi: ExecApi, cwd: string, args: string[]): Promise<string> {
 	const result = await pi.exec("git", args, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
