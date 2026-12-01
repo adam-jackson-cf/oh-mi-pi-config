@@ -432,7 +432,7 @@
       "summary": "Block a local commit when the fast tier exceeds the machine's approved wall-clock limit.",
       "remediation": {
         "root_cause": "The fast tier grew slow because tests in it do real waiting, heavy setup or work that belongs in a slower tier.",
-        "fix": "Profile the fast tier, move slow behaviour to the tier built for it, and remove waits and repeated setup from fast tests; never raise the machine's approved limit to pass. Derive a first whole-tier limit or a raise only from at least five repeated local runs on the same machine, and include those measurements in the owner approval request."
+        "fix": "Profile the fast tier, move slow behaviour to the tier built for it, and remove waits and repeated setup from fast tests; never raise the machine's recorded limit to pass. Derive a first whole-tier limit, or a raise, only from at least five repeated local runs on the same machine; a first limit needs no approval, and raising an existing limit needs owner approval citing those measurements."
       },
       "implementation": [
         {
@@ -463,7 +463,7 @@
       "summary": "Block a local commit when a fast-tier test exceeds the machine's approved per-test limit.",
       "remediation": {
         "root_cause": "A fast-tier test does work that is too slow for the fast tier, such as real waits, large inputs or repeated setup.",
-        "fix": "Make the slow test fast by removing waits and shrinking inputs to the outcome it proves, or move it to the tier whose budget fits its work. Derive a first limit or a raise only from at least five repeated local runs on the same machine and record it only with owner approval; CI does not measure test timing."
+        "fix": "Make the slow test fast by removing waits and shrinking inputs to the outcome it proves, or move it to the tier whose budget fits its work. Derive a first limit or a raise only from at least five repeated local runs on the same machine; a first limit needs no approval, and raising an existing limit needs owner approval. CI does not measure test timing."
       },
       "implementation": [
         {

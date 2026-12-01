@@ -379,16 +379,13 @@ class IdentityArtefactTests(unittest.TestCase):
         self.repo.commit({"tests/unit/test_app.py": "def test_x():\n    assert 1\n"})
         assert self.check() == []
 
-    def test_approved_exemption_disables_the_rule(self) -> None:
+    def test_an_exemption_disables_the_rule_without_an_approval(self) -> None:
         exempt = {
             **BASE_REPO_CONFIG,
             "tests": {
                 **BASE_REPO_CONFIG.get("tests", {}),
                 "identity_artefacts": {"none": True},
             },
-            "approvals": [
-                approval("exemption", "identity_artefacts", "no ids (ADR-3)")
-            ],
         }
         self.repo.commit({"migrations/001_init.sql": "changed\n"})
         assert self.check(exempt) == []

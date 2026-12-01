@@ -473,7 +473,7 @@ def check_config_exemption(value: dict[str, Any], key: str, problems: Problems) 
     if value.get("none") is not True:
         problems.append((
             f"{key}.none",
-            "must be true; the reason lives in the exemption approval",
+            "must be true",
         ))
 
 
@@ -735,34 +735,53 @@ def _machine_ids(tests: Mapping[str, Any]) -> list[str]:
     return [machine["id"] for machine in _machines(tests)]
 
 
-def needed_approvals(tests: Mapping[str, Any]) -> list[dict[str, str]]:
+LIMIT_KEYS = ("wall_limit_s", "per_test_limit_s")
+
+
+def _by_id(tests: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     # One approval covers every machine record with the same ID, and approvals refuse a repeated target.
-    machines: dict[str, Mapping[str, Any]] = {}
+    found: dict[str, Mapping[str, Any]] = {}
     for machine in _machines(tests):
-        machines.setdefault(machine["id"], machine)
-    budgets = [
-        {
+        found.setdefault(machine["id"], machine)
+    return found
+
+
+def _limit(record: Mapping[str, Any], key: str) -> float | None:
+    value = record.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _raised(machine: Mapping[str, Any], recorded: Mapping[str, Any]) -> bool:
+    for key in LIMIT_KEYS:
+        new, old = _limit(machine, key), _limit(recorded, key)
+        if new is not None and old is not None and new > old:
+            return True
+    return False
+
+
+def needed_approvals(
+    tests: Mapping[str, Any], previous: Mapping[str, Any] | None = None
+) -> list[dict[str, str]]:
+    if previous is None:
+        return []
+    recorded = _by_id(previous)
+    found: list[dict[str, str]] = []
+    for machine_id, machine in _by_id(tests).items():
+        old = recorded.get(machine_id)
+        if old is None or not _raised(machine, old):
+            continue
+        found.append({
             "kind": "budget",
             "target": machine_id,
             "detail": (
-                f"fast-tier budget on {machine.get('platform')}, {machine.get('runtime')}: "
-                f"{machine.get('wall_limit_s')} s wall, "
-                f"{machine.get('per_test_limit_s')} s per test"
+                f"fast-tier budget on {machine.get('platform')}, {machine.get('runtime')} rises: "
+                f"wall {old.get('wall_limit_s')} s -> {machine.get('wall_limit_s')} s, "
+                f"per test {old.get('per_test_limit_s')} s -> {machine.get('per_test_limit_s')} s"
             ),
-        }
-        for machine_id, machine in machines.items()
-    ]
-    exempt = section_schema.exempt_fields(tests)
-    exemptions = [
-        {
-            "kind": "exemption",
-            "target": target,
-            "detail": f"tests.{target} is {{none: true}}",
-        }
-        for target in section_schema.EXEMPTION_TARGETS
-        if target in exempt
-    ]
-    return budgets + exemptions
+        })
+    return found
 
 
 def _approved(config: Mapping[str, Any], kind: str) -> list[tuple[int, str]]:
@@ -781,19 +800,6 @@ def _approval_problems(config: Mapping[str, Any]) -> Problems:
     exempt, machines = section_schema.exempt_fields(tests), _machine_ids(tests)
     exemptions, budgets = _approved(config, "exemption"), _approved(config, "budget")
     problems: Problems = [
-        (f"tests.{target}", f"is exempt without an exemption approval for {target!r}")
-        for target in section_schema.EXEMPTION_TARGETS
-        if target in exempt and target not in {name for _, name in exemptions}
-    ]
-    problems += [
-        (
-            f"tests.fast_tier_budget.machines[{index}]",
-            f"machine {machine!r} has no budget approval",
-        )
-        for index, machine in enumerate(machines)
-        if machine not in {name for _, name in budgets}
-    ]
-    problems += [
         (f"approvals[{index}].target", f"tests.{target} is not exempt ({{none: true}})")
         for index, target in exemptions
         if target in section_schema.EXEMPTION_TARGETS and target not in exempt

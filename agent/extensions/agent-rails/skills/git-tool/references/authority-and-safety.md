@@ -39,9 +39,11 @@ committed and never part of a PR. Agents never edit it: rails refuse every edit,
 | Sections | Writer |
 | --- | --- |
 | `repo`, `onboarding` | The owner's `/agentrails onboard` |
-| `autonomy`, `ci`, `gates`, `judgments`, `mergePolicies`, `afterMerge` | The owner's Q&A (`onboard` or `configure`) |
+| `autonomy`, `ci`, `gates` | The owner's Q&A (`onboard` or `configure`) |
+| `mergePolicies`, `afterMerge` | The owner's `/agentrails merging` |
+| `judgments` | The owner's `/agentrails judgments` |
 | `commands`, `checkers`, `structure`, `houseStyle`, `tests` | The `agentrails_config` tool after its skill; owner-confirmed once onboarded |
-| `exceptions`, `approvals` | The owner's `$approve` and `$revoke` lines only |
+| `exceptions`, `approvals` | The owner's `$approve` and `$revoke` lines; a budget raise's approval also comes from the owner's yes to the `tests` rewrite |
 | The whole file | The owner's `/agentrails import` |
 
 To change a section, ask the owner for its writer.

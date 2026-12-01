@@ -35,9 +35,12 @@ async function realExec(command: string, args: string[], options?: { cwd?: strin
 
 /** The values a form submits untouched: preselected options, ticked boxes and prefilled text, as omp parses the HTML. */
 function presetOf(html: string): HtmlFormData {
-	return Object.fromEntries(parseHtmlForm(html).fields.flatMap(field => field.kind === "text"
-		? [[field.name, field.value]]
-		: field.options.filter(option => option.checked).map(option => [field.name, option.value])));
+	return Object.fromEntries(parseHtmlForm(html).fields.flatMap((field): [string, string | string[]][] => {
+		if (field.kind === "text") return [[field.name, field.value]];
+		const values = field.options.filter(option => option.checked).map(option => option.value);
+		if (field.multi && field.options.length > 1) return [[field.name, values]];
+		return values.map(value => [field.name, value]);
+	}));
 }
 
 type Asked = { kind: "select" | "confirm" | "input" | "form"; title: string; options: string[] };
@@ -98,14 +101,15 @@ function surface(script: Script = {}) {
 		async setActiveTools(names: string[]) { activeTools = names; },
 		async sendUserMessage(text: string) { sent.push(text); },
 	};
-	registerOwnerSurface(pi, { check: { argv: CHECK }, engineDir: ENGINE, skillsDir: skills, session: () => session });
+	const review = { argv: engineRun(ENGINE, ["guardrails", "shadow-review", "--store", join(temp, "decisions.db")]) };
+	registerOwnerSurface(pi, { check: { argv: CHECK }, review, engineDir: ENGINE, skillsDir: skills, session: () => session });
 	const ui = {
 		async select(title: string, options: ExtensionUISelectItem[]) {
 			const labels = options.map(option => option instanceof Object ? option.label : option);
 			asked.push({ kind: "select", title, options: labels });
 			return script.select ? script.select(title, labels) : labels[0];
 		},
-		async confirm(title: string) { asked.push({ kind: "confirm", title, options: [] }); return script.confirm?.(title) ?? false; },
+		async confirm(title: string, message = "") { asked.push({ kind: "confirm", title, options: [message] }); return script.confirm?.(title) ?? false; },
 		async input(title: string) { asked.push({ kind: "input", title, options: [] }); return script.input?.(title) ?? ""; },
 		async formDialog(html: string) {
 			asked.push({ kind: "form", title: "form", options: parseHtmlForm(html).fields.map(field => field.name) });
@@ -146,35 +150,21 @@ afterEach(() => { for (const opened of surfaces.splice(0)) rmSync(opened.temp, {
 
 const { checkers, structure, houseStyle, tests } = MINIMAL;
 
-// The owner's answers for the onboarding Q&A this suite pins: the first form changes autonomy, drops the path
-// check, asks for the rule, judgment and merge-policy dialogs and gives a malformed after-merge command; the
-// second fixes the command.
 function ownerAnswers(): Script {
 	let rulePicked = false;
-	const selects: [RegExp, string][] = [
-		[/^Judgment question structure-naming\/same_thing$/, "shadow"], [/^Judgment question extension-impact\/impact$/, "off"],
-		[/^New merge policy: merge method/, "rebase"],
-	];
 	return {
 		form: (preset, round) => {
 			if (round > 1) return undefined;
-			if (round > 0) return { ...preset, after_argv: '["make", "sync"]' };
-			const { gate_pathCheck: _off, ...rest } = preset;
-			return { ...rest, autonomy: "pr", review_rules: "yes", review_judgments: "yes", add_policy: "yes", after_argv: "make sync" };
+			if (round > 0) return { ...preset, ci_context: "gate" };
+			return { ...preset, autonomy: "pr", gates: ["commitChecks", "prove", "structureReview"], review_rules: "review", ci_context: "" };
 		},
 		select: (title, options) => {
-			if (title.startsWith("Code-check rules")) {
-				const pick = rulePicked ? "done" : "CODE.no-comments: on";
-				rulePicked = true;
-				return pick;
-			}
-			return selects.find(([pattern]) => pattern.test(title))?.[1] ?? options[0];
+			if (!title.startsWith("Code-check rules")) return options[0];
+			const pick = rulePicked ? "done" : "CODE.no-comments: on";
+			rulePicked = true;
+			return pick;
 		},
-		confirm: title => !title.startsWith("Add another merge policy"),
-		input: title => {
-			if (title.startsWith("New merge policy: base")) return "main";
-			return title.startsWith("New merge policy: head") ? "agent/" : "";
-		},
+		confirm: () => true,
 	};
 }
 
@@ -192,13 +182,13 @@ describe("the onboarding Q&A", () => {
 		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
 		for (const fragment of [
 			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "end your turn: the owner's Q&A form opens then", "budget and exemption approvals",
+			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "end your turn: the owner's Q&A form opens then",
 		]) assert.ok(text.includes(fragment), fragment);
 	});
 });
 
 describe("/agentrails onboard", () => {
-	test("runs the setup skills into a draft, then one preset form with the approvals, and writes a valid excluded config", async () => {
+	test("runs the setup skills into a draft, then one preset form, and writes a valid excluded config with no merge policies or judgment overrides", async () => {
 		const s = open(ownerAnswers());
 		mkdirSync(join(s.root, ".githooks"));
 		assert.deepEqual(s.completions("co").map((item: { value: string }) => item.value), ["configure"]);
@@ -229,32 +219,27 @@ describe("/agentrails onboard", () => {
 		const [first = "", second = ""] = s.forms;
 		const parsed = parseHtmlForm(first);
 		assert.deepEqual(presetOf(first), {
-			autonomy: "full", ci_runner: "github-actions", ci_context: "gate",
-			gate_commitChecks: "yes", gate_pathCheck: "yes", gate_prove: "yes", gate_structureReview: "yes",
-			after_argv: "", after_paths: "", approve_0: "yes",
-		}, "every answer is preset: full autonomy, the CI context seen on main, every gate on and the budget approval ticked");
+			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", gates: ["commitChecks", "pathCheck", "prove", "structureReview"], review_rules: "keep",
+		}, "every answer is preset: full autonomy, the CI context seen on main and every gate on");
 		assert.ok(parsed.fields.every(field => field.kind !== "choice" || !field.other), "no free-text Other answer");
-		const long = parsed.fields.flatMap(field => field.kind === "choice" ? field.options.map(option => spansText(option.label)) : []).filter(label => label.length > 20);
-		assert.deepEqual(long, [], "every option fits the dialog's 20-character folded pill");
-		const explained = parsed.sections.filter(section => section.fieldset && spansText(section.title) !== "Approvals");
-		assert.ok(explained.length >= 6 && explained.every(section => section.blocks.some(block => block.kind === "text" && spansText(block.spans).includes("Example"))),
-			"each question explains itself with an example");
-		assert.match(first, /<strong>Approve 1<\/strong>: budget <code>a1b2c3d4e5f60718<\/code>: fast-tier budget on darwin-arm64, python 3.12: 20 s wall, 0.5 s per test/);
-		assert.match(second, /Fix these, then submit again:.*After-merge command: write a JSON array/s);
+		const long = parsed.fields.flatMap(field => field.kind === "choice" && field.select ? field.options.map(option => spansText(option.label)) : []).filter(label => label.length > 20);
+		assert.deepEqual(long, [], "every select option fits the dialog's 20-character folded pill");
+		assert.ok(parsed.sections.every(section => !section.blocks.some(block => block.kind === "field") || section.blocks.every(block => block.kind === "field")),
+			"no text sits beside a question, so nothing appears or disappears as focus moves; every explanation is in the fixed intro");
+		assert.deepEqual(parsed.fields.map(field => field.name), ["autonomy", "ci_runner", "ci_context", "gates", "review_rules"], "merge settings, approvals and judgments are not asked");
+		assert.match(second, /Fix these, then submit again:.*Required CI: type the status name/s);
 		assert.equal(presetOf(second)["autonomy"], "pr", "a re-shown form keeps what the owner submitted");
 		const config = s.read();
 		assert.deepEqual({ autonomy: config.autonomy, ci: config.ci, gates: config.gates, judgments: config.judgments, mergePolicies: config.mergePolicies, afterMerge: config.afterMerge }, {
 			autonomy: { branch: "allowed", pr: "allowed", merge: "ask" },
 			ci: { enabled: true, runner: "github-actions", requiredContext: "gate" },
 			gates: { commitChecks: true, pathCheck: false, prove: true, structureReview: true, rules: { "CODE.no-comments": false }, audit: false },
-			judgments: { "structure-naming/same_thing": { enabled: true, mode: "shadow" }, "extension-impact/impact": { enabled: false } },
-			mergePolicies: [{ base: "main", headPrefix: "agent/", method: "rebase", proof: true }],
-			afterMerge: { argv: ["make", "sync"] },
+			judgments: {}, mergePolicies: [], afterMerge: undefined,
 		});
 		assert.deepEqual(config.repo, { slug: SLUG, defaultBranch: "main" });
 		assert.equal(config.onboarding.skills["setup-repo-proofs"]?.version, await skillVersion(join(s.skills, "setup-repo-proofs")));
 		assert.deepEqual(config.onboarding.skills["test-guidance"]?.scope, { kind: "paths", paths: ["tests"] });
-		assert.deepEqual(config.approvals.map(entry => [entry.kind, entry.target, entry.approvedBy]), [["budget", "a1b2c3d4e5f60718", "example-owner"]]);
+		assert.deepEqual(config.approvals, [], "a measured first budget needs no owner approval");
 		assert.deepEqual(config.commands, { commit: ["make", "gate"] });
 		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
 		assert.equal(git(s.root, "status", "--porcelain", "--untracked-files=all"), "", "the config and draft stay out of Git");
@@ -262,7 +247,7 @@ describe("/agentrails onboard", () => {
 		assert.equal(s.session.onboarding.has(s.root), false);
 		assert.equal(git(s.root, "config", "--get", "core.hooksPath").trim(), ".githooks");
 		const offered = s.asked.flatMap(entry => [entry.title, ...(entry.kind === "form" ? entry.options : [])]);
-		assert.ok(!offered.some(text => /ask_first|dependency-severity\/impact|audit/.test(text)), offered.join("\n"));
+		assert.ok(!offered.some(text => /audit/.test(text)), offered.join("\n"));
 		assert.deepEqual(s.ghCalls.filter(args => args[1] !== "user").map(args => args[1]), [
 			`repos/${SLUG}/commits/main/check-runs`, `repos/${SLUG}/commits/main/status`,
 		]);
@@ -275,13 +260,9 @@ describe("/agentrails onboard", () => {
 			runners.push(String(preset["ci_runner"]));
 			return round === 0 ? { ...preset, ci_runner: "ci-gate", autonomy: "ask" } : { ...preset, ci_runner: "github-actions" };
 		} });
-		// A proof-free dependabot/ policy would also cover a branch an agent names dependabot/…, so none is proposed.
-		mkdirSync(join(s.root, ".github"));
-		writeFileSync(join(s.root, ".github", "dependabot.yml"), "version: 2\n");
 		await s.run("onboard");
 		await recordAll(s);
 		await s.run("configure");
-		assert.doesNotMatch(s.forms[0] ?? "", /policy_0/);
 		assert.match(s.forms[1] ?? "", /commands\.ci: is missing: a ci-gate repository declares its full CI suite here/);
 		assert.deepEqual(runners, ["github-actions", "ci-gate"], "the second form keeps the refused answers");
 		const config = s.read();
@@ -301,7 +282,7 @@ describe("/agentrails onboard", () => {
 		s.ctx.hasUI = true;
 		s.ctx.cwd = s.temp;
 		assert.match(await s.run("onboard"), /no configurable repository \(outside\)/);
-		assert.match(await s.run("bogus"), /usage: \/agentrails <onboard\|configure\|export\|import\|status>/);
+		assert.match(await s.run("bogus"), /usage: \/agentrails <onboard\|configure\|merging\|judgments\|export\|import\|status>/);
 	}, TIMEOUT_MS);
 
 	test("a cancelled Q&A writes nothing, keeps the draft and opens again only through /agentrails configure", async () => {
@@ -344,23 +325,22 @@ describe("/agentrails onboard", () => {
 describe("/agentrails configure", () => {
 	test("rewrites only the Q&A sections, prefilled from the config", async () => {
 		const s = open({ form: preset => ({ ...preset, autonomy: "full", ci_runner: "none" }) });
-		const before: AgentRailsConfig = { ...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "", method: "merge", proof: false }], judgments: { "extension-impact/impact": { enabled: false } } };
+		const before: AgentRailsConfig = {
+			...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "", method: "merge", proof: false }], afterMerge: { argv: ["make", "sync"] },
+			judgments: { "extension-impact/impact": { enabled: false } },
+		};
 		s.place(before);
 		await s.run("configure");
 		assert.match(s.notes.at(-1) ?? "", /example-owner\/ledger config updated/);
 		const preset = presetOf(s.forms[0] ?? "");
-		assert.deepEqual(["autonomy", "ci_runner", "ci_context", "policy_0"].map(name => preset[name]), ["pr", "github-actions", "gate", "yes"], "the form starts from the config");
-		assert.equal(preset["approve_0"], undefined, "an approved budget is not asked again");
+		assert.deepEqual(["autonomy", "ci_runner", "ci_context"].map(name => preset[name]), ["pr", "github-actions", "gate"], "the form starts from the config");
 		const after = s.read();
-		const { autonomy, ci, gates, judgments, mergePolicies, afterMerge, ...rest } = after;
-		const { autonomy: _a, ci: _c, gates: _g, judgments: _j, mergePolicies: _m, ...kept } = before;
-		assert.deepEqual(rest, kept, "every section outside the Q&A is untouched");
+		const { autonomy, ci, gates, ...rest } = after;
+		const { autonomy: _a, ci: _c, gates: _g, ...kept } = before;
+		assert.deepEqual(rest, kept, "every section outside the Q&A, merge settings and judgment overrides included, is untouched");
 		assert.deepEqual(autonomy, { branch: "allowed", pr: "allowed", merge: "allowed" });
 		assert.deepEqual(ci, { enabled: false });
 		assert.deepEqual(gates, MINIMAL.gates);
-		assert.deepEqual(judgments, before.judgments, "unreviewed judgment overrides are kept");
-		assert.deepEqual(mergePolicies, before.mergePolicies);
-		assert.equal(afterMerge, undefined);
 	}, TIMEOUT_MS);
 
 	test("brings a config refused only for an older questionnaire version up to date; refuses other invalid configs", async () => {
@@ -438,5 +418,81 @@ describe("the agentrails_config tool", () => {
 		assert.deepEqual(s.read().onboarding, MINIMAL.onboarding, "the tool never stamps an onboarded config");
 		s.ctx.hasUI = false;
 		assert.match((await s.record("houseStyle", { version: 1 })).text, /needs the owner's confirmation in an interactive omp session/);
+	}, TIMEOUT_MS);
+});
+
+describe("the agentrails_config tool on a budget raise", () => {
+	test("a rewrite that raises a machine's limit names the raise and records the owner's signed approval; an unchanged budget adds none", async () => {
+		const s = open({ confirm: () => true });
+		const { approvals: _approvals, ...unapproved } = MINIMAL;
+		s.place({ ...unapproved, approvals: [] });
+		s.session.reads.add("skill://test-guidance");
+		assert.match((await s.record("tests", tests)).text, /tests written to/);
+		assert.deepEqual(s.read().approvals, [], "the measured budget stands without an approval");
+		const raised = JSON.parse(JSON.stringify(tests).replace('"wall_limit_s":20', '"wall_limit_s":30'));
+		assert.match((await s.record("tests", raised)).text, /tests written to/);
+		const prompt = s.asked.filter(entry => entry.kind === "confirm").at(-1)?.options[0] ?? "";
+		assert.match(prompt, /approves these budget raises:\n- a1b2c3d4e5f60718: .*20.* -> 30/);
+		assert.deepEqual(s.read().approvals.map(entry => [entry.kind, entry.target, entry.approvedBy]), [["budget", "a1b2c3d4e5f60718", "example-owner"]]);
+		assert.ok(JSON.stringify(s.read().tests).includes('"wall_limit_s":30'));
+	}, TIMEOUT_MS);
+});
+
+describe("/agentrails merging", () => {
+	test("keeps, removes and adds policies, sets the after-merge command, and asks again before a policy without proof", async () => {
+		const confirms: boolean[] = [false, true];
+		const s = open({
+			form: (preset, round) => {
+				const added = { ...preset, keep: [], add: "yes", head_prefix: "agent/nuc-sync-", method: "merge", proof: "no" };
+				return round === 0 ? { ...added, after_argv: "make sync" } : { ...added, after_argv: '["make", "sync"]' };
+			},
+			confirm: () => confirms.shift() ?? false,
+		});
+		s.place({ ...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "release/", method: "merge", proof: true }] });
+		assert.match(await s.run("merging"), /merge settings updated .*1 policies, an after-merge command/);
+		assert.deepEqual(presetOf(s.forms[0] ?? ""), {
+			keep: "0", add: "no", base: "main", head_prefix: "", method: "rebase", proof: "yes", after_argv: "", after_paths: "",
+		}, "every current policy is kept and nothing is added unless the owner says so");
+		assert.match(s.forms[1] ?? "", /After-merge command: write a JSON array/);
+		assert.match(s.forms[2] ?? "", /without proof was not confirmed/, "a declined confirmation shows the form again");
+		assert.equal(s.asked.filter(entry => entry.kind === "confirm" && /without proof for agent\/nuc-sync- into main/.test(entry.title)).length, 2);
+		const config = s.read();
+		assert.deepEqual([config.mergePolicies, config.afterMerge], [[{ base: "main", headPrefix: "agent/nuc-sync-", method: "merge", proof: false }], { argv: ["make", "sync"] }]);
+	}, TIMEOUT_MS);
+
+	test("clears the after-merge command, and refuses without a valid config or an interactive UI", async () => {
+		const s = open({ form: preset => ({ ...preset, after_argv: "" }) });
+		assert.match(await s.run("merging"), /changes a valid config, and this repository's is missing; run \/agentrails onboard/);
+		s.place({ ...MINIMAL, afterMerge: { argv: ["make", "sync"] } });
+		await s.run("merging");
+		assert.deepEqual([s.read().afterMerge, s.read().mergePolicies], [undefined, []]);
+		s.ctx.hasUI = false;
+		assert.match(await s.run("merging"), /run \/agentrails merging in omp's interactive terminal UI/);
+	}, TIMEOUT_MS);
+});
+
+describe("/agentrails judgments", () => {
+	test("walks one form per judgment from the config's settings, offers log only only below a blocking shipped mode, and writes once", async () => {
+		const s = open({ form: preset => {
+			if ("implementation-integrity/weakens_verification" in preset) return { ...preset, "implementation-integrity/weakens_verification": "shadow" };
+			return "extension-impact/impact" in preset ? { ...preset, "extension-impact/impact": "shipped" } : preset;
+		} });
+		s.place({ ...MINIMAL, judgments: { "extension-impact/impact": { enabled: false } } });
+		assert.match(await s.run("judgments"), /judgment settings updated .*1 question\(s\) differ from their shipped setting/);
+		const fields = s.forms.flatMap(html => parseHtmlForm(html).fields);
+		const offered = (name: string) => fields.find(field => field.name === name);
+		const values = (name: string) => { const field = offered(name); return field?.kind === "choice" ? field.options.map(option => option.value) : []; };
+		assert.deepEqual(values("code-duplication/same_operation"), ["shipped", "off"], "a question that ships logging only cannot be made to block or log");
+		assert.deepEqual(values("implementation-integrity/weakens_verification"), ["shipped", "shadow", "off"]);
+		assert.equal(presetOf(s.forms.find(html => html.includes("extension-impact/impact")) ?? "")["extension-impact/impact"], "off", "each form starts from the config");
+		assert.ok(s.forms.every(html => html.includes("<table>")), "each judgment's questions are tabled");
+		assert.deepEqual(s.read().judgments, { "implementation-integrity/weakens_verification": { enabled: true, mode: "shadow" } });
+	}, TIMEOUT_MS);
+
+	test("a cancelled walkthrough writes nothing", async () => {
+		const s = open({ form: (preset, round) => round === 0 ? { ...preset, "code-duplication/same_operation": "off" } : undefined });
+		s.place(MINIMAL);
+		assert.equal(await s.run("judgments"), "Agent rails: judgments cancelled; nothing was written.");
+		assert.deepEqual(s.read(), MINIMAL);
 	}, TIMEOUT_MS);
 });

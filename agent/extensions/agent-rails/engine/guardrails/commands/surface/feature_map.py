@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from guardrails.context.config.reader import checker_settings, tests_settings
-from guardrails.context.config.section_schema import approved_exemption
+from guardrails.context.config.section_schema import is_exempt
 from guardrails.foundation.findings import Finding, config_label
 from guardrails.foundation.inventory import as_list
 
@@ -35,9 +35,7 @@ class Document:
 
 def surface(config: dict[str, Any]) -> dict[str, Any] | None:
     value = tests_settings(config, "verification_surface")
-    if not isinstance(value, dict) or approved_exemption(
-        config, "verification_surface"
-    ):
+    if not isinstance(value, dict) or is_exempt(config, "verification_surface"):
         return None
     return value
 

@@ -86,7 +86,6 @@ def repo_config(
         },
         "checkers": {"test_evidence": evidence},
         "approvals": [
-            approval("budget", MACHINE.id, "owner approval 2026-11-01"),
             *(approval("skip", test_id, reason) for test_id, reason in skips),
         ],
     }
@@ -220,8 +219,7 @@ def on_machine(
     revision: str | None,
 ) -> budgets.BudgetResult:
     """Evaluate budgets as if the probe found `machine`."""
-    with mock.patch.object(budgets, "probe_machine", return_value=machine):
-        return budgets.evaluate(report, settings, revision)
+    return budgets.evaluate(report, settings, revision, lambda _runtime: machine)
 
 
 class MachineProbeTests(unittest.TestCase):
@@ -229,14 +227,16 @@ class MachineProbeTests(unittest.TestCase):
         with (
             mock.patch("platform.system", return_value="Linux"),
             mock.patch("platform.machine", return_value="x86_64"),
-            mock.patch.object(budgets, "cpu_model", return_value="Example CPU"),
         ):
-            first = budgets.machine_id("python 3.12.4")
+            first = budgets.machine_id("python 3.12.4", cpu=lambda: "Example CPU")
             assert re.search(r"^m-[0-9a-f]{12}$", first)
-            assert first == budgets.machine_id("python  3.12.4")
-            assert first != budgets.machine_id("python 3.13.0")
-            with mock.patch.object(budgets, "cpu_model", return_value="Other CPU"):
-                assert first != budgets.machine_id("python 3.12.4")
+            assert first == budgets.machine_id(
+                "python  3.12.4", cpu=lambda: "Example CPU"
+            )
+            assert first != budgets.machine_id(
+                "python 3.13.0", cpu=lambda: "Example CPU"
+            )
+            assert first != budgets.machine_id("python 3.12.4", cpu=lambda: "Other CPU")
 
 
 class BudgetTests(unittest.TestCase):
@@ -269,16 +269,12 @@ class BudgetTests(unittest.TestCase):
         stranger = budgets.Machine("m-unknown00001", "Darwin arm64", "python 3.12.4")
         result = self.evaluate(report, machine=stranger)
         assert result.findings == []
-        assert "Approve a fast-tier wall limit" in result.notes[0]
         assert "m-unknown00001" in result.notes[0]
 
-    def test_a_machine_without_approval_is_report_only(self) -> None:
-        unapproved = repo_config()
-        unapproved["approvals"] = []
+    def test_a_recorded_machine_needs_no_budget_approval(self) -> None:
         report = edited("pytest-clean.xml", 'value="1.400"', 'value="9.000"')
-        result = on_machine(MACHINE, report, unapproved, REVISION)
-        assert result.findings == []
-        assert "no approved budget" in result.notes[0]
+        result = on_machine(MACHINE, report, repo_config(), REVISION)
+        assert rules(result.findings) == [budgets.FAST_TIER]
 
     def test_invalid_or_stale_reports_are_fatal(self) -> None:
         cases = {
@@ -373,9 +369,6 @@ class TierCollectionTests(unittest.TestCase):
         ] == ["tier t3 has no collect-only list"]
         exempt = repo_config()
         exempt["tests"]["tiers"]["t3"] = {"none": True}
-        exempt["approvals"].append(
-            approval("exemption", "tiers.t3", "no exploratory suites (ADR-9)")
-        )
         assert collection.collection_findings(lists, exempt, []) == []
 
 

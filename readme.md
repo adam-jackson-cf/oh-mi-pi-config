@@ -93,7 +93,8 @@ Missing or invalid files block. The repo
 config is the policy authority: when `ci.enabled` is true,
 `ci.requiredContext` must be `SUCCESS` on the exact head as a commit status or
 check run, whoever posts it, with no failing or pending entry of that name. The config's
-`mergePolicies` choose the merge method and whether proof is needed per base and head prefix;
+`mergePolicies` (set with `/agentrails merging`; onboarding writes none) choose the merge method
+and whether proof is needed per base and head prefix;
 a policy without proof holds only for a PR with no new code: every changed path already has the
 default branch's content (a sync), or a bot authored every commit with a signature GitHub verified
 (Dependabot). Any other PR on that prefix needs proof. Rails refuse `--admin`.
@@ -182,7 +183,9 @@ Subcommands that prompt need an interactive omp session.
 | Command | Does |
 | --- | --- |
 | `/agentrails onboard` | Runs the setup skills; the Q&A form opens when they finish |
-| `/agentrails configure` | Shows the Q&A form and writes the config, first time or later |
+| `/agentrails configure` | Shows the Q&A form (autonomy, CI, gates, rules) and writes the config |
+| `/agentrails merging` | Keeps, removes or adds merge policies; sets the after-merge command |
+| `/agentrails judgments` | Steps through each judgment: shipped setting, log only or off |
 | `/agentrails export <file>` | Writes the valid config to a file outside every Git work tree |
 | `/agentrails import <file>` | Validates an exported file against the origin, then writes it |
 | `/agentrails status` | Shows the config state, its problems and the onboarding draft |
@@ -233,7 +236,7 @@ The NUC OMP runtime is managed only by `~/Projects/tools/omp-nuc-config` on
 `nuc-config` and `omp-config-pull.service`; this command never runs Git in its
 `~/.omp`. The only file it writes there is the untracked `ci-runners.json`. If `nuc-config`
 lacks `main`, sync it with a PR from `agent/nuc-sync-<date>`, merged with `--merge` and no proof
-(this repository's `mergePolicies`), then rerun the command.
+(this repository's `mergePolicies`, added with `/agentrails merging`), then rerun the command.
 The script never merges or pushes. Oh-mi-pi-config is not deployed to mac-cf2;
 only its `~/.agents` checkout is a rollout target, so judge-key provisioning and
 the find canary run only on devices that run omp.
