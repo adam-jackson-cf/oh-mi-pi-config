@@ -14,7 +14,7 @@ gitCommand: '^(git (commit|push|merge|rebase|reset|cherry-pick|revert|am|pull|up
 # included) matching this asks in-scope before it runs (refused while the repository's config is invalid): privileges, credentials, installs, other
 # machines, a shell reading piped commands. yes or escalate needs the owner's $approve line; a
 # subagent is refused and returns the command to the main agent.
-askFirstCommand: '^(?:(?:sudo|su|doas|ssh|scp|rsync|gh auth|gh secret|infisical (?:login|secrets set)|op signin|(?:npm|bun|pnpm) (?=(?:.* )?(?:-g|--global)(?: |$))(?:.* )?(?:i|install|add)|uv tool install|pipx install|pip3? install|python[\d.]* -m pip3? install|brew (?:install|upgrade|tap)|apt(?:-get)? install|tailscale|launchctl|systemctl)(?:\s|$)|(?:ba|z|da|k|mk|fi|tc|c)?sh$)'
+askFirstCommand: '^(?:(?:sudo|su|doas|ssh|scp|rsync|gh auth|gh secret|infisical (?:login|secrets set)|op signin|(?:npm|bun|pnpm|deno) (?=(?:.* )?(?:-g|--global)(?: |$))(?:.* )?(?:i|install|add)|yarn global add|go install|uv tool install|pipx install|pip3? install|python[\d.]* -m pip3? install|brew (?:install|upgrade|tap)|apt(?:-get)? install|tailscale|launchctl|systemctl)(?:\s|$)|(?:ba|z|da|k|mk|fi|tc|c)?sh$)'
 pathFields:
   read: [path]
   write: [path]
