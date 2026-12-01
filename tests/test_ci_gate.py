@@ -282,7 +282,7 @@ class GateFixture(unittest.TestCase):
         return self.run_logs[child.pid].read_text()
 
     def until(self, predicate: Callable[[], bool]) -> None:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PROCESS_TIMEOUT
         while not predicate():
             assert time.monotonic() < deadline, (
                 "Timed out waiting for fake process handshake"
@@ -335,7 +335,15 @@ class CiGateTests(GateFixture):
         assert result["context"] == CONTEXT
         assert json.loads((self.job() / "job.json").read_text())["context"] == CONTEXT
         assert not (self.job() / "src").exists()
-        assert [r["body"]["state"] for r in self.requests] == ["pending", "success"]
+        assert [r["body"]["state"] for r in self.requests] == [
+            "pending",
+            "pending",
+            "success",
+        ]
+        assert [r["body"]["description"] for r in self.requests][:2] == [
+            "Queued on NUC (0s)",
+            "Running on NUC (slot 0)",
+        ]
         for request in self.requests:
             assert request["body"]["context"] == CONTEXT
             assert len(request["body"]["description"]) <= 140
@@ -356,6 +364,7 @@ class CiGateTests(GateFixture):
             "--runtime-flag=network=none",
         ]
         assert "--runtime-flag=ignore-cgroups" in args
+        assert "--runtime-flag=platform=kvm" in args
         assert args[args.index("--runtime") + 1] == "/usr/local/bin/runsc"
         build = next(argv for argv in self.calls("podman") if argv[0] == "build")
         assert "--runtime" not in build
@@ -575,9 +584,11 @@ class CiGateTests(GateFixture):
                 self.cli("run", self.job(sha))
                 result = json.loads(self.cli("wait", REPO, sha).stdout)
                 assert (result["state"], result["sha"]) == ("success", sha)
-                assert [request["body"]["state"] for request in self.requests][-4:] == [
+                assert [request["body"]["state"] for request in self.requests][-6:] == [
+                    "pending",
                     "pending",
                     "error",
+                    "pending",
                     "pending",
                     "success",
                 ]
@@ -838,30 +849,6 @@ class CiGateTests(GateFixture):
         ]
         assert images[0] == images[1]
 
-    def test_global_slot_serializes_runs(self) -> None:
-        self.submit()
-        (self.source / "second").write_text("second")
-        second = self.commit()
-        self.submit(second)
-        first = self.start_run(self.sha)
-        self.until(lambda: (self.root / ("entered-" + self.sha)).exists())
-        other = self.start_run(second)
-        # The second process is alive but cannot enter podman before the first releases.
-        self.until(lambda: (self.job(second) / "run.lock").exists())
-        assert not (self.root / ("entered-" + second)).exists()
-        with (
-            (self.root / "state/ci-gate/locks/slot-0").open("a") as held_slot,
-            pytest.raises(BlockingIOError),
-        ):
-            fcntl.flock(held_slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert len(list((self.root / "state/ci-gate/locks").glob("slot-*"))) == 1
-        (self.root / ("release-" + self.sha)).touch()
-        self.until(lambda: (self.root / ("entered-" + second)).exists())
-        (self.root / ("release-" + second)).touch()
-        assert self.run_output(first) == ""
-        assert self.run_output(other) == ""
-        assert (first.returncode, other.returncode) == (0, 0)
-
     def test_image_configuration_without_build(self) -> None:
         (self.source / ".devcontainer/devcontainer.json").write_text(
             json.dumps({"image": "example/pinned:tag"})
@@ -886,6 +873,103 @@ class CiGateTests(GateFixture):
         assert (result["state"], result["error"]) == ("error", "timeout")
         assert self.requests[-1]["body"]["state"] == "error"
         assert any(a[:2] == ["rm", "--force"] for a in self.calls("podman"))
+
+
+class SlotTests(GateFixture):
+    """Slots, CPU shares, the queue and gate limits, and `hold`."""
+
+    def test_global_slot_serializes_runs(self) -> None:
+        self.env["CI_GATE_SLOTS"] = "1"
+        self.submit()
+        (self.source / "second").write_text("second")
+        second = self.commit()
+        self.submit(second)
+        first = self.start_run(self.sha)
+        self.until(lambda: (self.root / ("entered-" + self.sha)).exists())
+        other = self.start_run(second)
+        # The second process is alive but cannot enter podman before the first releases.
+        self.until(lambda: (self.job(second) / "run.lock").exists())
+        assert not (self.root / ("entered-" + second)).exists()
+        with (
+            (self.root / "state/ci-gate/locks/slot-0").open("a") as held_slot,
+            pytest.raises(BlockingIOError),
+        ):
+            fcntl.flock(held_slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert len(list((self.root / "state/ci-gate/locks").glob("slot-*"))) == 1
+        (self.root / ("release-" + self.sha)).touch()
+        self.until(lambda: (self.root / ("entered-" + second)).exists())
+        (self.root / ("release-" + second)).touch()
+        assert self.run_output(first) == ""
+        assert self.run_output(other) == ""
+        assert (first.returncode, other.returncode) == (0, 0)
+
+    def test_two_default_slots_run_side_by_side_and_a_third_job_queues(self) -> None:
+        shas = [self.sha]
+        for name in ("second", "third"):
+            (self.source / name).write_text(name)
+            shas.append(self.commit())
+        for sha in shas:
+            self.submit(sha)
+        first, second = self.start_run(shas[0]), self.start_run(shas[1])
+        self.until(
+            lambda: all((self.root / ("entered-" + s)).exists() for s in shas[:2])
+        )
+        third = self.start_run(shas[2])
+        self.until(lambda: (self.job(shas[2]) / "run.lock").exists())
+        assert not (self.root / ("entered-" + shas[2])).exists()
+        assert len(list((self.root / "state/ci-gate/locks").glob("slot-*"))) == 2
+        (self.root / ("release-" + shas[0])).touch()
+        self.until(lambda: (self.root / ("entered-" + shas[2])).exists())
+        for sha in shas[1:]:
+            (self.root / ("release-" + sha)).touch()
+        for child in (first, second, third):
+            assert self.run_output(child) == ""
+            assert child.returncode == 0
+
+    def test_queue_and_gate_limits_count_separately(self) -> None:
+        self.env.update(
+            CI_GATE_SLOTS="1", CI_GATE_QUEUE_TIMEOUT="1", CI_GATE_TIMEOUT="1"
+        )
+        self.submit()
+        unit = self.calls("systemd-run")[-1]
+        assert "RuntimeMaxSec=122" in unit
+        (self.source / "queued").write_text("queued")
+        queued = self.commit()
+        self.submit(queued)
+        with (self.root / "state/ci-gate/locks/slot-0").open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.cli("run", self.job(queued), expected=1)
+        result = json.loads((self.job(queued) / "result.json").read_text())
+        assert (result["state"], result["error"]) == ("error", "queue timeout")
+        assert not (self.root / ("entered-" + queued)).exists()
+        # The gate's own limit starts once it holds the slot and stops a blocked container.
+        child = self.start_run(self.sha)
+        assert self.run_output(child) == ""
+        result = json.loads((self.job() / "result.json").read_text())
+        assert (result["state"], result["error"]) == ("error", "timeout")
+        assert any(a[:2] == ["rm", "--force"] for a in self.calls("podman"))
+
+    def test_hold_runs_a_command_inside_a_slot(self) -> None:
+        self.env["CI_GATE_SLOTS"] = "1"
+        probe = (
+            "import fcntl, sys\n"
+            "with open(sys.argv[1], 'a') as slot:\n"
+            "    try:\n"
+            "        fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    except BlockingIOError:\n"
+            "        sys.exit(7)\n"
+        )
+        held = self.cli(
+            "hold",
+            "--",
+            sys.executable,
+            "-c",
+            probe,
+            self.root / "state/ci-gate/locks/slot-0",
+            expected=7,
+        )
+        assert "Holding gate slot 0" in held.stderr
+        self.cli("hold", expected=1)
 
 
 class AuditGateTests(GateFixture):
@@ -931,7 +1015,7 @@ class ConfigImportTests(GateFixture):
         )
         self.submit()
         self.cli("run", self.job())
-        assert [r["body"]["context"] for r in self.requests] == ["replaced"] * 2
+        assert [r["body"]["context"] for r in self.requests] == ["replaced"] * 3
 
     def test_import_refuses_unlisted_invalid_and_unreadable_files(self) -> None:
         before = self.config.read_text()

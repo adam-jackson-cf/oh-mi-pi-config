@@ -268,7 +268,7 @@ missing from `scripts/ci-gate-repos.json` needs a setup PR, never a CI waiver.
 ### ci-gate service
 
 The `ci-gate` role is `scripts/ci_gate.py` on the owner's Linux NUC, running
-exact-SHA gates in rootless Podman with gVisor. Only repositories in
+exact-SHA gates in rootless Podman with gVisor on its KVM platform. Only repositories in
 `scripts/ci-gate-repos.json` can run, and any of them may declare runner
 `ci-gate`. The NUC reads its own copy of each repository's config, which
 `ci_gate.py config-import <file>` validates and installs under
@@ -296,9 +296,17 @@ to it with `--userns=keep-id`; a named non-root user is an infrastructure `error
 Logs and atomic `result.json` files remain under
 `${XDG_STATE_HOME:-~/.local/state}/ci-gate/jobs/<owner>/<repo>/<sha>/`;
 checkouts are removed after completion. Bare mirrors live under
-`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. Jobs default to one
-global slot (`CI_GATE_SLOTS`), with a 1,200-second systemd runtime limit
-(`CI_GATE_TIMEOUT`). Retained logs/results and cached images need owner-managed
+`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. Jobs share two global slots
+(`CI_GATE_SLOTS`), each pinned to an even share of the NUC's CPUs; gVisor reports
+that share as the container's CPU count, so `-n auto` style parallelism fits the slot.
+A job waits up to 3,600 seconds for a slot (`CI_GATE_QUEUE_TIMEOUT`, error `queue timeout`)
+and then runs up to 1,200 seconds (`CI_GATE_TIMEOUT`, error `timeout`), so queueing never
+eats the gate's own time. The status reads `Queued on NUC` until the job holds a slot, then
+`Running on NUC (slot n)`. The unit's systemd `RuntimeMaxSec` is their sum plus 120 seconds,
+a backstop only. The `ci-gate` role's wait timeout in `scripts/device-rollout-hosts.json`
+covers both. Run other container work on the NUC (a trial gate for a new repository, a
+benchmark) through `ci_gate.py hold -- <command>`, which holds a slot and its CPUs, so it
+never competes with gates. Retained logs/results and cached images need owner-managed
 retention; the service never globally prunes Podman resources.
 
 Infisical injects each allowlisted repository's `tokenEnv` into host-side fetches

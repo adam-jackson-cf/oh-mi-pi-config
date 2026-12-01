@@ -9,6 +9,10 @@ commands.audit runs online after the devcontainer setup when gates.audit is true
 
 `ci_gate.py config-import <file>` installs a config made by `/agentrails export`: it validates
 the file, checks its repo.slug is allowlisted in ci-gate-repos.json and writes it atomically.
+
+Jobs share CI_GATE_SLOTS slots (default 2), each pinned to an even share of the CPUs. A job waits
+at most CI_GATE_QUEUE_TIMEOUT seconds for a slot, then runs for at most CI_GATE_TIMEOUT seconds.
+`ci_gate.py hold -- <command>` runs other container work (a trial gate, a benchmark) in a slot.
 """
 
 import argparse
@@ -199,28 +203,84 @@ def lock(path: Path) -> Generator[None, None, None]:
         yield
 
 
+def seconds(name: str, default: int) -> int:
+    value = int(os.environ.get(name, str(default)))
+    if value < 1:
+        raise RuntimeError(name + " must be positive")
+    return value
+
+
+def run_timeout() -> int:
+    """CI_GATE_TIMEOUT: the gate's own limit, counted from when it takes a slot."""
+    return seconds("CI_GATE_TIMEOUT", 1200)
+
+
+def queue_timeout() -> int:
+    """CI_GATE_QUEUE_TIMEOUT: how long a job may wait for a free slot."""
+    return seconds("CI_GATE_QUEUE_TIMEOUT", 3600)
+
+
+def slot_cpus(cpus: set[int], index: int, count: int) -> set[int]:
+    """Slot index's even share of cpus (all of them when there are fewer CPUs than slots)."""
+    ordered = sorted(cpus)
+    share = len(ordered) // count
+    return set(ordered[index * share : (index + 1) * share]) or cpus
+
+
 @contextmanager
-def slot() -> Generator[None, None, None]:
-    count = int(os.environ.get("CI_GATE_SLOTS", "1"))
-    if count < 1:
-        raise RuntimeError("CI_GATE_SLOTS must be positive")
+def slot() -> Generator[int, None, None]:
+    """Hold one of CI_GATE_SLOTS slot locks, waiting at most CI_GATE_QUEUE_TIMEOUT; yields its index."""
+    count = seconds("CI_GATE_SLOTS", 2)
+    deadline = time.monotonic() + queue_timeout()
     streams: list[TextIO] = []
     try:
         directory = root("STATE") / "locks"
         directory.mkdir(parents=True, exist_ok=True)
         streams = [(directory / f"slot-{i}").open("a") for i in range(count)]
         while True:
-            for stream in streams:
+            for index, stream in enumerate(streams):
                 try:
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    yield
+                    yield index
                     return
                 except BlockingIOError:
                     continue
+            if time.monotonic() >= deadline:
+                raise RuntimeError("queue timeout")
             time.sleep(0.05)
     finally:
         for stream in streams:
             stream.close()
+
+
+@contextmanager
+def slot_resources(index: int) -> Generator[None, None, None]:
+    """Pin this run (and the Podman, conmon and runsc processes it starts) to the slot's CPUs.
+
+    gVisor reports the inherited affinity as the container's CPU count, so `-n auto` style
+    parallelism inside the gate sizes itself to the slot. Linux only: the gate runs on the NUC.
+    """
+    if sys.platform != "linux":
+        yield
+        return
+    previous = os.sched_getaffinity(0)
+    os.sched_setaffinity(0, slot_cpus(previous, index, seconds("CI_GATE_SLOTS", 2)))
+    try:
+        yield
+    finally:
+        os.sched_setaffinity(0, previous)
+
+
+@contextmanager
+def deadline_alarm(limit: int) -> Generator[None, None, None]:
+    """Raise the timeout error when `limit` seconds pass; the unit's RuntimeMaxSec is only a backstop."""
+    previous = signal.signal(signal.SIGALRM, terminated)
+    signal.alarm(limit)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def repo_lock(repo: str) -> Path:
@@ -443,7 +503,8 @@ def start_unit(job: Path, repo: str, sha: str, log: TextIO, *, retry: bool) -> N
         unit,
         "--collect",
         "-p",
-        "RuntimeMaxSec=" + os.environ.get("CI_GATE_TIMEOUT", "1200"),
+        # A backstop only: the run enforces its queue and gate limits itself, and needs time to publish.
+        "RuntimeMaxSec=" + str(queue_timeout() + run_timeout() + 120),
         "-p",
         "TimeoutStopSec=45",
         "-p",
@@ -522,12 +583,19 @@ def now() -> str:
 def runtime_flags(*, build: bool = False) -> list[str]:
     # NUC Podman 6.1.4 passes --no-new-keyring during builds; runsc rejects it.
     # Build only the owner's allowlisted repositories' Containerfiles with
-    # Podman's default runtime. Actual gate execution stays inside gVisor.
+    # Podman's default runtime. Actual gate execution stays inside gVisor, on its
+    # KVM platform: the NUC's /dev/kvm cut a seam-test run from 62.5 s to 49.9 s
+    # against the default systrap platform (2026-12-01 trial, same SHA and CPUs).
     key = "CI_GATE_BUILD_RUNTIME_FLAGS" if build else "CI_GATE_RUNTIME_FLAGS"
     default = (
         []
         if build
-        else ["--runtime", "/usr/local/bin/runsc", "--runtime-flag=ignore-cgroups"]
+        else [
+            "--runtime",
+            "/usr/local/bin/runsc",
+            "--runtime-flag=ignore-cgroups",
+            "--runtime-flag=platform=kvm",
+        ]
     )
     flags: list[str] = json.loads(os.environ.get(key, json.dumps(default)))
     return flags
@@ -803,6 +871,21 @@ def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None
     attempt.state = "success" if attempt.code == 0 else "failure"
 
 
+def running(job: Path, index: int, log: TextIO) -> None:
+    """Replace the queued pending status once the job holds a slot; a failure only loses that hint."""
+    try:
+        publish(job, "pending", f"Running on NUC (slot {index})")
+    except (RuntimeError, OSError) as error:
+        log.write(
+            (
+                str(error)
+                if isinstance(error, RuntimeError)
+                else "Running status publication failed"
+            )
+            + "\n"
+        )
+
+
 def finish(job: Path, result: dict[str, Any], description: str) -> int:
     """Publish the final status and save the result; 0 only for a published success."""
     try:
@@ -836,8 +919,10 @@ def execute(job: Path, metadata: dict[str, Any]) -> int:
     try:
         with (job / "log").open("a", buffering=1) as log:
             try:
-                with slot(), container_lifetime(podman, container, log):
-                    run_gate(attempt, podman, container, log)
+                with slot() as index, container_lifetime(podman, container, log):
+                    running(job, index, log)
+                    with slot_resources(index), deadline_alarm(run_timeout()):
+                        run_gate(attempt, podman, container, log)
             except (
                 OSError,
                 ValueError,
@@ -897,7 +982,22 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("state")
     command.add_argument("description")
     commands.add_parser("config-import").add_argument("file", type=Path)
+    command = commands.add_parser(
+        "hold", help="run a command (a trial gate, a benchmark) inside a gate slot"
+    )
+    command.add_argument("argv", nargs=argparse.REMAINDER)
     return parser
+
+
+def hold(argv: list[str]) -> int:
+    """Run argv while holding a gate slot pinned to its CPUs, so ad-hoc container work never competes with gates."""
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    if not argv:
+        raise RuntimeError("hold needs a command: ci_gate.py hold -- <command>")
+    with slot() as index, slot_resources(index):
+        print(f"Holding gate slot {index}", file=sys.stderr, flush=True)
+        return subprocess.call(argv)
 
 
 def show_logs(job: Path, tail: int | None) -> None:
@@ -940,6 +1040,8 @@ def main() -> int:
         return run(args.job)
     if args.command == "config-import":
         return config_import(args.file)
+    if args.command == "hold":
+        return hold(args.argv)
     if args.command == "fetch":
         fetch(args.job)
     elif args.command == "publish":

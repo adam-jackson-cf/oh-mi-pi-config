@@ -173,12 +173,12 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
         "--coverage-reporter=lcov",
         "--coverage-dir=/cov/bun-t2",
     ]
-    assert bun[5:7] == ["--timeout", "60000"]
-    assert bun[7] == "--preload"
-    assert bun[8].endswith("/bun-t2.preload.mjs")
-    assert bun[9:] == ["./tests/flow-seams.test.ts", "NODE_V8_COVERAGE=/cov/node"]
+    assert bun[5:8] == ["--timeout", "60000", "--parallel"]
+    assert bun[8] == "--preload"
+    assert bun[9].endswith("/bun-t2.preload.mjs")
+    assert bun[10:] == ["./tests/flow-seams.test.ts", "NODE_V8_COVERAGE=/cov/node"]
     [pytest_call] = pytest_runs(calls)
-    assert pytest_call[-11:] == [
+    assert pytest_call[-12:] == [
         "-p",
         "guardrails.commands.adapters.pytest.plugin",
         "--guardrails-guard=user-data",
@@ -186,6 +186,7 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
         "seam",
         "-n",
         "auto",
+        "--durations=25",
         "--cov",
         "--cov-append",
         "--cov-report=",
@@ -234,7 +235,10 @@ def test_commit_tier_runs_the_t2_seams_a_staged_path_reaches(
         "T2 pytest seams skipped: no staged path reaches them." not in output
     ) is pytest_t2
     assert (
-        any(call[-4:] == ["-m", "seam", "-n", "auto"] for call in pytest_runs(calls))
+        any(
+            call[-5:] == ["-m", "seam", "-n", "auto", "--durations=25"]
+            for call in pytest_runs(calls)
+        )
         is pytest_t2
     )
     assert (

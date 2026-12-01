@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, proveResult, structureResult, prBody } from "./agent-rails-guards-seams.test";
+import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, proveResult, structureResult, prBody } from "./agent-rails-seams.harness.ts";
 import { commitMessage, evidenceText, impactConfig, scopeState, sections } from "../agent/extensions/agent-rails/lib/judged-rails.ts";
 import { Approvals, clip, registryDecide } from "../agent/extensions/agent-rails/lib/judge.ts";
 import { storePath } from "../agent/extensions/agent-rails/lib/decision-store.ts";

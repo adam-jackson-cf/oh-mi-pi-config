@@ -114,13 +114,19 @@ def layout_error(repo: Path, path: str) -> str | None:
         return None
     if not (repo / file).is_file() and not (repo / file).is_symlink():
         return None
-    is_test = file.name.endswith(".test.ts") or (
+    # A *.harness.ts module holds helpers several bun test files share; it registers no
+    # tests, so importing it never makes another file's tests run again in that file.
+    is_test = file.name.endswith((".test.ts", ".harness.ts")) or (
         file.name.startswith("test_") and file.suffix == ".py"
     )
     if is_test and file.parent != Path("tests"):
         return f"{path}: move test files directly under tests/"
     if file.parts[0] == "tests" and file.suffix in {".ts", ".py"} and not is_test:
-        pattern = "*.test.ts" if file.suffix == ".ts" else "test_*.py"
+        pattern = (
+            "*.test.ts (shared helpers: *.harness.ts)"
+            if file.suffix == ".ts"
+            else "test_*.py"
+        )
         return f"{path}: rename test files to {pattern} and place directly under tests/"
     return None
 
