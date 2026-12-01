@@ -4,8 +4,7 @@ import ast
 from pathlib import Path
 from typing import Any
 
-from guardrails.checker.python_rules.settings import (
-    PythonSettings,
+from guardrails.commands.python_policy.settings import (
     finding,
     in_roots,
     inventory_finding,
@@ -14,36 +13,20 @@ from guardrails.checker.python_rules.settings import (
     python_files,
     read_source,
 )
-from guardrails.commands.python_policy.call_names import (
-    PROCESS_CALLS,
-    import_names,
-    qualified_name,
-)
 from guardrails.context.config import house_style
-from guardrails.foundation.findings import Finding, config_label
+from guardrails.foundation.findings import Finding
 from guardrails.foundation.inventory import InventoryError
 
 DEFAULT_MAX_LOOP_DEPTH = 2
-FILESYSTEM_METHODS = frozenset({"read_bytes", "read_text", "write_bytes", "write_text"})
-ENVIRONMENT_READS = frozenset({"os.getenv", "os.environ.get", "os.environ.copy"})
-SEAM_FIX = "inject the effect through a seam owned outside the analyzer-like roots"
 
 
 class ScalabilityVisitor(ast.NodeVisitor):
-    def __init__(
-        self, relpath: str, *, max_depth: int | None, analyzer_like: bool
-    ) -> None:
+    def __init__(self, relpath: str, *, max_depth: int | None) -> None:
         self.relpath = relpath
         self.max_depth = max_depth
-        self.analyzer_like = analyzer_like
         self.findings: list[Finding] = []
-        self.names: dict[str, str] = {}
         self._functions: list[str] = []
         self._depth = 0
-
-    def visit_Module(self, node: ast.Module) -> None:
-        self.names = import_names(node)
-        self.generic_visit(node)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._visit_callable(node, node.name)
@@ -79,40 +62,6 @@ class ScalabilityVisitor(ast.NodeVisitor):
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
         self._visit_comprehension(node.generators, (node.key, node.value))
-
-    def visit_Call(self, node: ast.Call) -> None:
-        if self.analyzer_like:
-            self._check_call(node)
-        self.generic_visit(node)
-
-    def visit_Subscript(self, node: ast.Subscript) -> None:
-        if self.analyzer_like and is_environ(node.value, self.names):
-            verb = "read" if isinstance(node.ctx, ast.Load) else "mutation"
-            self._seam("PYS252", node.lineno, f"direct os.environ {verb}")
-        self.generic_visit(node)
-
-    def _check_call(self, node: ast.Call) -> None:
-        name = qualified_name(node.func, self.names)
-        if name in {"open", "io.open"} or (
-            isinstance(node.func, ast.Attribute)
-            and node.func.attr in FILESYSTEM_METHODS
-        ):
-            self._seam("PYS251", node.lineno, "synchronous filesystem I/O")
-        if name in PROCESS_CALLS:
-            self._seam("PYS252", node.lineno, f"direct process call {name}")
-        if name in ENVIRONMENT_READS:
-            self._seam("PYS252", node.lineno, f"direct environment read {name}")
-
-    def _seam(self, rule: str, line: int, what: str) -> None:
-        self.findings.append(
-            finding(
-                rule,
-                self.relpath,
-                line,
-                f"{what} in analyzer-like code in {self._owner()}",
-                SEAM_FIX,
-            )
-        )
 
     def _owner(self) -> str:
         return self._functions[-1] if self._functions else "<module>"
@@ -176,27 +125,6 @@ class ScalabilityVisitor(ast.NodeVisitor):
             )
 
 
-def is_environ(node: ast.AST, names: dict[str, str]) -> bool:
-    return qualified_name(node, names) == "os.environ"
-
-
-def ownership_findings(repo: Path, options: PythonSettings) -> list[Finding]:
-    roots = options.paths("analyzer_like_roots")
-    if not roots or any(
-        (repo / marker).exists() for marker in options.paths("ownership_markers")
-    ):
-        return []
-    return [
-        finding(
-            "PYS253",
-            config_label("checkers"),
-            None,
-            f"analyzer-like roots {', '.join(roots)} have no existing ownership marker",
-            "add the owner file and list it in checkers.python.ownership_markers",
-        )
-    ]
-
-
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     selected = parse_paths("python-scalability", argv)
     options = load_settings(config)
@@ -206,8 +134,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
         return [inventory_finding("PYS000", error)]
     max_depth = options.number("", "max_loop_depth", DEFAULT_MAX_LOOP_DEPTH)
     loop_roots = options.scope("loop_roots")
-    analyzer_roots = options.paths("analyzer_like_roots")
-    found = ownership_findings(repo, options)
+    found: list[Finding] = []
     for relpath in files:
         if not in_roots(relpath, options.paths("maintained_roots")):
             continue
@@ -226,7 +153,6 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
         visitor = ScalabilityVisitor(
             relpath,
             max_depth=max_depth if in_roots(relpath, loop_roots) else None,
-            analyzer_like=in_roots(relpath, analyzer_roots),
         )
         visitor.visit(source.tree)
         found.extend(visitor.findings)

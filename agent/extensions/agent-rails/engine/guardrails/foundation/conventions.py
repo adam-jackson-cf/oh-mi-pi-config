@@ -162,6 +162,11 @@ def fixed_folder(path: str, name: str) -> bool:
     )
 
 
+def asset_ids() -> dict[str, list[str]]:
+    rules: dict[str, list[str]] = load_pack("tooling")["asset_ids"]
+    return rules
+
+
 def test_patterns(path: str) -> list[str]:
     patterns: list[str] = for_path(path)["test_patterns"]
     return patterns

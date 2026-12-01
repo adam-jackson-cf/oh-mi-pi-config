@@ -98,7 +98,7 @@ SUBCOMMANDS: dict[str, Subcommand] = {
     ),
     "python-quality": Subcommand(
         ("guardrails.commands.python_policy.quality",),
-        "PYQ structure and class-shape rules",
+        "PYQ class-shape, seam and contract rules",
         honours_exclusions=True,
     ),
     "python-fanout": Subcommand(

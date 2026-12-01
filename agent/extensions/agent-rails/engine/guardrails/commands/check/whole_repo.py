@@ -180,12 +180,8 @@ def staged_diff_findings(repo: Path, config: dict[str, Any]) -> list[Finding]:
     )
 
 
-def run_step(
-    repo: Path, config: dict[str, Any], step: str, full_scan: bool
-) -> list[Finding]:
+def run_step(repo: Path, config: dict[str, Any], step: str) -> list[Finding]:
     name, *argv = step.split()
-    if name == "python-quality" and not full_scan:
-        argv.extend(["--event", "staged"])
     try:
         modules = module_names(name, config)
     except ConfigValueError as error:
@@ -228,7 +224,7 @@ def base_findings(
             finding
             for step in CROSS_FILE_STEPS
             if step in steps
-            for finding in run_step(root, config, step, full_scan=False)
+            for finding in run_step(root, config, step)
         ]
     return {finding_key(f) for f in outside_exclusions(found, config)}
 
@@ -291,7 +287,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     if not findings:
         findings = missing_checkers(repo, config)
     for step in [] if findings else steps:
-        findings.extend(run_step(repo, config, step, full_scan))
+        findings.extend(run_step(repo, config, step))
     findings = outside_exclusions(findings, config)
     if not full_scan:
         findings = in_staged_diff(repo, config, findings, steps)

@@ -4,46 +4,31 @@ import ast
 from pathlib import Path
 from typing import Any
 
-from guardrails.checker.python_rules.path_names import (
-    skill_directory_findings,
-    structure_findings,
-)
-from guardrails.checker.python_rules.settings import (
-    PythonSettings,
-    finding,
-    in_roots,
-    inventory_finding,
-    is_excluded,
-    load_settings,
-    python_files,
-    python_source,
-    read_source,
-)
 from guardrails.commands.python_policy.call_names import (
     PROCESS_CALLS,
     import_names,
     qualified_name,
 )
-from guardrails.context import scope as event_scope
+from guardrails.commands.python_policy.settings import (
+    PythonSettings,
+    finding,
+    in_roots,
+    inventory_finding,
+    load_settings,
+    parse_paths,
+    python_files,
+    read_source,
+    setting_finding,
+)
 from guardrails.context.config import house_style
 from guardrails.foundation.findings import Finding
-from guardrails.foundation.inventory import (
-    InventoryError,
-    as_list,
-    matches_any,
-    path_prefixes,
-)
+from guardrails.foundation.inventory import InventoryError, as_list
 from guardrails.foundation.source.python import (
     DYNAMIC_IMPORT_CALLS,
     cpython_expression,
 )
 
-CLASS_LIMIT_DEFAULTS = {
-    "max_lines": 700,
-    "max_public_methods": None,
-    "max_init_args": 8,
-    "max_instance_attributes": 12,
-}
+CLASS_LIMIT_DEFAULTS = {"max_lines": 700, "max_instance_attributes": 12}
 CALLABLE_NAMES = {"typing.Callable", "collections.abc.Callable", "Callable"}
 ANY_NAMES = {"typing.Any", "Any"}
 TYPE_ALIAS = getattr(ast, "TypeAlias", ())
@@ -56,13 +41,6 @@ def class_limits(options: PythonSettings) -> dict[str, Any]:
     }
 
 
-def init_arg_count(method: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
-    args = [*method.args.posonlyargs, *method.args.args]
-    if args and args[0].arg == "self":
-        args = args[1:]
-    return len(args) + len(method.args.kwonlyargs)
-
-
 def self_attributes(class_node: ast.ClassDef) -> set[str]:
     return {
         node.attr
@@ -72,14 +50,6 @@ def self_attributes(class_node: ast.ClassDef) -> set[str]:
         and isinstance(node.value, ast.Name)
         and node.value.id == "self"
     }
-
-
-def methods(class_node: ast.ClassDef) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
-    return [
-        node
-        for node in class_node.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    ]
 
 
 def class_shape_findings(
@@ -95,14 +65,6 @@ def class_shape_findings(
             node.lineno,
         ),
         (
-            "PYQ201",
-            "max_public_methods",
-            sum(1 for method in methods(node) if not method.name.startswith("_")),
-            "public methods",
-            "split the interface into smaller collaborators",
-            node.lineno,
-        ),
-        (
             "PYQ203",
             "max_instance_attributes",
             len(self_attributes(node)),
@@ -111,16 +73,6 @@ def class_shape_findings(
             node.lineno,
         ),
     ]
-    for method in methods(node):
-        if method.name == "__init__":
-            measures.append((
-                "PYQ202",
-                "max_init_args",
-                init_arg_count(method),
-                "constructor parameters",
-                "pass a parameter object or split the class",
-                method.lineno,
-            ))
     return [
         finding(
             rule,
@@ -132,50 +84,6 @@ def class_shape_findings(
         for rule, key, count, label, fix, line in measures
         if limits[key] is not None and count > limits[key]
     ]
-
-
-def base_names(class_node: ast.ClassDef) -> set[str]:
-    names: set[str] = set()
-    for base in class_node.bases:
-        target = base.value if isinstance(base, ast.Subscript) else base
-        dotted = ast.unparse(target)
-        names.update({dotted, dotted.rsplit(".", 1)[-1]})
-    return names
-
-
-def analyzer_findings(
-    node: ast.ClassDef, relpath: str, options: PythonSettings
-) -> list[Finding]:
-    found: list[Finding] = []
-    bases = base_names(node)
-    approved = set(as_list(options.raw.get("analyzer_bases")))
-    if (
-        in_roots(relpath, options.paths("analyzer_roots"))
-        and node.name.endswith("Analyzer")
-        and not approved & bases
-    ):
-        found.append(
-            finding(
-                "PYQ210",
-                relpath,
-                node.lineno,
-                f"analyzer class '{node.name}' inherits no approved analyzer base",
-                "inherit a base listed in checkers.python.analyzer_bases",
-            )
-        )
-    defined = {method.name for method in methods(node)}
-    for base, entrypoint in options.mapping("analyzer_entrypoints").items():
-        if base in bases and entrypoint not in defined:
-            found.append(
-                finding(
-                    "PYQ211",
-                    relpath,
-                    node.lineno,
-                    f"project analyzer class '{node.name}' does not define {entrypoint}",
-                    f"implement {entrypoint} on the class",
-                )
-            )
-    return found
 
 
 def seam_findings(
@@ -376,43 +284,25 @@ def code_findings(repo: Path, relpath: str, options: PythonSettings) -> list[Fin
     for node in ast.walk(source.tree):
         if isinstance(node, ast.ClassDef):
             found.extend(class_shape_findings(node, relpath, limits))
-            found.extend(analyzer_findings(node, relpath, options))
     found.extend(seam_findings(source.tree, relpath, options))
     found.extend(contract_findings(source.tree, relpath, options))
     return found
 
 
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
+    selected = parse_paths("python-quality", argv)
     options = load_settings(config)
+    roots = options.paths("maintained_roots")
+    if not roots:
+        return [setting_finding("PYQ299", "maintained_roots", "is not configured")]
     try:
-        selected = event_scope.select(repo, argv)
-        content_paths = (
-            argv if argv and not any(raw.startswith("-") for raw in argv) else []
-        )
-        existing_segments = path_prefixes(selected.existing_paths or ())
-        files = [
-            path
-            for path in selected.inventory
-            if python_source(path) and not is_excluded(path, options)
-        ]
-        roots = options.paths("maintained_roots")
-        found: list[Finding] = []
-        with event_scope.checkout(repo, selected) as snapshot:
-            for relpath in files:
-                if not (snapshot / relpath).is_file():
-                    continue
-                if matches_any(relpath, selected.paths):
-                    found.extend(
-                        structure_findings(relpath, options, existing_segments)
-                    )
-            found.extend(
-                skill_directory_findings(
-                    snapshot, options, selected.paths, existing_segments
-                )
-            )
-        for relpath in python_files(repo, options, content_paths):
-            if in_roots(relpath, roots):
-                found.extend(code_findings(repo, relpath, options))
+        files = python_files(repo, options, selected)
     except InventoryError as error:
-        return [inventory_finding("PYQ100", error)]
+        return [inventory_finding("PYQ299", error)]
+    found = [
+        item
+        for relpath in files
+        if in_roots(relpath, roots)
+        for item in code_findings(repo, relpath, options)
+    ]
     return house_style.apply_exceptions(found, config)

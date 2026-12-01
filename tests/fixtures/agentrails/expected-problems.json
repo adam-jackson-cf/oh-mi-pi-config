@@ -80,6 +80,11 @@
   "ratchet-approvals-in-checkers.json": [
     "checkers.coverage_ratchet.approvals: is refused: record each entry in approvals as kind 'ratchet'"
   ],
+  "retired-python-rule-keys.json": [
+    "checkers.python.skill_roots: is refused: the harness retired PYQ105 and PYQ106, which alone read it; a repository that needs the check carries it in its own controls",
+    "checkers.python.class_limits.max_init_args: is refused: the harness retired PYQ202, which alone read it; a repository that needs the check carries it in its own controls",
+    "checkers.python.analyzer_like_roots: is refused: the harness retired PYS251, PYS252 and PYS253, which alone read it; a repository that needs the check carries it in its own controls"
+  ],
   "stale-house-style.json": [
     "houseStyle.version: is 99 but the installed house style is version 1; review the house-style changes and set the new version in .agentrails/config.json"
   ],
