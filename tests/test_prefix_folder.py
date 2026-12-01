@@ -454,15 +454,20 @@ class PrefixFolderCommandTests(unittest.TestCase):
             }
         ]
 
-    def test_go_has_no_candidates_because_the_rule_does_not_apply_to_it(self) -> None:
+    def test_go_and_shell_have_no_candidates_because_the_rule_does_not_apply(
+        self,
+    ) -> None:
         head_files = {
             "svc/order_store.go": "package svc\n\nfunc Save() {}\n",
             "svc/order_view.go": "package svc\n\nfunc Show() { Save() }\n",
+            "bin/order_store.sh": "save() { :; }\n",
+            "bin/order_view.sh": ". ./order_store.sh\nsave\n",
         }
         repo, _, head = self.repository({"head": head_files})
-        assert prefix_folder.cluster_candidates(repo, head, "go", {}) == []
-        with pytest.raises(ValueError, match="no definition for shell"):
-            prefix_folder.cluster_candidates(repo, head, "shell", {})
+        for language in ("go", "shell"):
+            assert prefix_folder.cluster_candidates(repo, head, language, {}) == []
+        with pytest.raises(ValueError, match="no definition for rust"):
+            prefix_folder.cluster_candidates(repo, head, "rust", {})
 
     def test_script_candidates_read_aliases_inherited_through_extends(self) -> None:
         head_files = {
