@@ -363,6 +363,7 @@
         "target_path_and_symbol_naming_patterns_required": true,
         "reject_nonmatching_names": true,
         "diagnostic_names_file_and_correct_name": true,
+        "asset_ids": "house-style asset_id casing for a folder holding a tooling-pack asset_ids folder_markers file (a skill folder, SKILL.md) and for a non-code file directly in a folder the tooling pack's asset_ids file_folders names (commands, workflows); code files keep their language pack's casing; language-neutral",
         "event_scope": "added and renamed paths only: edit uses worktree changes, commit uses staged changes, PR uses merge-base/head; content edits do not trigger naming; explicit CLI paths or no-path full scans remain available",
         "segment_scope": "only new path segments are checked, never unchanged legacy parent directories",
         "child_repeats_parent": {
