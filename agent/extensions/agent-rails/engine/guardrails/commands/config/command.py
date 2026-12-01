@@ -18,10 +18,12 @@ Each problem is a CONFIG.complete problem: a value missing, malformed or not own
   --section NAME --file PATH     one section value
   --list-rules                   the code-check rule ids gates.rules may switch off
   --list-questions               the judgment questions the judgments section may override
+  --needed-approvals PATH        the owner approvals a tests section file needs
 
 A check prints one JSON line {ok, kind, path, problems}; it exits 0 when ok and 1 otherwise.
 kind is ok, missing, invalid, unresolved or outside. A list prints one JSON line,
-{rules: [{id, summary}]} or {questions: [{key, mode, shadowable}]}, and exits 0.
+{rules: [{id, summary}]}, {questions: [{key, mode, shadowable}]} or
+{approvals: [{kind, target, detail}]}, and exits 0.
 """
 
 
@@ -41,6 +43,12 @@ def parser() -> argparse.ArgumentParser:
         "--list-questions",
         action="store_true",
         help="list the configurable judgment questions",
+    )
+    target.add_argument(
+        "--needed-approvals",
+        type=Path,
+        metavar="PATH",
+        help="list the owner approvals a tests section file needs",
     )
     root.add_argument("--slug", help="the lowercase GitHub owner/name of the origin")
     root.add_argument("--section", choices=validator.CHECKED_SECTIONS)
@@ -95,12 +103,30 @@ def checked(args: argparse.Namespace) -> dict[str, Any]:
         return outcome(error.kind, error.path, error.problems)
 
 
+def needed(path: Path) -> tuple[dict[str, Any], int]:
+    try:
+        tests = validator.read_config(path)
+    except ConfigError as error:
+        return outcome(error.kind, error.path, error.problems), 1
+    if not isinstance(tests, dict):
+        return outcome("invalid", path, ["tests: must be an object"]), 1
+    return {"approvals": validator.needed_approvals(tests)}, 0
+
+
 def main(argv: list[str]) -> int:
     root = parser()
     args = root.parse_args(argv)
-    listing = args.list_rules or args.list_questions
+    listing = (
+        args.list_rules or args.list_questions or args.needed_approvals is not None
+    )
     if listing and (args.slug is not None or args.section is not None):
-        root.error("--list-rules and --list-questions take no other option")
+        root.error(
+            "--list-rules, --list-questions and --needed-approvals take no other option"
+        )
+    if args.needed_approvals is not None:
+        result, code = needed(args.needed_approvals)
+        print(json.dumps(result))
+        return code
     if listing:
         print(json.dumps(listed_rules() if args.list_rules else listed_questions()))
         return 0

@@ -84,12 +84,31 @@ export function checkFile(pi: ExecApi, check: ConfigCheck, cwd: string, path: st
 
 /** Validates one section value alone. */
 export async function checkSection(pi: ExecApi, check: ConfigCheck, cwd: string, section: string, value: JsonValue): Promise<CheckOutcome> {
+	return withTempValue(section, value, path => checked(pi, check, cwd, ["--section", section, "--file", path]));
+}
+
+async function withTempValue<T>(name: string, value: JsonValue, use: (path: string) => Promise<T>): Promise<T> {
 	const dir = await mkdtemp(join(tmpdir(), "agentrails-section-"));
 	try {
-		const path = join(dir, `${section}.json`);
+		const path = join(dir, `${name}.json`);
 		await writeFile(path, JSON.stringify(value));
-		return await checked(pi, check, cwd, ["--section", section, "--file", path]);
+		return await use(path);
 	} finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+/** An owner approval a tests section needs, as the engine lists it: what is approved and its detail. */
+export type NeededApproval = { kind: Approval["kind"]; target: string; detail: string };
+const neededList = z.object({
+	approvals: z.array(z.object({ kind: z.enum(["budget", "ratchet", "skip", "exemption"]), target: z.string(), detail: z.string() })),
+});
+
+/** The budget and exemption approvals the engine says a tests section needs, approved or not. */
+export async function neededApprovals(pi: ExecApi, check: ConfigCheck, cwd: string, tests: EngineSection): Promise<NeededApproval[]> {
+	const ran = await withTempValue("tests", tests, path => runConfigCheck(pi, check, cwd, ["--needed-approvals", path]));
+	if ("failure" in ran) throw new Error(ran.failure);
+	const parsed = neededList.safeParse(JSON.parse(ran.line));
+	if (!parsed.success) throw new Error(`guardrails config-check --needed-approvals printed an unreadable list: ${ran.line}`);
+	return parsed.data.approvals;
 }
 
 /**

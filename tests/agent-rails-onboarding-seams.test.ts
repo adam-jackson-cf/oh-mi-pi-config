@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "bun:test";
-import { z } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionUISelectItem, HtmlFormData } from "@oh-my-pi/pi-coding-agent";
+import { parseHtmlForm, spansText } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
 import { engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
-import { QUESTIONS, onboardingInstruction, registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
+import { onboardingInstruction, registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
 import { configPathFor, resolveConfig, type AgentRailsConfig, type SkillScope } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 
 const ENGINE = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
@@ -15,26 +15,41 @@ const MINIMAL: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.di
 const SLUG = "example-owner/ledger";
 const TIMEOUT_MS = 120_000;
 
-const execFailure = z.object({ code: z.number().optional(), killed: z.boolean().optional() });
-const labelled = z.object({ label: z.string() });
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe", encoding: "utf8" });
+function git(cwd: string, ...args: string[]): string {
+	const result = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
+	if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} exited ${result.exitCode}: ${result.stderr.toString()}`);
+	return result.stdout.toString();
+}
 type ExecResult = { code: number; killed: boolean; stdout: string; stderr: string };
 
-function realExec(command: string, args: string[], options?: { cwd?: string; timeout?: number }): Promise<ExecResult> {
-	return new Promise(done => {
-		execFile(command, args, { cwd: options?.cwd, timeout: options?.timeout, encoding: "utf8" }, (error, stdout, stderr) => {
-			const failure = error === null ? { code: 0 } : execFailure.parse(error);
-			done({ code: failure.code ?? 1, killed: failure.killed ?? false, stdout, stderr });
-		});
-	});
+type PipedSpawn = { cwd?: string; timeout?: number; stdout: "pipe"; stderr: "pipe" };
+
+async function realExec(command: string, args: string[], options?: { cwd?: string; timeout?: number }): Promise<ExecResult> {
+	const spawnOptions: PipedSpawn = { stdout: "pipe", stderr: "pipe" };
+	if (options?.cwd) spawnOptions.cwd = options.cwd;
+	if (options?.timeout) spawnOptions.timeout = options.timeout;
+	const child = Bun.spawn([command, ...args], spawnOptions);
+	const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+	return { code, killed: child.signalCode !== null, stdout, stderr };
 }
 
-type Asked = { kind: "select" | "confirm" | "input"; title: string; options: string[] };
-/** The owner's answers by dialog title; a select with no rule takes the first option, a confirm says no, an input is blank. */
+/** The values a form submits untouched: preselected options, ticked boxes and prefilled text, as omp parses the HTML. */
+function presetOf(html: string): HtmlFormData {
+	return Object.fromEntries(parseHtmlForm(html).fields.flatMap(field => field.kind === "text"
+		? [[field.name, field.value]]
+		: field.options.filter(option => option.checked).map(option => [field.name, option.value])));
+}
+
+type Asked = { kind: "select" | "confirm" | "input" | "form"; title: string; options: string[] };
+/**
+ * The owner's answers by dialog title; a select with no rule takes the first option, a confirm says no, an input is blank.
+ * form gets each Q&A form's preset values (what the owner submits untouched) and its round, 0 first; undefined cancels.
+ */
 type Script = {
 	select?: (title: string, options: string[]) => string | undefined;
 	confirm?: (title: string) => boolean;
 	input?: (title: string) => string | undefined;
+	form?: (preset: HtmlFormData, round: number) => HtmlFormData | undefined;
 };
 type Tool = { name: string; execute: Function };
 type Command = { handler: Function; getArgumentCompletions?: Function | undefined };
@@ -57,6 +72,7 @@ function surface(script: Script = {}) {
 		writeFileSync(join(skills, skill, "references", "a.md"), "reference\n");
 	}
 	const asked: Asked[] = [];
+	const forms: string[] = [];
 	const notes: string[] = [];
 	const sent: string[] = [];
 	const ghCalls: string[][] = [];
@@ -81,19 +97,26 @@ function surface(script: Script = {}) {
 	};
 	registerOwnerSurface(pi, { check: { argv: CHECK }, engineDir: ENGINE, skillsDir: skills, session: () => session });
 	const ui = {
-		async select(title: string, options: (string | { label: string })[]) {
-			const labels = options.map(option => labelled.safeParse(option).success ? labelled.parse(option).label : String(option));
+		async select(title: string, options: ExtensionUISelectItem[]) {
+			const labels = options.map(option => option instanceof Object ? option.label : option);
 			asked.push({ kind: "select", title, options: labels });
 			return script.select ? script.select(title, labels) : labels[0];
 		},
 		async confirm(title: string) { asked.push({ kind: "confirm", title, options: [] }); return script.confirm?.(title) ?? false; },
 		async input(title: string) { asked.push({ kind: "input", title, options: [] }); return script.input?.(title) ?? ""; },
+		async formDialog(html: string) {
+			asked.push({ kind: "form", title: "form", options: parseHtmlForm(html).fields.map(field => field.name) });
+			forms.push(html);
+			const preset = presetOf(html);
+			const data = script.form ? script.form(preset, forms.length - 1) : preset;
+			return data && { data };
+		},
 		notify(message: string) { notes.push(message); },
 	};
 	const ctx = { cwd: root, hasUI: true, agent: { kind: "main", id: "main", name: "main", depth: 0 }, ui, sessionManager: { getSessionId: () => "s1" } };
 	const configFile = configPathFor(root);
 	return {
-		temp, root, skills, asked, notes, sent, ghCalls, session, ctx, tools, handlers, config: configFile,
+		temp, root, skills, asked, forms, notes, sent, ghCalls, session, ctx, tools, handlers, config: configFile,
 		failGh: () => { ghFails = true; },
 		run: async (args: string) => { await commands.get("agentrails")?.handler(args, ctx); return notes.at(-1) ?? ""; },
 		completions: (prefix: string) => commands.get("agentrails")?.getArgumentCompletions?.(prefix),
@@ -119,61 +142,60 @@ function open(script: Script = {}): Surface {
 afterEach(() => { for (const opened of surfaces.splice(0)) rmSync(opened.temp, { recursive: true, force: true }); });
 
 const { checkers, structure, houseStyle, tests } = MINIMAL;
-const budget = "$approve approval budget a1b2c3d4e5f60718 -- fast-tier budget 20 s approved";
 
-// The owner's answers for the onboarding Q&A this suite pins.
+// The owner's answers for the onboarding Q&A this suite pins: the first form changes autonomy, drops the path
+// check, asks for the rule, judgment and merge-policy dialogs and gives a malformed after-merge command; the
+// second fixes the command.
 function ownerAnswers(): Script {
-	let argvTries = 0;
-	let policies = 0;
 	let rulePicked = false;
 	const selects: [RegExp, string][] = [
-		[/^May agents merge/, "ask"], [/^Which runner/, "github-actions"], [/^judgments: structure-naming\/same_thing$/, "shadow"],
-		[/^judgments: extension-impact\/impact$/, "off"], [/^mergePolicies: merge method/, "rebase"],
+		[/^Judgment question structure-naming\/same_thing$/, "shadow"], [/^Judgment question extension-impact\/impact$/, "off"],
+		[/^New merge policy: merge method/, "rebase"],
 	];
 	return {
+		form: (preset, round) => {
+			if (round > 1) return undefined;
+			if (round > 0) return { ...preset, after_argv: '["make", "sync"]' };
+			const { gate_pathCheck: _off, ...rest } = preset;
+			return { ...rest, autonomy: "pr", review_rules: "yes", review_judgments: "yes", add_policy: "yes", after_argv: "make sync" };
+		},
 		select: (title, options) => {
-			if (title.startsWith("gates.rules")) {
+			if (title.startsWith("Code-check rules")) {
 				const pick = rulePicked ? "done" : "CODE.no-comments: on";
 				rulePicked = true;
 				return pick;
 			}
 			return selects.find(([pattern]) => pattern.test(title))?.[1] ?? options[0];
 		},
-		confirm: title => {
-			if (title.startsWith("mergePolicies: add")) return policies++ === 0;
-			return !title.startsWith("Run the path check");
-		},
+		confirm: title => !title.startsWith("Add another merge policy"),
 		input: title => {
-			if (title.startsWith("mergePolicies: base")) return "main";
-			if (title.startsWith("mergePolicies: head")) return "agent/";
-			if (title.startsWith("The after-merge command")) return argvTries++ === 0 ? "make sync" : '["make", "sync"]';
-			return title.startsWith("Only merges touching") ? "none" : "";
+			if (title.startsWith("New merge policy: base")) return "main";
+			return title.startsWith("New merge policy: head") ? "agent/" : "";
 		},
 	};
 }
 
-describe("the onboarding Q&A", () => {
-	test("asks the fixed questions in order; neither ask_first, dependency impact nor gates.audit is offered", () => {
-		assert.deepEqual(QUESTIONS.map(question => `${question.id}:${question.kind}`), [
-			"autonomy.branch:select", "autonomy.pr:select", "autonomy.merge:select", "ci.enabled:confirm", "ci.runner:select",
-			"ci.requiredContext:input", "gates.commitChecks:confirm", "gates.pathCheck:confirm", "gates.prove:confirm",
-			"gates.structureReview:confirm", "gates.rules:loop", "judgments:loop", "mergePolicies:loop", "afterMerge:confirm",
-			"afterMerge.argv:argv-json", "afterMerge.paths:input",
-		]);
-		assert.ok(QUESTIONS.every(question => !/audit|ask_first|dependency-severity\/impact/.test(question.section)));
-	});
+/** Records every setup section for an onboarding the owner started, as the setup skills would. */
+async function recordAll(s: Surface): Promise<void> {
+	s.session.reads.add("skill://setup-repo-proofs").add("skill://test-guidance");
+	for (const [section, value] of Object.entries({ commands: { commit: ["make", "gate"] }, checkers, structure, houseStyle, tests })) {
+		const recorded = await s.record(section, value);
+		assert.equal(recorded.code, undefined, recorded.text);
+	}
+}
 
+describe("the onboarding Q&A", () => {
 	test("the onboarding instruction maps each skill's outputs to its sections", () => {
 		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
 		for (const fragment of [
 			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "/agentrails onboard again",
+			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "end your turn: the owner's Q&A form opens then", "budget and exemption approvals",
 		]) assert.ok(text.includes(fragment), fragment);
 	});
 });
 
 describe("/agentrails onboard", () => {
-	test("runs the setup skills into a draft, then the Q&A, and writes a valid excluded config", async () => {
+	test("runs the setup skills into a draft, then one preset form with the approvals, and writes a valid excluded config", async () => {
 		const s = open(ownerAnswers());
 		mkdirSync(join(s.root, ".githooks"));
 		assert.deepEqual(s.completions("co").map((item: { value: string }) => item.value), ["configure"]);
@@ -195,15 +217,27 @@ describe("/agentrails onboard", () => {
 		}
 		assert.match((await s.record("tests", tests)).text, /read skill:\/\/test-guidance/);
 		s.session.reads.add("skill://test-guidance");
-		assert.match((await s.record("tests", tests, { kind: "paths", paths: ["tests"] })).text, /every setup section is recorded/);
-		assert.equal(existsSync(s.config), false, "the draft never writes the config");
+		assert.match((await s.record("tests", tests, { kind: "paths", paths: ["tests"] })).text, /every setup section is recorded. End your turn/);
+		assert.deepEqual([existsSync(s.config), s.forms.length], [false, 0], "the draft never writes the config, and the form waits for the agent's turn to end");
 
-		await s.emit("input", { text: budget, source: "interactive" });
-		await s.emit("before_agent_start", { reason: "prompt", prompt: budget });
-		assert.match(s.notes.at(-1) ?? "", /approved approval budget a1b2c3d4e5f60718/);
-
-		await s.run("onboard");
+		await s.emit("agent_end", {});
 		assert.match(s.notes.at(-1) ?? "", /example-owner\/ledger is onboarded .* core.hooksPath is .githooks\./);
+		const [first = "", second = ""] = s.forms;
+		const parsed = parseHtmlForm(first);
+		assert.deepEqual(presetOf(first), {
+			autonomy: "full", ci_runner: "github-actions", ci_context: "gate",
+			gate_commitChecks: "yes", gate_pathCheck: "yes", gate_prove: "yes", gate_structureReview: "yes",
+			after_argv: "", after_paths: "", approve_0: "yes",
+		}, "every answer is preset: full autonomy, the CI context seen on main, every gate on and the budget approval ticked");
+		assert.ok(parsed.fields.every(field => field.kind !== "choice" || !field.other), "no free-text Other answer");
+		const long = parsed.fields.flatMap(field => field.kind === "choice" ? field.options.map(option => spansText(option.label)) : []).filter(label => label.length > 20);
+		assert.deepEqual(long, [], "every option fits the dialog's 20-character folded pill");
+		const explained = parsed.sections.filter(section => section.fieldset && spansText(section.title) !== "Approvals");
+		assert.ok(explained.length >= 6 && explained.every(section => section.blocks.some(block => block.kind === "text" && spansText(block.spans).includes("Example"))),
+			"each question explains itself with an example");
+		assert.match(first, /<strong>Approve 1<\/strong>: budget <code>a1b2c3d4e5f60718<\/code>: fast-tier budget on darwin-arm64, python 3.12: 20 s wall, 0.5 s per test/);
+		assert.match(second, /Fix these, then submit again:.*After-merge command: write a JSON array/s);
+		assert.equal(presetOf(second)["autonomy"], "pr", "a re-shown form keeps what the owner submitted");
 		const config = s.read();
 		assert.deepEqual({ autonomy: config.autonomy, ci: config.ci, gates: config.gates, judgments: config.judgments, mergePolicies: config.mergePolicies, afterMerge: config.afterMerge }, {
 			autonomy: { branch: "allowed", pr: "allowed", merge: "ask" },
@@ -223,14 +257,33 @@ describe("/agentrails onboard", () => {
 		assert.equal(existsSync(s.draft()), false, "onboarding deletes the draft");
 		assert.equal(s.session.onboarding.has(s.root), false);
 		assert.equal(git(s.root, "config", "--get", "core.hooksPath").trim(), ".githooks");
-		const titles = s.asked.map(entry => entry.title);
-		assert.ok(titles.some(title => title.includes("blank keeps gate")), "the required context is prefilled from the default branch's checks");
-		assert.ok(titles.some(title => title.includes("afterMerge.argv must be a JSON array")), "a malformed argv is asked again");
-		assert.ok(!titles.some(title => /ask_first|dependency-severity\/impact|audit/.test(title)), titles.join("\n"));
+		const offered = s.asked.flatMap(entry => [entry.title, ...(entry.kind === "form" ? entry.options : [])]);
+		assert.ok(!offered.some(text => /ask_first|dependency-severity\/impact|audit/.test(text)), offered.join("\n"));
 		assert.deepEqual(s.ghCalls.filter(args => args[1] !== "user").map(args => args[1]), [
 			`repos/${SLUG}/commits/main/check-runs`, `repos/${SLUG}/commits/main/status`,
 		]);
 		assert.match(await s.run("onboard"), /already onboarded .* run \/agentrails configure/);
+	}, TIMEOUT_MS);
+
+	test("a config the engine refuses shows the form again with its problems and the answers kept; nothing is written until it passes", async () => {
+		const runners: string[] = [];
+		const s = open({ form: (preset, round) => {
+			runners.push(String(preset["ci_runner"]));
+			return round === 0 ? { ...preset, ci_runner: "ci-gate", autonomy: "ask" } : { ...preset, ci_runner: "github-actions" };
+		} });
+		// A proof-free dependabot/ policy would also cover a branch an agent names dependabot/…, so none is proposed.
+		mkdirSync(join(s.root, ".github"));
+		writeFileSync(join(s.root, ".github", "dependabot.yml"), "version: 2\n");
+		await s.run("onboard");
+		await recordAll(s);
+		await s.run("configure");
+		assert.doesNotMatch(s.forms[0] ?? "", /policy_0/);
+		assert.match(s.forms[1] ?? "", /commands\.ci: is missing: the ci-gate runner runs it/);
+		assert.deepEqual(runners, ["github-actions", "ci-gate"], "the second form keeps the refused answers");
+		const config = s.read();
+		assert.deepEqual([config.autonomy, config.ci, config.mergePolicies], [
+			{ branch: "ask", pr: "ask", merge: "ask" }, { enabled: true, runner: "github-actions", requiredContext: "gate" }, [],
+		]);
 	}, TIMEOUT_MS);
 
 	test("refuses outside an interactive session and outside a GitHub repository", async () => {
@@ -247,54 +300,81 @@ describe("/agentrails onboard", () => {
 		assert.match(await s.run("bogus"), /usage: \/agentrails <onboard\|configure\|export\|import\|status>/);
 	}, TIMEOUT_MS);
 
-	test("a cancelled Q&A writes nothing and keeps the draft", async () => {
-		const s = open({ select: () => undefined });
+	test("a cancelled Q&A writes nothing, keeps the draft and opens again only through /agentrails configure", async () => {
+		const s = open({ form: () => undefined });
 		await s.run("onboard");
-		s.session.reads.add("skill://setup-repo-proofs").add("skill://test-guidance");
-		for (const [section, value] of Object.entries({ commands: MINIMAL.commands, checkers, structure, houseStyle, tests })) await s.record(section, value);
-		assert.equal(await s.run("onboard"), "Agent rails: onboarding Q&A cancelled; nothing was written.");
+		await recordAll(s);
+		await s.emit("agent_end", {});
+		assert.equal(s.notes.at(-1), "Agent rails: onboarding Q&A cancelled; nothing was written. Run /agentrails configure to answer it.");
+		await s.emit("agent_end", {});
+		assert.equal(s.forms.length, 1, "a later turn's end does not reopen a cancelled form");
+		assert.equal(await s.run("onboard"), "Agent rails: every setup section is recorded; run /agentrails configure to answer the Q&A.");
+		assert.equal(s.sent.length, 1, "onboard runs the setup skills only while a section is missing");
+		await s.run("configure");
+		assert.equal(s.forms.length, 2);
 		assert.equal(existsSync(s.config), false);
 		assert.ok(existsSync(s.draft()));
 		assert.match(await s.run("status"), /config missing at .*\nonboarding in this session: in progress\ndraft: .*sections: commands, checkers, structure, houseStyle, tests; missing: nothing/);
+	}, TIMEOUT_MS);
+
+	test("a subagent's turn end or a session without UI opens no form", async () => {
+		const s = open();
+		await s.run("onboard");
+		await recordAll(s);
+		await s.emit("agent_end", {}, { ...s.ctx, agent: { kind: "task", id: "t1", name: "task", depth: 1 } });
+		await s.emit("agent_end", {}, { ...s.ctx, hasUI: false });
+		assert.equal(s.forms.length, 0);
+	}, TIMEOUT_MS);
+
+	test("a host that cannot draw forms is told so before any question", async () => {
+		const s = open();
+		await s.run("onboard");
+		await recordAll(s);
+		Reflect.deleteProperty(s.ctx.ui, "formDialog");
+		assert.match(await s.run("configure"), /not written: this omp host cannot show forms/);
+		assert.equal(s.asked.length, 0);
+		assert.equal(existsSync(s.config), false);
 	}, TIMEOUT_MS);
 });
 
 describe("/agentrails configure", () => {
 	test("rewrites only the Q&A sections, prefilled from the config", async () => {
-		const s = open({
-			select: (title, options) => title.startsWith("May agents merge") ? "allowed" : title.startsWith("gates.rules") ? "done" : options[0],
-			confirm: title => /^(?:Run|Do merges that need proof|mergePolicies: keep)/.test(title),
-		});
+		const s = open({ form: preset => ({ ...preset, autonomy: "full", ci_runner: "none" }) });
 		const before: AgentRailsConfig = { ...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "", method: "merge", proof: false }], judgments: { "extension-impact/impact": { enabled: false } } };
 		s.place(before);
 		await s.run("configure");
 		assert.match(s.notes.at(-1) ?? "", /example-owner\/ledger config updated/);
+		const preset = presetOf(s.forms[0] ?? "");
+		assert.deepEqual(["autonomy", "ci_runner", "ci_context", "policy_0"].map(name => preset[name]), ["pr", "github-actions", "gate", "yes"], "the form starts from the config");
+		assert.equal(preset["approve_0"], undefined, "an approved budget is not asked again");
 		const after = s.read();
 		const { autonomy, ci, gates, judgments, mergePolicies, afterMerge, ...rest } = after;
 		const { autonomy: _a, ci: _c, gates: _g, judgments: _j, mergePolicies: _m, ...kept } = before;
 		assert.deepEqual(rest, kept, "every section outside the Q&A is untouched");
 		assert.deepEqual(autonomy, { branch: "allowed", pr: "allowed", merge: "allowed" });
 		assert.deepEqual(ci, { enabled: false });
-		assert.deepEqual(gates, { ...MINIMAL.gates, rules: {} });
-		assert.deepEqual(judgments, {}, "the judgment selects start on the config's override and the owner chose follow global");
+		assert.deepEqual(gates, MINIMAL.gates);
+		assert.deepEqual(judgments, before.judgments, "unreviewed judgment overrides are kept");
 		assert.deepEqual(mergePolicies, before.mergePolicies);
 		assert.equal(afterMerge, undefined);
-		const prefilled = s.asked.find(entry => entry.title === "judgments: extension-impact/impact");
-		assert.deepEqual(prefilled?.options, ["follow global (shadow)", "off"]);
-		assert.ok(s.asked.some(entry => entry.title === "gates.commitChecks" || entry.title.startsWith("Run commands.commit")));
 	}, TIMEOUT_MS);
 
 	test("brings a config refused only for an older questionnaire version up to date; refuses other invalid configs", async () => {
-		const s = open({ select: (title, options) => title.startsWith("gates.rules") ? "done" : options[0], confirm: title => !title.startsWith("mergePolicies: add"), input: title => title.startsWith("The after") ? '["true"]' : "" });
+		const s = open();
 		s.place({ ...MINIMAL, onboarding: { ...MINIMAL.onboarding, questionnaireVersion: 0 + 2 } });
 		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "invalid");
 		await s.run("configure");
 		assert.equal(s.read().onboarding.questionnaireVersion, 1);
 		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
 		s.place({ ...MINIMAL, commands: { commit: [] } });
-		assert.match(await s.run("configure"), /has an invalid config: commands.commit/);
+		assert.match(await s.run("configure"), /has an invalid config \(commands.commit.*\); run \/agentrails onboard first\.$/);
 		rmSync(s.config);
-		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard/);
+		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard first\.$/);
+		await s.run("onboard");
+		s.session.reads.add("skill://setup-repo-proofs");
+		await s.record("commands", { commit: ["make", "gate"] });
+		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard first\. The onboarding draft still lacks checkers, structure, houseStyle, tests, the test-guidance stamp\./);
+		assert.equal(s.forms.length, 1, "configure opens no form before every setup section is recorded");
 	}, TIMEOUT_MS);
 });
 

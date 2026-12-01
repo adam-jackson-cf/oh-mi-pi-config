@@ -412,6 +412,44 @@ class Command(unittest.TestCase):
             "shadowable": True,
         } in result["questions"]
 
+    def test_needed_approvals_lists_a_budget_per_machine_and_an_exemption_per_none_field(
+        self,
+    ) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "tests.json"
+        tests = json.loads((FIXTURES / "valid/minimal.json").read_text())["tests"]
+        path.write_text(json.dumps({**tests, "verification_surface": {"none": True}}))
+        assert run_cli("--needed-approvals", str(path)) == (
+            0,
+            {
+                "approvals": [
+                    {
+                        "kind": "budget",
+                        "target": "a1b2c3d4e5f60718",
+                        "detail": "fast-tier budget on darwin-arm64, python 3.12: 20 s wall, 0.5 s per test",
+                    },
+                    {
+                        "kind": "exemption",
+                        "target": "verification_surface",
+                        "detail": "tests.verification_surface is {none: true}",
+                    },
+                ]
+            },
+        )
+        budget = tests["fast_tier_budget"]
+        twice = {**budget, "machines": budget["machines"] * 2}
+        path.write_text(json.dumps({**tests, "fast_tier_budget": twice}))
+        code, result = run_cli("--needed-approvals", str(path))
+        assert (code, [entry["target"] for entry in result["approvals"]]) == (
+            0,
+            ["a1b2c3d4e5f60718"],
+        ), "one approval covers repeated records of one machine"
+        code, result = run_cli(
+            "--needed-approvals", str(Path(temp.name) / "absent.json")
+        )
+        assert (code, result["kind"]) == (1, "missing")
+
     def test_misused_options_are_usage_errors(self) -> None:
         cases: tuple[list[str], ...] = (
             ["--repo", ".", "--slug", "a/b"],
@@ -421,6 +459,7 @@ class Command(unittest.TestCase):
             ["--list-rules", "--slug", "a/b"],
             ["--list-questions", "--section", "tests"],
             ["--list-rules", "--list-questions"],
+            ["--needed-approvals", "x.json", "--section", "tests"],
             [],
         )
         for args in cases:

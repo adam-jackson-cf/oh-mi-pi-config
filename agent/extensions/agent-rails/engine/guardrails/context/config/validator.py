@@ -721,14 +721,48 @@ SECTION_VALIDATORS: dict[str, Validator] = {
 }
 
 
-def _machine_ids(tests: Mapping[str, Any]) -> list[str]:
+def _machines(tests: Mapping[str, Any]) -> list[dict[str, Any]]:
     budget = tests.get("fast_tier_budget")
     machines = budget.get("machines") if isinstance(budget, dict) else None
     return [
-        machine["id"]
+        machine
         for machine in (machines if isinstance(machines, list) else [])
         if isinstance(machine, dict) and isinstance(machine.get("id"), str)
     ]
+
+
+def _machine_ids(tests: Mapping[str, Any]) -> list[str]:
+    return [machine["id"] for machine in _machines(tests)]
+
+
+def needed_approvals(tests: Mapping[str, Any]) -> list[dict[str, str]]:
+    # One approval covers every machine record with the same ID, and approvals refuse a repeated target.
+    machines: dict[str, Mapping[str, Any]] = {}
+    for machine in _machines(tests):
+        machines.setdefault(machine["id"], machine)
+    budgets = [
+        {
+            "kind": "budget",
+            "target": machine_id,
+            "detail": (
+                f"fast-tier budget on {machine.get('platform')}, {machine.get('runtime')}: "
+                f"{machine.get('wall_limit_s')} s wall, "
+                f"{machine.get('per_test_limit_s')} s per test"
+            ),
+        }
+        for machine_id, machine in machines.items()
+    ]
+    exempt = section_schema.exempt_fields(tests)
+    exemptions = [
+        {
+            "kind": "exemption",
+            "target": target,
+            "detail": f"tests.{target} is {{none: true}}",
+        }
+        for target in section_schema.EXEMPTION_TARGETS
+        if target in exempt
+    ]
+    return budgets + exemptions
 
 
 def _approved(config: Mapping[str, Any], kind: str) -> list[tuple[int, str]]:

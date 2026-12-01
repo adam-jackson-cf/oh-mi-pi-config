@@ -6,7 +6,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s [--repo PATH]\n' "$0"
-  printf '  Installs the pinned model into the omp agent dir; with --repo, builds that repository'"'"'s index.\n'
+  printf '  Installs the pinned model into the omp agent dir; with --repo, builds the index of that repository.\n'
 }
 
 engine="$(cd "$(dirname "${BASH_SOURCE[0]}")/../engine" && pwd)"
