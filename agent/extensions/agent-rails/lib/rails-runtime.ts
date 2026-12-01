@@ -1,7 +1,7 @@
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext, type ToolCallEvent, type ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 import { RailError, refuse, type Refusal } from "./rails-ledger.ts";
 
@@ -308,6 +308,101 @@ function substitutionAt(command: string, index: number): Substitution {
 	return { script: backtick ? script.replace(/\\([$`\\])/g, "$1") : script, end };
 }
 
+type HeredocOpening = { delimiter: string; strip: boolean; quoted: boolean; index: number };
+type ShellSource = { text: string; heredocs: string[] };
+const HEREDOC_MARK = /^<<-?\0h(\d+)\0$/;
+const COMMENT_START = /[\s;&|()]/;
+const QUOTE_CLOSERS = new Map([["'", "'"], ['"', '"'], ["`", "`"], ["$(", ")"]]);
+
+function heredocOpening(command: string, start: number, index: number) {
+	let at = start + 2;
+	const strip = command[at] === "-";
+	if (strip) at++;
+	while (command[at] === " " || command[at] === "\t") at++;
+	const word = /^[^\s;&|()<>]+/.exec(command.slice(at))?.[0] ?? "";
+	const delimiter = word.replace(/["'\\]/g, "");
+	if (!delimiter) return undefined;
+	const opening: HeredocOpening = { delimiter, strip, quoted: delimiter !== word, index };
+	return { opening, end: at + word.length };
+}
+
+function heredocBody(command: string, start: number, opening: HeredocOpening) {
+	for (let line = start; line < command.length;) {
+		const next = command.indexOf("\n", line);
+		const lineEnd = next < 0 ? command.length : next;
+		const text = command.slice(line, lineEnd);
+		if ((opening.strip ? text.replace(/^\t+/, "") : text) === opening.delimiter) return { body: command.slice(start, line), end: lineEnd };
+		line = lineEnd + 1;
+	}
+	return { body: command.slice(start), end: command.length };
+}
+
+class ShellSourceScan {
+	readonly command: string;
+	readonly heredocs: string[] = [];
+	pending: HeredocOpening[] = [];
+	text = "";
+
+	constructor(command: string) {
+		this.command = command;
+	}
+
+	read(): ShellSource {
+		for (let index = 0; index < this.command.length; index++) index = this.step(index);
+		return { text: this.text, heredocs: this.heredocs };
+	}
+
+	step(index: number): number {
+		const char = this.command[index] ?? "";
+		if (char === "\\") return this.copy(index, 2);
+		const quoted = this.quotedLength(index);
+		if (quoted) return this.copy(index, quoted);
+		if (char === "#" && COMMENT_START.test(this.command[index - 1] ?? " ")) return this.comment(index);
+		if (this.command.startsWith("<<", index)) return this.heredoc(index);
+		if (char === "\n" && this.pending.length) return this.bodies(index);
+		return this.copy(index, 1);
+	}
+
+	quotedLength(index: number): number | undefined {
+		const opener = this.command.startsWith("$(", index) ? "$(" : this.command[index] ?? "";
+		const closer = QUOTE_CLOSERS.get(opener);
+		return closer === undefined ? undefined : closingIndex(this.command, index + opener.length, closer) - index + 1;
+	}
+
+	copy(index: number, length: number): number {
+		this.text += this.command.slice(index, index + length);
+		return index + length - 1;
+	}
+
+	comment(index: number): number {
+		const next = this.command.indexOf("\n", index);
+		return (next < 0 ? this.command.length : next) - 1;
+	}
+
+	heredoc(index: number): number {
+		if (this.command[index + 2] === "<") return this.copy(index, 3);
+		const found = heredocOpening(this.command, index, this.heredocs.length);
+		if (!found) return this.copy(index, 2);
+		this.heredocs.push("");
+		this.pending.push(found.opening);
+		this.text += `<<${found.opening.strip ? "-" : ""}\0h${found.opening.index}\0`;
+		return found.end - 1;
+	}
+
+	bodies(index: number): number {
+		this.text += "\n";
+		let at = index + 1;
+		for (const opening of this.pending) {
+			const { body, end } = heredocBody(this.command, at, opening);
+			this.heredocs[opening.index] = body;
+			if (!opening.quoted && /\$\(|`/.test(body)) this.text += `: "${body.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"\n`;
+			at = end + 1;
+		}
+		this.pending = [];
+		return at - 1;
+	}
+}
+
 function maskSubstitutions(command: string): MaskedCommand {
 	const substitutions: string[] = [];
 	let shell = "";
@@ -347,6 +442,49 @@ async function interpreterScript(target: string | undefined, cwd: string | undef
 	const found = await stat(path).catch(() => null);
 	if (!found?.isFile()) return undefined;
 	return found.size <= SCRIPT_BYTES ? readFile(path, "utf8") : "git";
+}
+
+const CI_RUNNER = resolve(import.meta.dir, "../../../../scripts/ci_runner.py");
+const CI_RUNNER_VERBS = ["submit", "wait", "status", "logs"];
+async function ciRunnerCall(path: string, args: string[]): Promise<boolean> {
+	if (!CI_RUNNER_VERBS.includes(args[0] ?? "")) return false;
+	const [script, runner] = await Promise.all([realpath(path), realpath(CI_RUNNER)].map(found => found.catch(() => undefined)));
+	return script !== undefined && script === runner;
+}
+
+type PythonTarget = { kind: "inline" | "script" | "module" | "stdin"; name: string; args: string[] };
+type PythonOption = { next: number; target?: PythonTarget | undefined };
+const PYTHON_VALUED_FLAGS = "cmWX";
+const PYTHON_CODE_FLAGS = new Map<string, PythonTarget["kind"]>([["c", "inline"], ["m", "module"]]);
+function pythonTarget(words: string[]): PythonTarget {
+	for (let index = 0; index < words.length; index++) {
+		const word = words[index] ?? "";
+		if (word === "-" || !word.startsWith("-")) return { kind: word === "-" ? "stdin" : "script", name: word, args: words.slice(index + 1) };
+		const option = pythonOption(words, index);
+		if (option.target) return option.target;
+		index = option.next;
+	}
+	return { kind: "stdin", name: "", args: [] };
+}
+
+function pythonOption(words: string[], index: number): PythonOption {
+	const word = words[index] ?? "";
+	if (word.startsWith("--")) return { next: word === "--check-hash-based-pycs" ? index + 1 : index };
+	const at = word.slice(1).split("").findIndex(flag => PYTHON_VALUED_FLAGS.includes(flag)) + 1;
+	if (at === 0) return { next: index };
+	const attached = word.slice(at + 1);
+	const next = attached ? index : index + 1;
+	const kind = PYTHON_CODE_FLAGS.get(word[at] ?? "");
+	return { next, target: kind && { kind, name: attached || (words[next] ?? ""), args: words.slice(next + 1) } };
+}
+
+async function moduleFile(name: string, cwd: string | undefined): Promise<string | undefined> {
+	if (!cwd || !/^[\w.]+$/.test(name)) return undefined;
+	const base = resolve(cwd, ...name.split("."));
+	for (const candidate of [`${base}.py`, join(base, "__main__.py")]) {
+		if ((await stat(candidate).catch(() => null))?.isFile()) return candidate;
+	}
+	return undefined;
 }
 
 function skipHeader(tokens: string[], start: number): number {
@@ -446,9 +584,14 @@ class ShellScan {
 	segmentCwd: string | undefined;
 	piped = false;
 	words: string[] = [];
+	redirects: string[] = [];
+	redirectTarget = false;
 
-	constructor(substitutions: string[], scan: ScanState, depth: number, cwd: string | undefined, inline: boolean) {
-		this.substitutions = substitutions;
+	readonly heredocs: string[];
+
+	constructor(source: { substitutions: string[]; heredocs: string[] }, scan: ScanState, depth: number, cwd: string | undefined, inline: boolean) {
+		this.substitutions = source.substitutions;
+		this.heredocs = source.heredocs;
 		this.scan = scan;
 		this.depth = depth;
 		this.cwd = cwd;
@@ -505,15 +648,19 @@ class ShellScan {
 
 	async token(token: string): Promise<void> {
 		for (const match of token.matchAll(SUBSTITUTION_MARK)) await this.nested(this.substitutions[Number(match[1])] ?? "");
-		if (!SEPARATOR_TOKEN.test(token)) {
-			this.words.push(unquote(token.replace(SUBSTITUTION_MARK, (_match, index: string) => `$(${this.substitutions[Number(index)] ?? ""})`)));
-			return;
-		}
+		if (!SEPARATOR_TOKEN.test(token)) { this.addWord(token); return; }
 		await this.flush();
 		this.pipeline(token);
 		if (token === "(") this.subshells.push(this.cwd);
 		if (token === ")") this.cwd = this.subshells.pop();
 		if (token === "(" || token === ")") this.segmentCwd = this.cwd;
+	}
+
+	addWord(token: string): void {
+		const word = unquote(token.replace(SUBSTITUTION_MARK, (_match, index: string) => `$(${this.substitutions[Number(index)] ?? ""})`));
+		const redirection = this.redirectTarget ? undefined : REDIRECTION.exec(token);
+		(this.redirectTarget || redirection ? this.redirects : this.words).push(word);
+		this.redirectTarget = redirection?.[1] === "";
 	}
 
 	pipeline(token: string): void {
@@ -536,6 +683,10 @@ class ShellScan {
 	}
 
 	async flush(): Promise<void> {
+		try { await this.flushCommand(); } finally { this.redirects = []; this.redirectTarget = false; }
+	}
+
+	async flushCommand(): Promise<void> {
 		while (this.nextCommand()) {
 			const launcher = basename(this.words[0] ?? "");
 			const tool = TOOL_LAUNCHERS.get(launcher);
@@ -563,6 +714,7 @@ class ShellScan {
 			throw new RailError("shell-unparseable", `${launcher} exec/x requires -- before the wrapped command; cannot parse safely`);
 		}
 		await this.skipToolOptions(launcher, tool, separatesWrappedCommand(launcher, tool, this.words));
+		if (launcher === "uv" && (this.words[0] ?? "").endsWith(".py")) this.words.unshift("python");
 		if (!isGitWord(this.words[0] ?? "") && this.words.some(isGitWord)) {
 			throw new RailError("shell-unparseable", `${launcher} wrapped command could not be parsed safely; put git first after options or use --`);
 		}
@@ -671,14 +823,43 @@ class ShellScan {
 			if (this.words.some(mentionsGit)) throw unseen(`inline ${executable} code`);
 			return;
 		}
-		if (/^(?:python|pypy)/.test(executable) && this.words.includes("-m")) return;
-		const target = this.words.find(item => !item.startsWith("-") && !item.startsWith("<"));
-		if (target === undefined) {
-			if (mentionsProcess(this.scan.source)) throw unseen(`${executable} reading stdin`);
-			return;
-		}
+		if (/^(?:python|pypy)/.test(executable)) { await this.python(executable); return; }
+		const target = this.words.find(item => !item.startsWith("-"));
+		if (this.readsStdin(executable, target)) return;
 		const text = await interpreterScript(target, this.cwd);
 		if (text !== undefined && mentionsGit(text)) throw unseen(`${executable} ${target}`);
+	}
+
+	async python(executable: string): Promise<void> {
+		const target = pythonTarget(this.words);
+		if (this.pythonWithoutFile(executable, target.kind)) return;
+		const path = await this.pythonFile(target);
+		if (path && await ciRunnerCall(path, target.args)) return;
+		const called = `${executable} ${target.kind === "module" ? `-m ${target.name}` : target.name}`;
+		if (target.args.some(isProcessWord)) throw unseen(called);
+		const text = path ? await interpreterScript(path, this.cwd) : undefined;
+		if (text !== undefined && mentionsGit(text)) throw unseen(called);
+	}
+
+	async pythonFile(target: PythonTarget): Promise<string | undefined> {
+		return target.kind === "module" ? moduleFile(target.name, this.cwd) : absolute(target.name, this.cwd ?? "/");
+	}
+
+	pythonWithoutFile(executable: string, kind: PythonTarget["kind"]): boolean {
+		if (kind === "inline" && this.words.some(mentionsGit)) throw unseen(`inline ${executable} code`);
+		if (kind === "stdin" && this.stdinRunsGit()) throw unseen(`${executable} reading stdin`);
+		return kind === "inline" || kind === "stdin";
+	}
+
+	readsStdin(executable: string, target: string | undefined): boolean {
+		if (target !== undefined && (this.heredoc() === undefined || !this.words.includes("-"))) return false;
+		if (this.stdinRunsGit()) throw unseen(`${executable} reading stdin`);
+		return true;
+	}
+
+	stdinRunsGit(): boolean {
+		const heredoc = this.heredoc();
+		return heredoc === undefined ? mentionsProcess(this.scan.source) : mentionsGit(heredoc);
 	}
 
 	/** Throws `reason` when the whole command has a git/gh word: what the scan cannot see may run Git. */
@@ -725,18 +906,18 @@ class ShellScan {
 			}
 			if (SHELL_VALUED.includes(option)) this.words.shift();
 		}
-		await this.scriptFile(this.withoutRedirections()[0], true);
+		await this.shellInput(this.words[0]);
 	}
 
-	withoutRedirections(): string[] {
-		const words: string[] = [];
-		for (let index = 0; index < this.words.length; index++) {
-			if (this.words[index]?.startsWith("#")) break;
-			const redirection = REDIRECTION.exec(this.words[index] ?? "");
-			if (!redirection) words.push(this.words[index] ?? "");
-			else if (!redirection[1]) index++;
-		}
-		return words;
+	async shellInput(script: string | undefined): Promise<void> {
+		const heredoc = this.heredoc();
+		if (script === undefined && heredoc !== undefined) await this.nested(heredoc);
+		else await this.scriptFile(script, true);
+	}
+
+	heredoc(): string | undefined {
+		const mark = this.redirects.map(word => HEREDOC_MARK.exec(word)).find(found => found);
+		return mark ? this.heredocs[Number(mark[1])] : undefined;
 	}
 
 	async changeDirectory(executable: string): Promise<void> {
@@ -782,9 +963,10 @@ async function gitActions(command: string, cwd: string | undefined, scan?: ScanS
 	if (depth > 16 || command.length > SCRIPT_LIMIT) throw new RailError("shell-unparseable", "shell scan exceeds supported bounds");
 	if (command.includes("\0")) throw new RailError("shell-unparseable", "shell scan does not support NUL bytes");
 	const state = scan ?? { commands: [], executables: [], source: command };
-	const { shell, substitutions } = maskSubstitutions(command);
-	const tokens = shell.match(/(?:[^\s;&|()"'\\]+|\\.|"(?:\\.|[^"\\])*"|'[^']*')+|&&|\|\||[;&|()\n]/g) ?? [];
-	const reader = new ShellScan(substitutions, state, depth, cwd, inline);
+	const { text, heredocs } = new ShellSourceScan(command).read();
+	const { shell, substitutions } = maskSubstitutions(text);
+	const tokens = shell.match(/(?:[<>]&|&>>?|[<>]+|[^\s;&|()"'\\<>]+|\\.|"(?:\\.|[^"\\])*"|'[^']*')+|&&|\|\||[;&|()\n]/g) ?? [];
+	const reader = new ShellScan({ substitutions, heredocs }, state, depth, cwd, inline);
 	await reader.read(tokens);
 	return markHookSkip(reader.actions, state, reader.cwd);
 }
@@ -933,7 +1115,7 @@ async function activateRailTools(pi: RailToolsApi): Promise<void> {
 	const missing = RAIL_TOOLS.filter(name => !active.includes(name));
 	if (missing.length) await pi.setActiveTools([...active, ...missing]);
 }
-export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools };
+export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools, CI_RUNNER };
 export { loadMapping, recordRead, SUBPROCESS_TIMEOUT_MS, mappingSchema, detailsSchema, policyEvent, absolute, canonicalPath, worktreeTarget, absentFile, repoRoot, pathArguments, paths, subagentPathReason, matches, gitActions, commitBypass, note };
 export { fileErrorSchema };
 export type { Mapping, GitAction, State, ToolEvent, RailToolsApi };

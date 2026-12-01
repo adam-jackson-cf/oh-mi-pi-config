@@ -15,10 +15,10 @@ sys.path.insert(
 import pytest
 
 from guardrails.checker.growth import Snapshot, duplicate_findings, growth_findings
+from guardrails.commands.adapters.entry_points import entry_points
 from guardrails.commands.adapters.javascript import cases, lint
 from guardrails.commands.adapters.owned_source import Source
 from guardrails.commands.adapters.vitest.lint import VITEST
-from guardrails.context.config.entry_points import entry_points
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.source import tree
 from guardrails.foundation.source.modules import ScriptResolver, package_entries

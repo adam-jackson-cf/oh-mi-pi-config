@@ -11,6 +11,7 @@ sys.path.insert(
 import pytest
 
 from guardrails.commands.structure_naming import tokens
+from guardrails.foundation import conventions
 from guardrails.foundation.source.tree import (
     Definition,
     Offsets,
@@ -18,8 +19,10 @@ from guardrails.foundation.source.tree import (
     grammar,
     language_of,
     named,
+    not_applicable,
     parse,
     source_language,
+    structure_languages,
 )
 
 pytestmark = pytest.mark.fast
@@ -50,6 +53,26 @@ class LanguageTests(unittest.TestCase):
                 assert language_of(path) is None
         with pytest.raises(SourceError, match="run.sh"):
             source_language("run.sh")
+
+    def test_every_structure_rule_defines_or_excludes_every_language_pack(
+        self,
+    ) -> None:
+        data = structure_languages()
+        signals = data["proposers"]["signals"]
+        entries = [
+            *(
+                (entry.get("rules", [key]), entry)
+                for key, entry in data["rules"].items()
+            ),
+            *(([rule], signals[rule]) for rule in data["proposers"]["rules"]),
+        ]
+        for rules, entry in entries:
+            for rule in rules:
+                for pack in conventions.language_packs():
+                    with self.subTest(rule=rule, pack=pack):
+                        assert (pack in entry) != (pack in not_applicable(rule))
+                        if pack in not_applicable(rule):
+                            assert not_applicable(rule)[pack]["reason"]
 
     def test_each_extension_selects_its_grammar(self) -> None:
         expected = {

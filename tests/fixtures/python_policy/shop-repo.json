@@ -9,6 +9,9 @@
       "python": {
         "maintained_roots": ["src/shop", "scripts", "tests", ".agents/skills"],
         "source_roots": ["src"],
+        "fanout": {
+          "root_packages": ["shop"]
+        },
         "script_roots": ["scripts"],
         "script_names": ["build-catalogue.py"],
         "test_roots": ["tests"],

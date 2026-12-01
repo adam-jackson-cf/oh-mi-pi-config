@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { test } from "bun:test";
-import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, harness, checkDestinationRepository, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
+import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, harness, checkDestinationRepository, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, ciRunner, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
 
 	test("inspection and look-alikes pass, and the writes the rails cannot check are refused outright", async () => {
 		const h = harness();
@@ -389,6 +389,29 @@ test("command substitutions enforce hook checks without executing shell expansio
 	} finally { h.cleanup(); }
 });
 
+test("Python launchers: the rails read the script or local module any launcher runs, and trust only their own CI runner", async () => {
+	const h = harness();
+	try {
+		h.govern();
+		for (const command of [`pypy3 ${ciRunner} status ci-gate owner/repo ${ciHead}`, `uv run python3 ${ciRunner} logs ci-gate owner/repo ${ciHead}`,
+			`cd ${resolve(ciRunner, "../..")} && python3 -m scripts.ci_runner wait ci-gate owner/repo ${ciHead}`]) {
+			assert.equal(await h.call("bash", { command }), undefined, `the CI runner through any Python launcher: ${command}`);
+		}
+		const pushes = "import subprocess\nsubprocess.run(['git', 'push', 'origin', 'main'])\n";
+		mkdirSync(join(h.root, "app"));
+		for (const file of ["push.py", "pushmod.py", "app/__main__.py"]) writeFileSync(join(h.root, file), pushes);
+		writeFileSync(join(h.root, "tidy.py"), "print(1)\n");
+		for (const command of [
+			"python3 push.py -m x", "python3 -X dev push.py", "python3 -W ignore push.py", "pypy3 -u push.py", "python3 -m pushmod",
+			"python3 -mpushmod", "python3 -m app", "uv run push.py", "uv run python -m pushmod", "python3 -m pytest git push",
+			"python3 tidy.py gh", "python3 -uc 'import os; os.system(\"git push\")'",
+		]) assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
+		for (const command of ["python3 tidy.py", "uv run tidy.py", "python3 -m pytest -q tests", "uv run pytest -q", "python3 -m http.server"]) {
+			assert.equal(await h.call("bash", { command }), undefined, command);
+		}
+	} finally { h.cleanup(); }
+});
+
 test("shell indirection fails closed: stdin shells, variable command words, unknown launchers, scripts and inline code", async () => {
 	const h = harness();
 	try {
@@ -438,6 +461,22 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 		]) assert.equal(await h.call("bash", { command }), undefined, command);
 		const commitTier = join(import.meta.dir, "../scripts/run-ci-quality-gates.sh");
 		assert.equal(isBlocked(await h.call("bash", { command: `bash ${commitTier} --tier commit` })), false, "the repository's own gate script parses");
+		for (const verb of ["submit", "wait", "status", "logs"]) {
+			const command = `python3 ${ciRunner} ${verb} ci-gate owner/repo ${ciHead}`;
+			assert.equal(await h.call("bash", { command }), undefined, `the rails' own CI runner, as their merge refusal names it: ${command}`);
+		}
+		writeFileSync(join(h.root, "ci_runner.py"), readFileSync(ciRunner, "utf8"));
+		for (const command of [`python3 ci_runner.py submit ci-gate owner/repo ${ciHead}`, `python3 ${ciRunner} gh-anything`]) {
+			assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
+		}
+		const testTier = join(import.meta.dir, "../scripts/run-test-tier.sh");
+		for (const command of [`bash ${testTier} t1`, "# it's only a note\ngit status", "git status # it's clean", "cat <<'EOF'\nit's data, not $(gh pr merge 5)\nEOF\ngit status",
+			"cat <<-EOF\n\tit's indented\n\tEOF\ngit status", "python3 - <<'EOF'\nprint('no process here')\nEOF\ngit status", "git log 2>&1 | head"]) {
+			assert.equal(await h.call("bash", { command }), undefined, `comments and heredoc bodies are not shell code: ${command}`);
+		}
+		assert.equal(isBlocked(await h.call("bash", { command: "bash <<EOF\ngh pr merge 5\nEOF" })), true, "a shell's heredoc is checked as its commands");
+		assertBlocked(await h.call("bash", { command: "python3 - <<'EOF'\nimport os; os.system('git push origin main')\nEOF" }), "where the rails cannot check it", "an interpreter's heredoc is its script");
+		assert.equal(isBlocked(await h.call("bash", { command: "cat <<EOF\n$(gh pr merge 5)\nEOF" })), true, "an unquoted heredoc runs its substitutions");
 	} finally { h.cleanup(); }
 });
 

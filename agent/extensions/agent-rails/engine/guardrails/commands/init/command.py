@@ -18,11 +18,14 @@ from guardrails.commands.init import (
     lsp,
     native_languages,
     native_python,
+    repo_controls,
     sections_draft,
 )
 from guardrails.context.config.section_schema import ConfigValueError
 from guardrails.context.config.validator import (
+    FANOUT_STEP,
     ConfigError,
+    engine_runs,
     load_config,
     main_checkout,
 )
@@ -129,6 +132,31 @@ def native_proposals(repo: Path, structure: object) -> list[str]:
     return report
 
 
+def has_fanout_roots(python: object) -> bool:
+    fanout = python.get("fanout") if isinstance(python, dict) else None
+    return (
+        isinstance(python, dict)
+        and "source_roots" in python
+        and isinstance(fanout, dict)
+        and "root_packages" in fanout
+    )
+
+
+def with_python_checker(repo: Path, checkers: object) -> tuple[object, list[str]]:
+    if (
+        not (repo / native_python.PYPROJECT).is_file()
+        or not isinstance(checkers, dict)
+        or not engine_runs(checkers, FANOUT_STEP)
+        or has_fanout_roots(checkers.get("python"))
+    ):
+        return checkers, []
+    settings, report = native_python.fanout_settings(repo)
+    if settings is None:
+        return checkers, report
+    python = sections_draft.fill_missing(checkers.get("python", {}), settings)
+    return {**checkers, "python": python}, report
+
+
 def initialise(
     repo: Path, out: Path, options: argparse.Namespace
 ) -> tuple[list[str], list[Finding]]:
@@ -137,6 +165,14 @@ def initialise(
     settings = sections_draft.load_settings(options.settings)
     notes = lsp.notes(lsp.detect(repo))
     sections, report = sections_draft.drafted_sections(base, settings, notes)
+    sections["checkers"], owned = repo_controls.drafted_checkers(
+        repo, sections["checkers"]
+    )
+    report += owned
+    sections["checkers"], python_report = with_python_checker(
+        repo, sections["checkers"]
+    )
+    report += python_report
     sections["commands"], confirmations = commands_draft.planned_commands(
         sections["commands"], found, options.commit_command, options.ci_command
     )

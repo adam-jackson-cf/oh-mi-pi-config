@@ -50,6 +50,9 @@
   "enforced-on-shadow.json": [
     "judgments.structure-naming/consumer_placement: is enforced but the question runs in shadow mode globally; only measurement promotes a shadow question"
   ],
+  "excluded-paths-in-python-checkers.json": [
+    "checkers.python.excluded_paths: is refused: list these paths in checkers.check.exclude, which every language's checks honour"
+  ],
   "exemption-approval-for-non-exempt-field.json": [
     "approvals[1].target: tests.identity_artefacts is not exempt ({none: true})"
   ],

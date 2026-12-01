@@ -36,6 +36,28 @@ def for_path(path: str) -> dict[str, Any]:
 
 
 @cache
+def language_packs() -> tuple[str, ...]:
+    return tuple(pack["name"] for pack in packs() if pack["extensions"])
+
+
+def shebang_pack(first_line: str) -> str | None:
+    if not first_line.startswith("#!"):
+        return None
+    words = first_line[2:].split()
+    if words and PurePosixPath(words[0]).name == "env":
+        words = [word for word in words[1:] if not word.startswith("-")]
+    interpreter = PurePosixPath(words[0]).name if words else ""
+    return next(
+        (
+            pack["name"]
+            for pack in packs()
+            if interpreter in pack.get("shebang_interpreters", [])
+        ),
+        None,
+    )
+
+
+@cache
 def data(name: str) -> Any:
     """An engine data file (engine/data/<name>), read as JSON."""
     return json.loads((DATA_FOLDER / name).read_bytes())

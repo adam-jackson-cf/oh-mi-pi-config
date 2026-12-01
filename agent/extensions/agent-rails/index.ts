@@ -1,19 +1,19 @@
-import { access, lstat, readFile, realpath } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	z, type ExtensionAPI, type ExtensionContext,
 	type SessionStartEvent, type SessionSwitchEvent, type SessionBranchEvent, type SessionTreeEvent,
 } from "@oh-my-pi/pi-coding-agent";
 import {
-	commonDir, configPathFor, configRoot as defaultConfigRoot, mainCheckout, OriginError, originSlug, repoSlug, resolveConfig, unresolvedText,
+	commonDir, configPathFor, configRoot, mainCheckout, OriginError, originSlug, repoSlug, resolveConfig, unresolvedText,
 	type AgentRailsConfig, type Ci, type ConfigState,
 } from "./lib/repo-config.ts";
 import {
 	SUBPROCESS_TIMEOUT_MS, loadMapping, detailsSchema, policyEvent, absolute, repoRoot,
 	paths, pathArguments, gitActions, note, fileErrorSchema,
-	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools,
-	recordRead, subagentPathReason, type GitAction, type Mapping, type State as SharedState, type ToolEvent,
-	blockLine, closeEpisodes, coded, insertEntries, openEpisode, RailError, refuse, resolvedLine, storePath as defaultStorePath,
+	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools, CI_RUNNER,
+	recordRead, subagentPathReason, type GitAction, type Mapping, type State, type ToolEvent,
+	blockLine, closeEpisodes, coded, insertEntries, openEpisode, RailError, refuse, resolvedLine, storePath,
 	type Episode, type LedgerLine, type RailCode, type Refusal,
 } from "./lib/rails-runtime.ts";
 import {
@@ -56,8 +56,6 @@ const ALIAS_DEPTH = 8;
 const GITHUB_TOOL_WRITES = ["pr_create", "pr_push", "pr_checkout"];
 // Characters of a failed commit check's output shown to the agent (the tail, where findings end).
 const commitOutputLimit = 8000;
-// Derived from this file's location so the rails hold no machine path: <omp>/scripts/ci_runner.py.
-const ciRunnerPath = resolve(import.meta.dir, "../../../scripts/ci_runner.py");
 function shellWord(value: string): string {
 	return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
@@ -110,7 +108,7 @@ type ExecApi = Pick<ExtensionAPI, "exec">;
 type AgentRailsApi = Pick<ExtensionAPI, "on" | "exec" | "registerCommand" | "registerTool" | "sendUserMessage" | "getActiveTools" | "setActiveTools"> &
 	{ pi: Pick<ExtensionAPI["pi"], "settings"> };
 const toolReply = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
-interface State extends SharedState {
+interface ExtensionState extends State {
 	pathFailures: Map<string, string[]>;
 	// Tool calls seen this session and the open refusal episodes, for the rails ledger.
 	calls: number;
@@ -122,14 +120,14 @@ interface State extends SharedState {
 	// Repository roots the rails reached this session, whose origin is recorded for drift checks.
 	armed: Set<string>;
 }
-function fresh(): State {
+function fresh(): ExtensionState {
 	return {
 		reads: new Set(), notes: new Set(), pathFailures: new Map(),
 		proposal: [], calls: 0, episodes: [], autonomyUses: [], onboarding: new Set(), armed: new Set(),
 	};
 }
 // A rebuilt session state keeps the path failures, call count, open ledger episodes, onboarding and armed roots.
-function carried(previous: State | undefined): State {
+function carried(previous: ExtensionState | undefined): ExtensionState {
 	const state = fresh();
 	if (!previous) return state;
 	return {
@@ -148,7 +146,7 @@ function toolCwd(event: ToolEvent, ctx: ExtensionContext): string {
 // What a call acts on, to match a refusal with a later passing call: its Git verbs, its edit targets
 // or its tool name. Without a mapping (rails.yml failed to load) the subject is the tool name; a
 // command the rails cannot parse has no subject, so its refusal never resolves.
-async function callSubjects(map: Mapping | undefined, event: ToolEvent, ctx: ExtensionContext, state: State): Promise<string[]> {
+async function callSubjects(map: Mapping | undefined, event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Promise<string[]> {
 	if (!map) return [event.toolName];
 	if (event.toolName === "bash" && event.input.command !== undefined) {
 		const actions = await gitActions(event.input.command, toolCwd(event, ctx)).catch((): GitAction[] => []);
@@ -170,7 +168,7 @@ class RailsLedger {
 		this.scopeAt = scopeAt;
 	}
 	// Writes rows with the time, session, and the repository at cwd.
-	async write(ctx: ExtensionContext, state: State, cwd: string, lines: LedgerLine[]): Promise<void> {
+	async write(ctx: ExtensionContext, state: ExtensionState, cwd: string, lines: LedgerLine[]): Promise<void> {
 		if (!lines.length) return;
 		try {
 			const { repo } = await this.scopeAt(cwd);
@@ -182,7 +180,7 @@ class RailsLedger {
 		}
 	}
 	// A tool call's decision: a refusal opens or extends an episode; a pass resolves the episodes it satisfies.
-	async call(map: Mapping | undefined, event: ToolEvent, ctx: ExtensionContext, state: State, refusal: Refusal | undefined): Promise<void> {
+	async call(map: Mapping | undefined, event: ToolEvent, ctx: ExtensionContext, state: ExtensionState, refusal: Refusal | undefined): Promise<void> {
 		if (!refusal && !state.episodes.length) return;
 		const subjects = await callSubjects(map, event, ctx, state);
 		if (refusal) openEpisode(state.episodes, { code: refusal.code, tool: event.toolName, subjects, call: state.calls });
@@ -190,7 +188,7 @@ class RailsLedger {
 		await this.write(ctx, state, toolCwd(event, ctx), lines);
 	}
 	// A path check's outcome for root: a failure opens an episode and becomes a refusal; a pass resolves the root's episodes.
-	async path(ctx: ExtensionContext, state: State, root: string, origin: PathOrigin, error: string | undefined): Promise<Refusal | undefined> {
+	async path(ctx: ExtensionContext, state: ExtensionState, root: string, origin: PathOrigin, error: string | undefined): Promise<Refusal | undefined> {
 		const subjects = [`path-check:${root}`];
 		if (error) {
 			openEpisode(state.episodes, { code: origin.code, tool: origin.tool, subjects, call: state.calls });
@@ -200,7 +198,7 @@ class RailsLedger {
 		return undefined;
 	}
 	// A handoff's refusals; a handoff that passes resolves the earlier handoff refusals.
-	async handoff(ctx: ExtensionContext, state: State, refusals: Refusal[]): Promise<void> {
+	async handoff(ctx: ExtensionContext, state: ExtensionState, refusals: Refusal[]): Promise<void> {
 		for (const refusal of refusals) {
 			if (refusal.code !== "handoff-path-check") openEpisode(state.episodes, { code: refusal.code, tool: "session_stop", subjects: HANDOFF, call: state.calls });
 		}
@@ -211,6 +209,7 @@ class RailsLedger {
 // One bash call as the rails saw it: every git/gh action and every executable it runs.
 type BashCall = { actions: GitAction[]; executables: string[] };
 const COMMIT_COMPANIONS = ["cd", "pushd", "popd", "true"];
+const COMMIT_FORM = "Allowed form: git add <paths> (or -A) in one bash call, then git commit -m \"<message>\" alone in the next.";
 const READ_ONLY_GIT = /^git (?:status|diff|log|show|rev-parse)\b/;
 // The harness checks: guardrails run from the harness's own engine project (never installed
 // into the repo), over the staged diff, with the repo's .agentrails/config.json as config. Rails
@@ -237,7 +236,9 @@ const dependencyAuditNote =
 const harnessOnlyNote =
 	"commands.commit passed. Checks come from .agentrails/config.json commands; the owner changes them through the " +
 	"setup-repo-proofs writer. If a repo checker already enforces a failing step's rules, do not reshape repo code to " +
-	"the harness copy: report it to the owner, who can give the step to the repo checker (checkers.check.repo).";
+	"the harness copy: report it to the owner, who can give the step to the repo checker (checkers.check.repo). " +
+	"A finding in a touched file is fixed now, however old; one that cannot be fixed in this change needs the owner's " +
+	"exceptions entry {rule, path, reason} in .agentrails/config.json, so ask the owner for it.";
 
 async function gitValue(pi: ExecApi, cwd: string, args: string[]): Promise<string> {
 	const result = await pi.exec("git", args, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
@@ -388,7 +389,7 @@ function requiredCiReason(checks: CheckReport[], required: { requiredContext: st
 	const { requiredContext, runner } = required;
 	const named = checks.filter(check => check.name === requiredContext);
 	if (named.length && named.every(check => check.green)) return undefined;
-	const command = (verb: string) => `python3 ${shellWord(ciRunnerPath)} ${verb} ${shellWord(runner)} ${pr.repository} ${pr.head}`;
+	const command = (verb: string) => `python3 ${shellWord(CI_RUNNER)} ${verb} ${shellWord(runner)} ${pr.repository} ${pr.head}`;
 	return refuse("merge-ci", `Agent rails: required CI context "${requiredContext}" is ${named.find(check => !check.green)?.state ?? "missing"} for ${pr.head} in ${pr.repository} (runner ${runner}). ` +
 		`Submit and wait: ${command("submit")}, then ${command("wait")} --context ${shellWord(requiredContext)}; ` +
 		"see skill://git-tool/references/merge-and-recover.md for failures.");
@@ -405,7 +406,7 @@ async function statusAdditions(pi: ExecApi, canonicalRoot: string): Promise<Set<
 	}
 	return porcelainAdditions(status.stdout);
 }
-function proposalOnly(map: Mapping, event: ToolEvent, ctx: ExtensionContext, state: State): boolean {
+function proposalOnly(map: Mapping, event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): boolean {
 	if (event.toolName === "ast_edit" && event.details.applied !== true) {
 		state.proposal = event.details.files?.flatMap(path => absolute(path, ctx.cwd) ?? []) ?? [];
 		return true;
@@ -416,7 +417,7 @@ function proposalOnly(map: Mapping, event: ToolEvent, ctx: ExtensionContext, sta
 	}
 	return false;
 }
-function editedPaths(map: Mapping, event: ToolEvent, ctx: ExtensionContext, state: State): string[] {
+function editedPaths(map: Mapping, event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): string[] {
 	if (event.toolName !== "write" || event.input.path !== map.resolveDevice) return paths(event, map, ctx.cwd);
 	state.proposal = [];
 	const { applied, files } = event.details;
@@ -520,19 +521,21 @@ async function aliasActions(pi: ExecApi, cache: SessionCache, action: GitAction)
 	const config = action.config.map(entry => `-c ${shellWord(entry)}`).join(" ");
 	return gitActions(`git ${config} ${expansion} ${words}`, action.cwd);
 }
-async function subagentReason(map: Mapping, event: ToolEvent, ctx: ExtensionContext, state: State): Promise<Refusal | undefined> {
+async function subagentReason(map: Mapping, event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
 	if (!map.editTools.includes(event.toolName) || ctx.agent.kind === "main") return undefined;
 	return subagentPathReason([...pathArguments(event, map), ...(event.input.path === map.resolveDevice ? state.proposal : [])]);
 }
 type CommitRun = { code: RailCode; label: string; argv: string[] };
-function commitFailure(run: CommitRun, root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, repoOwned: boolean): Refusal {
+function commitFailure(run: CommitRun, root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, repoOwned: boolean, log: string): Refusal {
 	if (result.killed) return refuse(run.code, `Agent rails: ${run.label} did not finish within the commit rail's ${COMMIT_CHECKS_TIMEOUT_MS / 1000}s budget in ${root}; make commands.commit faster, then commit again.`);
 	const output = `${result.stdout}\n${result.stderr}`.trim();
 	const failed = `Agent rails: ${run.label} failed in ${root} (exit ${result.code})`;
 	const audit = output.includes("SECURITY.dependency-audit") ? `\n${dependencyAuditNote}` : "";
-	return refuse(run.code, `${failed}; ` +
-		`fix every finding in the repo, then commit again:\n${output.length > commitOutputLimit ? `…${output.slice(-commitOutputLimit)}` : output}${audit}${repoOwned ? "" : `\n${harnessOnlyNote}`}`, failed);
+	const shown = output.length > commitOutputLimit ? `…${output.slice(-commitOutputLimit)}` : output;
+	return refuse(run.code, `${failed}; the failing step is at the end; full output: ${log}\n` +
+		`fix every finding in the repo, then commit again:\n${shown}${audit}${repoOwned ? "" : `\n${harnessOnlyNote}`}`, failed);
 }
+const mergedOutput = (argv: string[]) => ["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv];
 // A GitHub token in a command lets any program call the API outside the rails.
 function tokenReason(command: string): Refusal | undefined {
 	return /\$\{?(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)\b/.test(command)
@@ -545,7 +548,7 @@ function committedTreeReason(action: GitAction, root: string, call: BashCall): R
 	const others = call.actions.filter(other => other !== action && !READ_ONLY_GIT.test(other.command));
 	const commands = call.executables.filter(command => command !== "git" && !COMMIT_COMPANIONS.includes(command));
 	return others.length || commands.length
-		? refuse("commit-alone", `Agent rails: run git commit in ${root} as its own bash command (stage in an earlier call) so the commit checks see the tree being committed.`)
+		? refuse("commit-alone", `Agent rails: run git commit in ${root} as its own bash command (stage in an earlier call) so the commit checks see the tree being committed. ${COMMIT_FORM}`)
 		: undefined;
 }
 // commands.commit runs on the working tree, so it must match what git commit records.
@@ -565,7 +568,7 @@ async function evalToolReason(trust: Trust, event: ToolEvent, cwd: string): Prom
 	if (!reason) await trust.evidence.begin(event.toolCallId, code, cwd);
 	return reason;
 }
-function protectedEditReason(map: Mapping, protection: Protection, event: ToolEvent, cwd: string, state: State): Refusal | undefined {
+function protectedEditReason(map: Mapping, protection: Protection, event: ToolEvent, cwd: string, state: ExtensionState): Refusal | undefined {
 	if (!map.editTools.includes(event.toolName)) return undefined;
 	const targets = [...paths(event, map, cwd), ...(event.input.path === map.resolveDevice ? state.proposal : [])];
 	for (const target of targets) {
@@ -600,7 +603,7 @@ async function driftOutcome(snapshot: Snapshot): Promise<{ reason?: Refusal | un
 		throw error;
 	}
 }
-function notedUnresolved(reason: Refusal | undefined, unresolved: OriginError | undefined, state: State, ctx: ExtensionContext): Refusal | undefined {
+function notedUnresolved(reason: Refusal | undefined, unresolved: OriginError | undefined, state: ExtensionState, ctx: ExtensionContext): Refusal | undefined {
 	if (!reason && unresolved) note(state, ctx, unresolvedText(unresolved.message));
 	return reason;
 }
@@ -614,10 +617,10 @@ type Step = { action: GitAction; staged: boolean; unresolved?: OriginError | und
 // The staged checks (handoff, commit checks, implementation-integrity) read the index before the command runs,
 // so the committed tree must be that index.
 function committedIndexReason(step: Step, scope: RailsScope): Refusal | undefined {
-	if (step.staged) return refuse("commit-after-staging", "Agent rails: run git commit in a command of its own after staging; the rails check the index as it is before the command runs.");
+	if (step.staged) return refuse("commit-after-staging", `Agent rails: run git commit in a command of its own after staging; the rails check the index as it is before the command runs. ${COMMIT_FORM}`);
 	const argument = scope.kind === "governed" ? commitScopeArgument(step.action.args) : undefined;
 	return argument === undefined ? undefined
-		: refuse("commit-scope", `Agent rails: commits commit the staged index only, which the commit checks see; stage with git add, then run git commit without -a, -i, -o, -p or paths (got ${argument}).`);
+		: refuse("commit-scope", `Agent rails: commits commit the staged index only, which the commit checks see; stage with git add, then run git commit without -a, -i, -o, -p or paths (got ${argument}). ${COMMIT_FORM}`);
 }
 // Git writes through tools other than bash cannot be checked: eval code that starts git or gh, github tool writes.
 function otherToolReason(event: ToolEvent): Refusal | undefined {
@@ -644,7 +647,7 @@ type AgentRailsOptions = {
 function defaultOptions(): AgentRailsOptions {
 	return {
 		configPath: join(import.meta.dir, "rails.yml"),
-		configRoot: defaultConfigRoot(),
+		configRoot: configRoot(),
 		guardrailsCommand: defaultGuardrailsCommand,
 		guardrailsConfigCheckCommand: defaultConfigCheckCommand,
 		guardrailsIndexCommand: defaultIndexCommand,
@@ -652,7 +655,7 @@ function defaultOptions(): AgentRailsOptions {
 		extensionDir: import.meta.dir,
 		// The omp agent dir, by the same rule as the judgment call log; never a repository.
 		reviewsPath: defaultReviewsPath(),
-		storePath: defaultStorePath(),
+		storePath: storePath(),
 		obligationSources: [],
 		decideCommand: defaultDecideCommand,
 		judge: undefined,
@@ -661,14 +664,14 @@ function defaultOptions(): AgentRailsOptions {
 
 export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRailsOptions> = {}): void {
 	const {
-		configPath, configRoot, guardrailsCommand, guardrailsConfigCheckCommand, guardrailsIndexCommand, ompCommand, extensionDir,
-		reviewsPath, obligationSources, decideCommand, judge, storePath,
+		configPath, guardrailsCommand, guardrailsConfigCheckCommand, guardrailsIndexCommand, ompCommand, extensionDir,
+		reviewsPath, obligationSources, decideCommand, judge, ...locations
 	}: AgentRailsOptions = { ...defaultOptions(), ...options };
 	// A ledger row's repository at cwd; one that cannot be resolved (no origin) is recorded as null.
-	const ledger = new RailsLedger(storePath, async cwd => {
+	const ledger = new RailsLedger(locations.storePath, async cwd => {
 		const root = await repoRoot(cwd).catch(() => undefined);
 		return { repo: root ? await repoSlug(root).catch(() => null) : null };
-	}), states = new Map<string, State>(), session: SessionCache = {}, approvals = new Approvals(), trust: Trust = {
+	}), states = new Map<string, ExtensionState>(), session: SessionCache = {}, approvals = new Approvals(), trust: Trust = {
 		evidence: new Evidence(), snapshot: new Snapshot(), defaults: new Map(),
 		protection: {
 			reviewsFile: reviewsPath, extensionDir: dirname(configPath),
@@ -691,12 +694,12 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		}
 		return state;
 	};
-	const autonomyApprovals = (ctx: ExtensionContext, state: State): AutonomyApprovals => ({
+	const autonomyApprovals = (ctx: ExtensionContext, state: ExtensionState): AutonomyApprovals => ({
 		has: key => approvals.has(ctx.sessionManager.getSessionId(), key),
 		use: key => { state.autonomyUses.push(key); },
 	});
 	const sessionRail = sessionRails(pi, {
-		configRoot, extensionDir, reviewsPath, sources: [...obligationSources],
+		configRoot: locations.configRoot, extensionDir, reviewsPath, sources: [...obligationSources],
 		commonDir: cwd => commonDir(pi, cwd),
 		decide: registryDecide(pi, decideCommand, judge ?? ompJudge(pi.pi.settings)),
 		approvals,
@@ -774,7 +777,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	// The repositories the rails run for that a tool call touches: its cwd, its path targets and the cwd
 	// of each git or gh action it runs. "unknown" when an action's cwd cannot be resolved. A call that
 	// touches none passes untouched: no rail, no ledger row.
-	async function callReach(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<string[] | "unknown"> {
+	async function callReach(event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Promise<string[] | "unknown"> {
 		const cwd = toolCwd(event, ctx);
 		const places = [cwd];
 		if (!loadError) {
@@ -808,7 +811,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		}
 	}
 	// Whether the rails run for a tool call, arming them for each repository it reaches.
-	async function reachesRails(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<boolean> {
+	async function reachesRails(event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Promise<boolean> {
 		const reach = await callReach(event, ctx, state).catch((): "unknown" => "unknown");
 		if (reach !== "unknown" && !reach.length) return false;
 		if (!loadError) await armRails(ctx, reach === "unknown" ? [] : reach, false);
@@ -822,7 +825,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		return scope;
 	}
 	// The refusal for an edit target inside a repository whose config is invalid.
-	async function onboardingEditReason(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<Refusal | undefined> {
+	async function onboardingEditReason(event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
 		if (!map.editTools.includes(event.toolName)) return undefined;
 		const targets = event.input.path === map.resolveDevice ? state.proposal : paths(event, map, ctx.cwd);
 		for (const path of targets) {
@@ -844,7 +847,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		const result = await repoExec(pi, [...harnessPathCommand, "--repo", canonicalRoot, "--event", "edit", ...changed], canonicalRoot, SUBPROCESS_TIMEOUT_MS);
 		if (result.code !== 0 || result.killed) throw new Error(`${result.stdout}\n${result.stderr}`.trim());
 	}
-	async function checkPaths(root: string, changed: string[], state: State): Promise<string | undefined> {
+	async function checkPaths(root: string, changed: string[], state: ExtensionState): Promise<string | undefined> {
 		let pending = changed;
 		try {
 			const canonicalRoot = await realpath(root);
@@ -876,13 +879,16 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		];
 		const deadline = Date.now() + COMMIT_CHECKS_TIMEOUT_MS;
 		for (const run of runs) {
-			const result = await repoExec(pi, run.argv, root, Math.max(1, deadline - Date.now()));
+			const result = await repoExec(pi, mergedOutput(run.argv), root, Math.max(1, deadline - Date.now()));
 			if (result.code === 0 && !result.killed) continue;
-			return commitFailure(run, root, result, run.argv === commands.commit);
+			const log = join(await commonDir(pi, root), "agent-rails", `${run.code}.log`);
+			await mkdir(dirname(log), { recursive: true });
+			await writeFile(log, `${result.stdout}\n${result.stderr}`);
+			return commitFailure(run, root, result, run.argv === commands.commit, log);
 		}
 		return undefined;
 	}
-	async function checkGroups(groups: Map<string, string[]>, ctx: ExtensionContext, state: State, tool: string): Promise<Refusal[]> {
+	async function checkGroups(groups: Map<string, string[]>, ctx: ExtensionContext, state: ExtensionState, tool: string): Promise<Refusal[]> {
 		const errors: Refusal[] = [];
 		for (const [root, changedPaths] of groups) {
 			const scope = await notedScope(ctx, root);
@@ -899,14 +905,14 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		}
 		return errors;
 	}
-	async function recordResult(event: ToolEvent, ctx: ExtensionContext, state: State, runCheck: boolean) {
+	async function recordResult(event: ToolEvent, ctx: ExtensionContext, state: ExtensionState, runCheck: boolean) {
 		recordRead(event, state);
 		if (event.isError || proposalOnly(map, event, ctx, state) || !map.editTools.includes(event.toolName)) return undefined;
 		const groups = await groupByRoot(editedPaths(map, event, ctx, state));
 		const errors = runCheck ? await checkGroups(groups, ctx, state, event.toolName) : [];
 		return errors.length ? { additionalContext: errors.map(error => error.reason).join("\n") } : undefined;
 	}
-	async function replayEntry(entry: ReturnType<ExtensionContext["sessionManager"]["getBranch"]>[number], calls: Map<string, ToolEvent>, ctx: ExtensionContext, state: State): Promise<void> {
+	async function replayEntry(entry: ReturnType<ExtensionContext["sessionManager"]["getBranch"]>[number], calls: Map<string, ToolEvent>, ctx: ExtensionContext, state: ExtensionState): Promise<void> {
 		if (entry.type === "compaction") { state.reads.clear(); return; }
 		if (entry.type !== "message") return;
 		const message = entry.message;
@@ -949,7 +955,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			coded("judged-integrity", await sessionRail.judged.commitReason(root, action, ctx));
 	}
 	// The merge checks once the merge's shape passed (mergeFormatReason): the PR, autonomy.merge, the merge policy and completion-evidence.
-	async function mergeActionReason(action: GitAction, state: State, ctx: ExtensionContext): Promise<Refusal | undefined> {
+	async function mergeActionReason(action: GitAction, state: ExtensionState, ctx: ExtensionContext): Promise<Refusal | undefined> {
 		if (!action.cwd) throw new Error("cannot resolve PR action cwd");
 		const merge = prMerge(action.args);
 		const head = merge.heads[0];
@@ -964,7 +970,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	}
 	// Publishing: git push (default-branch block, then autonomy.branch), gh pr create (autonomy.pr) and
 	// gh pr merge (refused while the repository onboards, else the merge checks with autonomy.merge).
-	async function publishActionReason(action: GitAction, scope: RailsScope, state: State, ctx: ExtensionContext): Promise<Refusal | undefined> {
+	async function publishActionReason(action: GitAction, scope: RailsScope, state: ExtensionState, ctx: ExtensionContext): Promise<Refusal | undefined> {
 		if (!action.cwd) return refuse("cwd-unresolved", "Agent rails: cannot resolve the command's effective cwd; use an explicit existing directory before git push or gh pr create/merge.");
 		const approved = autonomyApprovals(ctx, state);
 		const config = scope.kind === "governed" ? scope.config : undefined;
@@ -983,7 +989,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (!action.cwd) return { kind: "outside" };
 		return await railsOn(ctx, action.cwd) ? railsScope(ctx, action.cwd) : "skip";
 	}
-	async function gitActionReason(step: Step, state: State, ctx: ExtensionContext, call: BashCall): Promise<Refusal | undefined> {
+	async function gitActionReason(step: Step, state: ExtensionState, ctx: ExtensionContext, call: BashCall): Promise<Refusal | undefined> {
 		const { action } = step;
 		const bypass = hookBypassReason(action) ?? routeReason(action) ?? await configWriteReason(action);
 		if (!bypass && !new RegExp(map.gitCommand).test(action.command)) return undefined;
@@ -994,7 +1000,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (scope.kind === "unresolved") return unresolvedRefusal(scope.reason);
 		return coded("extension-review", await sessionRail.gitWriteReason(action, ctx)) ?? gitWriteKindReason(step, scope, state, ctx, call);
 	}
-	async function gitWriteKindReason(step: Step, scope: RailsScope, state: State, ctx: ExtensionContext, call: BashCall): Promise<Refusal | undefined> {
+	async function gitWriteKindReason(step: Step, scope: RailsScope, state: ExtensionState, ctx: ExtensionContext, call: BashCall): Promise<Refusal | undefined> {
 		const { action } = step;
 		if (/^git worktree add\b/.test(action.command)) return worktreeReason(pi, ompCommand, action);
 		if (/^git commit\b/.test(action.command)) {
@@ -1004,7 +1010,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		return PUBLISHES.test(action.command) ? publishActionReason(action, scope, state, ctx) : undefined;
 	}
 	// at: the alias depth, the bash call, and whether an earlier action in it changed the index.
-	async function actionsReason(actions: GitAction[], state: State, ctx: ExtensionContext, at: { depth: number; call: BashCall; staged: boolean; unresolved?: OriginError | undefined }): Promise<Refusal | undefined> {
+	async function actionsReason(actions: GitAction[], state: ExtensionState, ctx: ExtensionContext, at: { depth: number; call: BashCall; staged: boolean; unresolved?: OriginError | undefined }): Promise<Refusal | undefined> {
 		const { depth, call, unresolved } = at;
 		if (depth > ALIAS_DEPTH) return refuse("alias-depth", `Agent rails: Git and gh aliases nest deeper than ${ALIAS_DEPTH} levels; run the command itself.`);
 		let indexChanged = at.staged;
@@ -1020,7 +1026,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		}
 		return undefined;
 	}
-	async function bashReason(event: ToolEvent, ctx: ExtensionContext, state: State): Promise<Refusal | undefined> {
+	async function bashReason(event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
 		if (event.toolName !== "bash" || event.input.command === undefined) return otherToolReason(event);
 		const scan = { commands: [], executables: [], source: event.input.command };
 		const actions = await gitActions(event.input.command, toolCwd(event, ctx), scan);
@@ -1032,7 +1038,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			await actionsReason(actions, state, ctx, { depth: 0, call: { actions, executables: scan.executables }, staged: false, unresolved: drift.unresolved }),
 			drift.unresolved, state, ctx);
 	}
-	async function callReason(event: ToolEvent, scope: ScopeInput, ctx: ExtensionContext, state: State): Promise<Refusal | undefined> {
+	async function callReason(event: ToolEvent, scope: ScopeInput, ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
 		return (await bashReason(event, ctx, state)) ?? (await evalToolReason(trust, event, ctx.cwd)) ??
 			protectedEditReason(map, trust.protection, event, ctx.cwd, state) ?? (await subagentReason(map, event, ctx, state)) ??
 			(await onboardingEditReason(event, ctx, state)) ?? (await onboardingAskFirstReason(event, ctx)) ??
@@ -1074,7 +1080,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			return { additionalContext: failure.reason };
 		}
 	});
-	async function handoffReasons(ctx: ExtensionContext, state: State): Promise<Refusal[]> {
+	async function handoffReasons(ctx: ExtensionContext, state: ExtensionState): Promise<Refusal[]> {
 		const reasons: Refusal[] = [];
 		for (const root of state.pathFailures.keys()) {
 			// A removed worktree took its failing paths with it: nothing is left to check or commit.
