@@ -167,7 +167,7 @@ class Validation(unittest.TestCase):
             "checkers.check.run: must be a non-empty list of steps from "
             f"{list(validator.CHECK_STEPS)}",
             "exceptions[0].approvedBy: must be a non-blank string",
-            "exceptions[1]: must be an object",
+            f"exceptions[{len(config['exceptions']) - 1}]: must be an object",
         ]
 
     def test_an_unknown_skill_scope_names_its_options(self) -> None:

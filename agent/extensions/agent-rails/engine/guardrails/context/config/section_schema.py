@@ -76,8 +76,6 @@ SCHEMA: dict[str, Any] = {
     },
     "coverage": {
         "scope": "texts",
-        "line_floor": "percent",
-        "branch_floor": "percent",
         "where": "text",
     },
     "guards": {"process": "text", "network": "text", "user_data": "text"},
@@ -116,7 +114,6 @@ CHECKER_SECTIONS = (
     "adapter_pytest",
     "adapter_vitest",
     "check",
-    "coverage_ratchet",
     "feature_map",
     "golden_record",
     "guard_run",
@@ -151,11 +148,22 @@ RETIRED_PYTHON_KEYS = {
     "analyzer_like_roots": "PYS251, PYS252 and PYS253",
     "ownership_markers": "PYS253",
 }
+COVERAGE_FLOOR_HOME = (
+    "the harness reads the coverage floor from its one home, the coverage tool's own "
+    "setting, else proofs.toml [coverage] floor (TEST.coverage-floor); set it there"
+)
+RATCHET_EXCEPTION = (
+    "record an exception for TEST.coverage-ratchet on the path with check pragma, "
+    "floor or exclusion"
+)
+RETIRED_KEYS = {
+    "tests.coverage.line_floor": COVERAGE_FLOOR_HOME,
+    "tests.coverage.branch_floor": COVERAGE_FLOOR_HOME,
+    "checkers.coverage_ratchet": "the coverage ratchet reads each language pack's "
+    f"coverage settings from engine/data, and approvals live in exceptions: {RATCHET_EXCEPTION}",
+}
+RETIRED_APPROVAL_KINDS = {"ratchet": RATCHET_EXCEPTION}
 REFUSED_CHECKER_KEYS = {
-    (
-        "coverage_ratchet",
-        "approvals",
-    ): "record each entry in approvals as kind 'ratchet'",
     (
         "test_evidence",
         "approved_skips",
@@ -422,7 +430,7 @@ LEAF_CHECKS: dict[str, Callable[[object], str | None]] = {
     "object": object_problem,
     "list": list_problem,
 }
-NUMBER_KINDS = frozenset({"percent", "positive", "integer"})
+NUMBER_KINDS = frozenset({"positive", "integer"})
 
 
 def leaf_problem(value: object, kind: str) -> str | None:
@@ -438,8 +446,6 @@ def number_problem(value: object, kind: str) -> str | None:
         return "must be a number"
     if kind == "integer" and not isinstance(value, int):
         return "must be an integer"
-    if kind == "percent" and not 0 <= value <= 100:
-        return "must be between 0 and 100"
     if kind == "positive" and value <= 0:
         return "must be greater than 0"
     return None

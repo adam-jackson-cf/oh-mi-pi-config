@@ -60,7 +60,7 @@ PERMISSIONS = ("allowed", "ask")
 AUTONOMY_ACTIONS = ("branch", "pr", "merge")
 CI_RUNNERS = ("github-actions", "ci-gate")
 GATE_KEYS = ("commitChecks", "pathCheck", "prove", "structureReview", "audit", "rules")
-APPROVAL_KINDS = ("budget", "ratchet", "skip", "exemption")
+APPROVAL_KINDS = ("budget", "skip", "exemption")
 NOT_CONFIGURABLE = frozenset({"in-scope/ask_first", "dependency-severity/impact"})
 MERGE_METHODS = ("rebase", "merge")
 SKILLS = ("setup-repo-proofs", "test-guidance")
@@ -755,9 +755,21 @@ def _exceptions(value: object, path: str, problems: Problems) -> None:
 
 
 def _approvals(value: object, path: str, problems: Problems) -> None:
-    _list_of(APPROVAL)(value, path, problems)
+    found: Problems = []
+    _list_of(APPROVAL)(value, path, found)
+    entries = value if isinstance(value, list) else []
+    retired = {
+        f"{path}[{index}].kind": section_schema.RETIRED_APPROVAL_KINDS[entry["kind"]]
+        for index, entry in enumerate(entries)
+        if isinstance(entry, dict)
+        and entry.get("kind") in section_schema.RETIRED_APPROVAL_KINDS
+    }
+    problems.extend(
+        (key, f"is refused: {retired[key]}" if key in retired else message)
+        for key, message in found
+    )
     _unique(value, path, ("kind", "target"), problems)
-    for index, entry in enumerate(value if isinstance(value, list) else []):
+    for index, entry in enumerate(entries):
         if (
             isinstance(entry, dict)
             and entry.get("kind") == "exemption"
@@ -928,8 +940,15 @@ def _cross_problems(config: Mapping[str, Any], origin: str | None) -> Problems:
     return problems + _approval_problems(config)
 
 
+def _retired(path: str, message: str) -> str:
+    reason = section_schema.RETIRED_KEYS.get(path)
+    if reason is None or message != UNKNOWN_KEY_PROBLEM:
+        return message
+    return f"is refused: {reason}"
+
+
 def _rendered(problems: Problems) -> list[str]:
-    return [f"{path}: {message}" for path, message in problems]
+    return [f"{path}: {_retired(path, message)}" for path, message in problems]
 
 
 def validate(config: object, *, origin: str | None) -> list[str]:

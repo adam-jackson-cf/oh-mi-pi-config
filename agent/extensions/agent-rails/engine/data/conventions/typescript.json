@@ -117,6 +117,11 @@
     "comment_syntax": {
       "//": "https://tc39.es/ecma262/#sec-comments",
       "/*": "https://tc39.es/ecma262/#sec-comments"
+    },
+    "coverage": {
+      "configs": "https://vitest.dev/config/#coverage-thresholds; https://jestjs.io/docs/configuration#coveragethreshold-object; https://github.com/bcoe/c8#checking-for-full-source-coverage-using---all",
+      "pragmas": "https://github.com/gotwarlost/istanbul/blob/master/ignoring-code-for-coverage.md; https://github.com/bcoe/c8#ignoring-uncovered-lines-functions-and-blocks; https://vitest.dev/guide/coverage#ignoring-code",
+      "repo_checkers": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/typescript/guide.md#checkers"
     }
   },
   "convention_notes": [
@@ -260,5 +265,85 @@
       "vi.doMock"
     ]
   },
-  "entry_points": { "files": [], "source": null }
+  "entry_points": {
+    "files": [],
+    "source": null
+  },
+  "coverage": {
+    "configs": [
+      {
+        "files": [
+          "vitest.config.ts",
+          "vite.config.ts",
+          "vitest.config.mts",
+          "vite.config.mts",
+          "vitest.config.cts",
+          "vite.config.cts",
+          "vitest.config.js",
+          "vite.config.js",
+          "vitest.config.mjs",
+          "vite.config.mjs",
+          "vitest.config.cjs",
+          "vite.config.cjs"
+        ],
+        "format": "script",
+        "floor": ["test", "coverage", "thresholds", "lines"],
+        "exclusions": [
+          ["test", "coverage", "include"],
+          ["test", "coverage", "exclude"]
+        ]
+      },
+      {
+        "files": [
+          "jest.config.js",
+          "jest.config.ts",
+          "jest.config.mjs",
+          "jest.config.cjs"
+        ],
+        "format": "script",
+        "floor": ["coverageThreshold", "global", "lines"],
+        "exclusions": [["collectCoverageFrom"], ["coveragePathIgnorePatterns"]]
+      },
+      {
+        "files": ["jest.config.json"],
+        "format": "json",
+        "floor": ["coverageThreshold", "global", "lines"],
+        "exclusions": [["collectCoverageFrom"], ["coveragePathIgnorePatterns"]]
+      },
+      {
+        "files": [".c8rc", ".c8rc.json"],
+        "format": "json",
+        "floor": ["lines"],
+        "floor_gate": ["check-coverage"],
+        "exclusions": [["include"], ["exclude"], ["all"]]
+      },
+      {
+        "files": ["package.json"],
+        "format": "json",
+        "floor": ["jest", "coverageThreshold", "global", "lines"],
+        "exclusions": [
+          ["jest", "collectCoverageFrom"],
+          ["jest", "coveragePathIgnorePatterns"]
+        ]
+      },
+      {
+        "files": ["package.json"],
+        "format": "json",
+        "floor": ["c8", "lines"],
+        "floor_gate": ["c8", "check-coverage"],
+        "exclusions": [
+          ["c8", "include"],
+          ["c8", "exclude"],
+          ["c8", "all"]
+        ]
+      }
+    ],
+    "floor_in_proofs": false,
+    "pragmas": ["\\b(?:istanbul|c8|v8)\\s+ignore\\b"],
+    "reports": [],
+    "repo_checkers": {
+      "TEST.coverage-floor": ["typescript-quality/coverage-floor.ts"],
+      "TEST.coverage-ratchet": ["typescript-quality/coverage-ratchet.ts"]
+    }
+  }
 }

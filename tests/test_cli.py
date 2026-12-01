@@ -54,6 +54,7 @@ CONTRACT_SUBCOMMANDS = {
     "report-check",
     "budget-check",
     "collection-check",
+    "coverage-floor",
     "diff-check",
     "affected",
     "mutation-check",
