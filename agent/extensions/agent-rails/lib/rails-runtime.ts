@@ -349,6 +349,15 @@ async function interpreterScript(target: string | undefined, cwd: string | undef
 	return found.size <= SCRIPT_BYTES ? readFile(path, "utf8") : "git";
 }
 
+const CI_RUNNER = resolve(import.meta.dir, "../../../../scripts/ci_runner.py");
+const CI_RUNNER_VERBS = ["submit", "wait", "status", "logs"];
+async function ciRunnerCall(executable: string, target: string, words: string[], cwd: string | undefined): Promise<boolean> {
+	const called = absolute(target, cwd ?? "/");
+	if (!called || !/^python[\d.]*$/.test(executable) || !CI_RUNNER_VERBS.includes(words[words.indexOf(target) + 1] ?? "")) return false;
+	const [script, runner] = await Promise.all([realpath(called), realpath(CI_RUNNER)].map(path => path.catch(() => undefined)));
+	return script !== undefined && script === runner;
+}
+
 function skipHeader(tokens: string[], start: number): number {
 	let body = start;
 	if (tokens[body] === "(" && tokens[body + 1] === ")") body += 2;
@@ -677,6 +686,7 @@ class ShellScan {
 			if (mentionsProcess(this.scan.source)) throw unseen(`${executable} reading stdin`);
 			return;
 		}
+		if (await ciRunnerCall(executable, target, this.words, this.cwd)) return;
 		const text = await interpreterScript(target, this.cwd);
 		if (text !== undefined && mentionsGit(text)) throw unseen(`${executable} ${target}`);
 	}
@@ -933,7 +943,7 @@ async function activateRailTools(pi: RailToolsApi): Promise<void> {
 	const missing = RAIL_TOOLS.filter(name => !active.includes(name));
 	if (missing.length) await pi.setActiveTools([...active, ...missing]);
 }
-export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools };
+export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools, CI_RUNNER };
 export { loadMapping, recordRead, SUBPROCESS_TIMEOUT_MS, mappingSchema, detailsSchema, policyEvent, absolute, canonicalPath, worktreeTarget, absentFile, repoRoot, pathArguments, paths, subagentPathReason, matches, gitActions, commitBypass, note };
 export { fileErrorSchema };
 export type { Mapping, GitAction, State, ToolEvent, RailToolsApi };

@@ -11,7 +11,7 @@ import {
 import {
 	SUBPROCESS_TIMEOUT_MS, loadMapping, detailsSchema, policyEvent, absolute, repoRoot,
 	paths, pathArguments, gitActions, note, fileErrorSchema,
-	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools,
+	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools, CI_RUNNER,
 	recordRead, subagentPathReason, type GitAction, type Mapping, type State, type ToolEvent,
 	blockLine, closeEpisodes, coded, insertEntries, openEpisode, RailError, refuse, resolvedLine, storePath,
 	type Episode, type LedgerLine, type RailCode, type Refusal,
@@ -56,8 +56,6 @@ const ALIAS_DEPTH = 8;
 const GITHUB_TOOL_WRITES = ["pr_create", "pr_push", "pr_checkout"];
 // Characters of a failed commit check's output shown to the agent (the tail, where findings end).
 const commitOutputLimit = 8000;
-// Derived from this file's location so the rails hold no machine path: <omp>/scripts/ci_runner.py.
-const ciRunnerPath = resolve(import.meta.dir, "../../../scripts/ci_runner.py");
 function shellWord(value: string): string {
 	return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
@@ -388,7 +386,7 @@ function requiredCiReason(checks: CheckReport[], required: { requiredContext: st
 	const { requiredContext, runner } = required;
 	const named = checks.filter(check => check.name === requiredContext);
 	if (named.length && named.every(check => check.green)) return undefined;
-	const command = (verb: string) => `python3 ${shellWord(ciRunnerPath)} ${verb} ${shellWord(runner)} ${pr.repository} ${pr.head}`;
+	const command = (verb: string) => `python3 ${shellWord(CI_RUNNER)} ${verb} ${shellWord(runner)} ${pr.repository} ${pr.head}`;
 	return refuse("merge-ci", `Agent rails: required CI context "${requiredContext}" is ${named.find(check => !check.green)?.state ?? "missing"} for ${pr.head} in ${pr.repository} (runner ${runner}). ` +
 		`Submit and wait: ${command("submit")}, then ${command("wait")} --context ${shellWord(requiredContext)}; ` +
 		"see skill://git-tool/references/merge-and-recover.md for failures.");
