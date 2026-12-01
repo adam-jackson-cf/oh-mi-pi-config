@@ -165,6 +165,45 @@ def casing_findings(
     return found
 
 
+def asset_findings(
+    repo: Path, path: str, existing_segments: Set[str] = frozenset()
+) -> list[Finding]:
+    rules = conventions.asset_ids()
+    casing = house_style.load_house_style()["asset_id"]
+    parts = PurePosixPath(path).parts
+    found = [
+        convention(
+            path,
+            f"skill folder '{part}' is not {casing_label(casing['directory'])}",
+            "rename the skill folder",
+        )
+        for index, part in enumerate(parts[:-1])
+        if "/".join(parts[: index + 1]) not in existing_segments
+        and any(
+            repo.joinpath(*parts[: index + 1], marker).is_file()
+            for marker in rules["folder_markers"]
+        )
+        and not house_style.matches_casing(part, casing["directory"])
+    ]
+    name = parts[-1]
+    if (
+        path not in existing_segments
+        and len(parts) > 1
+        and parts[-2] in rules["file_folders"]
+        and not conventions.for_path(path)["extensions"]
+        and not conventions.fixed_file(path)
+        and not house_style.matches_casing(house_style.stem(name), casing["file"])
+    ):
+        found.append(
+            convention(
+                path,
+                f"command or workflow file '{name}' is not {casing_label(casing['file'])}",
+                "rename the file",
+            )
+        )
+    return found
+
+
 def test_file_findings(path: str, config: dict[str, Any]) -> list[Finding]:
     patterns = test_patterns(config)
     test_like = conventions.test_like_patterns(path)
@@ -252,6 +291,7 @@ def path_findings(
         *parent_findings(path, existing_paths),
         *plural_findings(path, options, existing_segments),
         *casing_findings(repo, path, existing_segments),
+        *asset_findings(repo, path, existing_segments),
         *(test_file_findings(path, config) if new_file else []),
         *(symbol_findings(repo, path, options) if new_file else []),
     ]

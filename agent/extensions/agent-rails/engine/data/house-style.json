@@ -95,7 +95,7 @@
       "contributed": "grab-bag folders common, utils, misc, helpers; one root test folder with fixtures beside the tests"
     },
     {
-      "source": "oh-mi-pi-config commit d84e943, setup-repository-guardrails Python reference v1 quality checker (PYQ103/PYQ104)",
+      "source": "oh-mi-pi-config commit d84e943, setup-repository-guardrails Python reference v1 quality checker generic-name check",
       "contributed": "generic names common, helpers, misc, stuff, temp"
     },
     {

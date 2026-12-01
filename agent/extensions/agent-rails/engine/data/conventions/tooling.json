@@ -95,6 +95,10 @@
       "support_dir": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping",
       "beside_code": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping"
     },
+    "asset_ids": {
+      "folder_markers": "agent/extensions/agent-rails/skills/setup-repo-proofs/references/structure-and-naming.md#naming (non-code asset ids use house-style asset_id casing) and assets/conventions/tooling.json agent_skill_layout; https://agentskills.io/specification",
+      "file_folders": "agent/extensions/agent-rails/engine/data/house-style.json asset_id (skill, workflow and command names); https://code.claude.com/docs/en/slash-commands; https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions"
+    },
     "comment_syntax": {
       "files": {
         "Dockerfile": "https://docs.docker.com/reference/dockerfile/#format",
@@ -228,6 +232,10 @@
     "fixtures_dir": "fixtures",
     "support_dir": "support",
     "beside_code": false
+  },
+  "asset_ids": {
+    "folder_markers": ["SKILL.md"],
+    "file_folders": ["commands", "workflows"]
   },
   "comment_syntax": {
     "files": [
