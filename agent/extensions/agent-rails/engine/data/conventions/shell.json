@@ -35,6 +35,12 @@
     "product_mocks": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/guardrail-rules.json#CODE.no-product-mocks",
     "comment_syntax": {
       "#": "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html"
+    },
+    "coverage": {
+      "command_flags": "https://github.com/SimonKagstrom/kcov/blob/master/doc/kcov.1",
+      "pragmas": "https://github.com/infertux/bashcov#ignoring-code",
+      "reports": "https://github.com/SimonKagstrom/kcov#cobertura-output; https://github.com/infertux/bashcov",
+      "repo_checkers": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/shell/guide.md#checkers"
     }
   },
   "convention_notes": [
@@ -90,5 +96,24 @@
       "source": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/guardrail-rules.json#CODE.no-product-mocks"
     }
   },
-  "entry_points": { "files": [], "source": null }
+  "entry_points": {
+    "files": [],
+    "source": null
+  },
+  "coverage": {
+    "configs": [],
+    "command_flags": {
+      "command": "kcov",
+      "flag": "--((?:exclude|include)-[a-z-]+)(?:=(\\S+))?",
+      "marker_flags": ["exclude-line", "exclude-region"]
+    },
+    "marker_syntax": "text",
+    "floor_in_proofs": true,
+    "pragmas": ["# :nocov:"],
+    "reports": ["cobertura", "bashcov"],
+    "repo_checkers": {
+      "TEST.coverage-floor": ["python_quality/coverage.py"],
+      "TEST.coverage-ratchet": ["python_quality/coverage.py"]
+    }
+  }
 }

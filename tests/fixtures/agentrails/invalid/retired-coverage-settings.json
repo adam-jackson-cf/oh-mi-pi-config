@@ -189,6 +189,13 @@
       "reason": "fast-tier budget 20 s approved",
       "approvedBy": "example-owner",
       "approvedAt": "2026-11-24T09:00:00Z"
+    },
+    {
+      "kind": "ratchet",
+      "target": "pyproject.toml",
+      "reason": "owner chat",
+      "approvedBy": "example-owner",
+      "approvedAt": "2026-11-24T09:00:00Z"
     }
   ]
 }

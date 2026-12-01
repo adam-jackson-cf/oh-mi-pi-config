@@ -144,6 +144,12 @@ SUBCOMMANDS: dict[str, Subcommand] = {
         "TEST.coverage-ratchet, TEST.golden-change-record, TEST.identity-artefacts, "
         "TEST.no-evasion timeout increases, TEST.growth.justified, TEST.duplicate-path and CODE.* integrity",
     ),
+    "coverage-floor": Subcommand(
+        ("guardrails.commands.test_evidence.coverage_floor",),
+        "TEST.coverage-floor in CI: the line coverage floor of each language pack whose "
+        "coverage checker the repository lacks, in its one home, at least the catalogue "
+        "minimum and, for a proofs.toml floor, met by each --report FILE",
+    ),
     "affected": Subcommand(
         ("guardrails.commands.affected",),
         "affected T2 test files for a diff range, from the config's ownership areas",

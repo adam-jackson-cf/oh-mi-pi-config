@@ -2063,20 +2063,54 @@
       ]
     },
     {
+      "id": "TEST.coverage-floor",
+      "kind": "bespoke",
+      "applicability": "always",
+      "evidence_kind": "local_ci",
+      "contract": {
+        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov); exactly one home",
+        "metric": "line coverage of owned code over CI's full T1 and T2 run, or the tool's single total where it has one (coverage.py fail_under, go-test-coverage threshold.total)",
+        "minimum_floor_percent": 95,
+        "missing_floor_or_floor_below_minimum_is_failure": true,
+        "floor_below_minimum_requires_exception": "an owner exception (.agentrails/config.json exceptions) for TEST.coverage-floor whose check is unset or minimum and whose path matches the floor's file; never the default: a repository measured below the minimum holds the rule blocked until it reaches it",
+        "measured_below_floor_is_failure": "the tool's own threshold where it has one, else the coverage-floor subcommand reading the CI run's coverage report (--report: a go test -coverprofile profile, kcov cobertura.xml or bashcov .last_run.json)",
+        "missing_or_unparsable_report_is_failure": true,
+        "gate": "ci; the hook never measures coverage, since it runs only the affected tests",
+        "pack_facts": "engine/data/conventions <pack>.json coverage: each pack's floor settings, whether it reads proofs.toml [coverage] floor and the reports that measure it",
+        "harness_scope": "the harness judges each language pack the repository has whose coverage checker for this rule it does not track (engine/data/conventions <pack>.json coverage.repo_checkers, the setup-repo-proofs reference layout); a repository that tracks it owns the rule and the harness runs no copy",
+        "limits": "the floor homes are read from the HEAD commit; a Vitest floor outside test.coverage, which Vitest never reads, counts as no floor; JavaScript and TypeScript configs are read statically from the object a config exports, so a floor behind a spread, computed or shorthand member, or in a config that exports no object literal, is not statically readable"
+      },
+      "summary": "Require a coverage floor of at least 95% and fail CI when owned-code coverage falls below it.",
+      "remediation": {
+        "root_cause": "The repository sets no coverage floor, splits it across homes, sets it below the catalogue minimum, or measured coverage fell under it.",
+        "fix": "Keep one line floor of at least the catalogue minimum in the coverage tool's own setting, else proofs.toml [coverage] floor, and raise coverage with outcome or property cases; a floor under the minimum needs an owner exception with check minimum."
+      },
+      "implementation": [
+        {
+          "subcommand": "coverage-floor",
+          "module": "guardrails.commands.test_evidence.coverage_floor"
+        }
+      ]
+    },
+    {
       "id": "TEST.coverage-ratchet",
       "kind": "bespoke",
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
         "input": "git_diff_against_base_ref",
-        "floor_source": "config_tests_coverage",
-        "added_coverage_exclusion_or_pragma_is_failure": true,
-        "lowered_floor_or_changed_exclusion_config_requires_approval_reference": true
+        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov)",
+        "inline_coverage_pragmas": "Python # pragma: no cover and configured exclude_lines or exclude_also patterns; TypeScript istanbul, c8 and v8 ignore comments; Go go-test-coverage // coverage-ignore comments; shell kcov --exclude-line and --exclude-region markers and bashcov # :nocov: blocks; plain go test -cover has none",
+        "added_inline_coverage_pragma_is_failure": true,
+        "lowered_floor_or_added_or_changed_exclusion_config_requires_exception": "an owner exception (.agentrails/config.json exceptions) for TEST.coverage-ratchet whose path matches the changed file and whose check is unset or names the check: floor (a lowered or removed floor), exclusion (an added, changed or removed exclusion setting) or pragma (an added inline pragma)",
+        "pack_facts": "engine/data/conventions <pack>.json coverage: each pack's config files, floor and exclusion settings, pragmas and marker settings",
+        "harness_scope": "the harness judges each language pack the repository has whose coverage checker for this rule it does not track (engine/data/conventions <pack>.json coverage.repo_checkers, the setup-repo-proofs reference layout); a repository that tracks it owns the rule and the harness runs no copy",
+        "limits": "JavaScript and TypeScript configs are read statically from the object a config exports (defineConfig unwrapped): a spread, computed or shorthand member makes the setting it may override unreadable, and a config that exports no object literal is unreadable; kcov flags are read from owned, non-test tracked files that name kcov; the event's added lines are the staged or ranged diff, so an untracked file is judged when it is added"
       },
-      "summary": "Reject new coverage exclusions and unapproved floor or exclusion changes.",
+      "summary": "Reject new coverage exclusions and floor or exclusion changes no exception approves.",
       "remediation": {
-        "root_cause": "Coverage exclusions or floors were changed to make a run pass instead of testing the code.",
-        "fix": "Remove the new exclusion or restore the floor and add outcome tests for the uncovered code; change floors only through an owner approval. Add no coverage exclusions or no-cover pragmas; lowering a floor or changing exclusion configuration needs a recorded owner approval."
+        "root_cause": "Coverage exclusions, pragmas or floors were changed to make a run pass instead of testing the code.",
+        "fix": "Remove the new exclusion or pragma, or restore the floor, and add outcome tests for the uncovered code. Add no coverage exclusions or no-cover pragmas; lowering a floor, adding a pragma or changing exclusion configuration needs an owner exception for the rule and path with check floor, pragma or exclusion."
       },
       "implementation": [
         {

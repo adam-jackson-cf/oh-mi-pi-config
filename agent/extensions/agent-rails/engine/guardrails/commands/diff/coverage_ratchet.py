@@ -1,287 +1,197 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from guardrails.checker.coverage import (
+    RATCHET_RULE,
+    Floor,
+    PackCoverage,
+    harness_packs,
+    pack_coverage,
+    proofs_floor,
+    proofs_packs,
+    revision_reader,
+)
 from guardrails.context.changes import (
     Change,
     DiffError,
     DiffRange,
-    LineChanges,
     changed_files,
-    file_at,
     line_changes,
     parse_range,
     range_finding,
 )
-from guardrails.context.config.reader import approved_targets, checker_settings
+from guardrails.context.config import packs
+from guardrails.context.config.house_style import apply_exceptions
+from guardrails.context.config.reader import checker_settings
+from guardrails.foundation import conventions
 from guardrails.foundation.findings import Finding
-from guardrails.foundation.inventory import as_list, matches, name_matches
+from guardrails.foundation.inventory import InventoryError, as_list, matches_any
 
-RULE = "TEST.coverage-ratchet"
-CHECKER = "coverage_ratchet"
-FIX = (
-    "keep coverage at or above its floor with outcome or property cases, or ask the owner "
-    "for a ratchet approval of this path (approvals kind ratchet)"
+RULE = RATCHET_RULE
+EXCEPTION_FIX = (
+    "or have the owner approve an exception for TEST.coverage-ratchet on this path "
+    "with check '{check}'"
 )
-DEFAULT_CONFIG_FILES = [
-    ".coveragerc",
-    "setup.cfg",
-    "tox.ini",
-    "pyproject.toml",
-    "package.json",
-    ".nycrc",
-    ".nycrc.json",
-    ".c8rc",
-    ".c8rc.json",
-    "vitest.config.*",
-    "vite.config.*",
-    "jest.config.*",
-]
-DEFAULT_PRAGMA = r"\bno\s+(?:cover|branch)\b|\b(?:istanbul|c8|v8)\s+ignore\b"
-DEFAULT_PRAGMA_SKIP = ["*.md", "*.rst", "*.txt"]
-DEFAULT_FLOOR_KEYS = [
-    "fail_under",
-    "fail-under",
-    "cov-fail-under",
-    "lines",
-    "branches",
-    "statements",
-    "functions",
-]
-DEFAULT_EXCLUSION_KEYS = [
-    "omit",
-    "exclude_lines",
-    "exclude_also",
-    "partial_branches",
-    "exclude",
-    "coveragePathIgnorePatterns",
-]
-SECTIONED_FILES = ["setup.cfg", "tox.ini", "pyproject.toml"]
-SECTION_HEADER = re.compile(r"^\s*\[\[?(?P<name>[\w.:\- ]+)\]\]?\s*(?:#.*)?$")
-COVERAGE_SECTION = re.compile(
-    r"^(?:tool\.coverage(?:\.|$)|coverage:|tool\.pytest(?:\.|$)|tool:pytest$|pytest$)"
-)
-OPENERS = "[({"
-CLOSERS = "])}"
-CLOSING = frozenset({"", "]", ")", "}"})
+DELETED = "D"
 
 
-def key_pattern(keys: list[str], value: str) -> re.Pattern[str]:
-    names = "|".join(re.escape(key) for key in sorted(keys, key=len, reverse=True))
-    return re.compile(rf"(?:^|[\s,{{\"'-])(?P<key>{names})[\"']?\s*[:=]\s*{value}")
+def fix(action: str, check: str) -> str:
+    return f"{action}, {EXCEPTION_FIX.format(check=check)}"
 
 
-def bracket_delta(text: str) -> int:
-    return sum(text.count(char) for char in OPENERS) - sum(
-        text.count(char) for char in CLOSERS
-    )
+def lowest(floors: list[Floor]) -> Floor | None:
+    readable = [floor for floor in floors if floor.value is not None]
+    return min(readable, key=lambda floor: floor.value or 0.0, default=None)
 
 
-def indent(text: str) -> int:
-    return len(text) - len(text.lstrip())
-
-
-def exclusion_line_numbers(text: str, key_re: re.Pattern[str]) -> set[int]:
-    lines = text.splitlines()
-    numbers: set[int] = set()
-    index = 0
-    while index < len(lines):
-        match = key_re.search(lines[index])
-        if not match:
-            index += 1
-            continue
-        numbers.add(index + 1)
-        depth = bracket_delta(lines[index][match.end() :])
-        follow = index + 1
-        if depth > 0:
-            while follow < len(lines) and depth > 0:
-                numbers.add(follow + 1)
-                depth += bracket_delta(lines[follow])
-                follow += 1
-        else:
-            key_indent = indent(lines[index])
-            while (
-                follow < len(lines)
-                and lines[follow].strip()
-                and indent(lines[follow]) > key_indent
-            ):
-                numbers.add(follow + 1)
-                follow += 1
-        index = follow
-    return numbers
-
-
-@dataclass(frozen=True)
-class ConfigChange:
-    paths: tuple[str, ...]
-    base_path: str | None
-    head_path: str | None
-
-
-def coverage_scope(path: str, text: str | None) -> set[int] | None:
-    if text is None or not is_config(path, SECTIONED_FILES):
-        return None
-    numbers: set[int] = set()
-    inside = False
-    for number, line in enumerate(text.splitlines(), 1):
-        header = SECTION_HEADER.match(line)
-        if header:
-            inside = bool(COVERAGE_SECTION.match(header.group("name").strip()))
-        elif inside:
-            numbers.add(number)
-    return numbers
-
-
-def scoped(
-    lines: tuple[tuple[int, str], ...], scope: set[int] | None
-) -> tuple[tuple[int, str], ...]:
-    return tuple(line for line in lines if scope is None or line[0] in scope)
-
-
-def floors(
-    lines: tuple[tuple[int, str], ...], floor_re: re.Pattern[str]
-) -> dict[str, float]:
-    found: dict[str, float] = {}
-    for _, text in lines:
-        for match in floor_re.finditer(text):
-            found[match.group("key")] = float(match.group("value"))
-    return found
-
-
-def coverage_changes(
-    repo: Path, diff: DiffRange, target: ConfigChange
-) -> tuple[LineChanges, str | None]:
-    changes = line_changes(repo, diff, *target.paths)
-    base, head = target.base_path, target.head_path
-    base_text = None if base is None else file_at(repo, diff.base, base)
-    head_text = None if head is None else file_at(repo, diff.head, head)
-    removed = scoped(
-        changes.removed, None if base is None else coverage_scope(base, base_text)
-    )
-    added = scoped(
-        changes.added, None if head is None else coverage_scope(head, head_text)
-    )
-    return LineChanges(added, removed), head_text
-
-
-def config_findings(
-    repo: Path, diff: DiffRange, target: ConfigChange, options: dict[str, Any]
-) -> list[Finding]:
-    path = target.head_path or target.paths[0]
-    changes, head_text = coverage_changes(repo, diff, target)
-    removed, added = changes.removed, changes.added
-    floor_re = key_pattern(
-        as_list(options.get("floor_keys")) or DEFAULT_FLOOR_KEYS,
-        r"(?P<value>\d+(?:\.\d+)?)",
-    )
-    found: list[Finding] = []
-    before, after = floors(removed, floor_re), floors(added, floor_re)
-    for key, old in sorted(before.items()):
-        new = after.get(key)
-        if new is None:
-            found.append(
-                Finding(RULE, path, f"coverage floor '{key}' {old:g} was removed", FIX)
-            )
-        elif new < old:
-            found.append(
-                Finding(
-                    RULE,
-                    path,
-                    f"coverage floor '{key}' lowered from {old:g} to {new:g}",
-                    FIX,
-                )
-            )
-    if head_text is None:
-        return found
-    exclusion_re = key_pattern(
-        as_list(options.get("exclusion_keys")) or DEFAULT_EXCLUSION_KEYS, ""
-    )
-    excluded = exclusion_line_numbers(head_text, exclusion_re)
-    moved = {entry_text(text) for _, text in removed}
-    for number, text in added:
-        entry = entry_text(text)
-        if number in excluded and entry not in CLOSING and entry not in moved:
-            found.append(
-                Finding(
-                    RULE,
-                    path,
-                    f"line {number} adds a coverage exclusion: {text.strip()}",
-                    FIX,
-                )
-            )
-    return found
-
-
-def change_config_findings(
-    repo: Path,
-    diff: DiffRange,
-    change: Change,
-    config_files: list[str],
-    options: dict[str, Any],
-) -> list[Finding]:
-    paths = tuple(name for name in change.paths if is_config(name, config_files))
-    if not paths:
+def floor_findings(base: list[Floor], head: list[Floor]) -> list[Finding]:
+    before = lowest(base)
+    if before is None or before.value is None:
         return []
-    kept = change.status != "D" and is_config(change.path, config_files)
-    base = change.paths[0]
-    target = ConfigChange(
-        paths,
-        base if change.status != "A" and is_config(base, config_files) else None,
-        change.path if kept else None,
-    )
-    return config_findings(repo, diff, target, options)
+    after = lowest(head)
+    if after is None or after.value is None:
+        subject = head[0] if head else before
+        problem = (
+            f"coverage floor {subject.setting} in {subject.file} is not statically readable"
+            if head
+            else f"coverage floor {before.setting} ({before.value:g}) was removed"
+        )
+        action = f"restore a literal floor of {before.value:g} or higher"
+        return [Finding(RULE, subject.file, problem, fix(action, "floor"), "floor")]
+    if after.value >= before.value:
+        return []
+    return [
+        Finding(
+            RULE,
+            after.file,
+            f"coverage floor {after.setting} lowered from {before.value:g} to {after.value:g}",
+            fix(f"restore a floor of {before.value:g} or higher", "floor"),
+            "floor",
+        )
+    ]
 
 
-def entry_text(line: str) -> str:
-    return line.strip().rstrip(",").strip()
+def show(values: tuple[str, ...]) -> str:
+    return ", ".join(values) or "nothing"
+
+
+def exclusion_findings(base: PackCoverage, head: PackCoverage) -> list[Finding]:
+    found: list[Finding] = []
+    for key in sorted(base.settings.keys() | head.settings.keys()):
+        old, new = base.settings.get(key, ()), head.settings.get(key, ())
+        if old == new:
+            continue
+        found.append(
+            Finding(
+                RULE,
+                key[0],
+                f"coverage exclusion {key[1]} changed from {show(old)} to {show(new)}",
+                fix("restore the exclusion setting from the base commit", "exclusion"),
+                "exclusion",
+            )
+        )
+    return found
+
+
+def marker_matches(pack: str, marker: str, line: str) -> bool:
+    if conventions.coverage(pack).get("marker_syntax") != "regex":
+        return marker in line
+    try:
+        return re.search(marker, line) is not None
+    except re.error:
+        return marker in line
 
 
 def pragma_findings(
-    repo: Path, diff: DiffRange, path: str, pragma: re.Pattern[str]
+    repo: Path, diff: DiffRange, change: Change, pack: str, markers: list[str]
 ) -> list[Finding]:
-    changes = line_changes(repo, diff, path)
+    pragmas = [re.compile(pattern) for pattern in conventions.coverage(pack)["pragmas"]]
+    changes = line_changes(repo, diff, *change.paths)
     moved = {text.strip() for _, text in changes.removed}
     return [
         Finding(
-            RULE, path, f"line {number} adds a coverage pragma: {text.strip()}", FIX
+            RULE,
+            change.path,
+            f"line {number} adds a coverage pragma: {text.strip()}",
+            fix(
+                "remove the pragma and cover the code with outcome or property cases",
+                "pragma",
+            ),
+            "pragma",
         )
         for number, text in changes.added
-        if pragma.search(text) and text.strip() not in moved
+        if text.strip() not in moved
+        and (
+            any(pragma.search(text) for pragma in pragmas)
+            or any(marker_matches(pack, marker, text) for marker in markers)
+        )
     ]
 
 
-def is_config(path: str, patterns: list[str]) -> bool:
-    return any(name_matches(path, pattern) for pattern in patterns)
+def problem_findings(coverage: PackCoverage) -> list[Finding]:
+    return [
+        Finding(
+            RULE,
+            path,
+            f"coverage config {problem}",
+            f"fix {path} so its coverage settings are literal values the tool reads",
+        )
+        for path, problem in coverage.problems
+    ]
+
+
+def pack_findings(
+    repo: Path,
+    config: dict[str, Any],
+    diff: DiffRange,
+    pack: str,
+    proofs: frozenset[str],
+) -> list[Finding]:
+    readers = [revision_reader(repo, diff.base), revision_reader(repo, diff.head)]
+    base, head = (
+        pack_coverage(repo, config, pack, revision, read)
+        for revision, read in zip((diff.base, diff.head), readers, strict=True)
+    )
+    floors = []
+    for coverage, read in zip((base, head), readers, strict=True):
+        found = list(coverage.floors)
+        if pack in proofs:
+            declared, problems = proofs_floor(read)
+            found += [declared] if declared is not None else []
+            coverage.problems.extend(problems)
+        floors.append(found)
+    findings = problem_findings(head)
+    findings += floor_findings(floors[0], floors[1])
+    findings += exclusion_findings(base, head)
+    excluded = as_list(checker_settings(config, "check").get("exclude"))
+    for change in changed_files(repo, diff):
+        if (
+            change.status == DELETED
+            or conventions.ignored_path(change.path)
+            or matches_any(change.path, excluded)
+            or packs.path_pack(repo, change.path) != pack
+        ):
+            continue
+        findings += pragma_findings(repo, diff, change, pack, base.markers)
+    return findings
 
 
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
-    options = checker_settings(config, CHECKER)
     try:
         diff = parse_range(argv)
-        changes = changed_files(repo, diff)
-        pragma = re.compile(
-            str(options.get("pragma_pattern") or DEFAULT_PRAGMA), re.IGNORECASE
-        )
-        config_files = as_list(options.get("config_files")) or DEFAULT_CONFIG_FILES
-        skip = as_list(options.get("pragma_skip")) or DEFAULT_PRAGMA_SKIP
-        found: list[Finding] = []
-        for change in changes:
-            path = change.path
-            found.extend(
-                change_config_findings(repo, diff, change, config_files, options)
-            )
-            if change.status == "D":
-                continue
-            if not any(name_matches(path, pattern) for pattern in skip):
-                found.extend(pragma_findings(repo, diff, path, pragma))
+        judged = harness_packs(repo, config, RULE)
+        proofs = proofs_packs(repo, config)
+        found = [
+            finding
+            for pack in judged
+            for finding in pack_findings(repo, config, diff, pack, proofs)
+        ]
     except DiffError as error:
         return [range_finding(RULE, error)]
-    approved = approved_targets(config, "ratchet")
-    return [
-        finding
-        for finding in found
-        if not any(matches(finding.path, pattern) for pattern in approved)
-    ]
+    except InventoryError as error:
+        return [Finding(RULE, ".", str(error), "run the check inside a git checkout")]
+    unique = list(dict.fromkeys(found))
+    return apply_exceptions(unique, config)

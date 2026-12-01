@@ -197,3 +197,8 @@ def placeholder_bodies(language: str) -> dict[str, Any]:
 def product_mocks(language: str) -> dict[str, Any]:
     vocabulary: dict[str, Any] = load_pack(language)["product_mocks"]
     return vocabulary
+
+
+def coverage(language: str) -> dict[str, Any]:
+    facts: dict[str, Any] = load_pack(language)["coverage"]
+    return facts

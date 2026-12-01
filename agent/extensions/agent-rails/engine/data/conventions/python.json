@@ -79,6 +79,11 @@
     "product_mocks": "https://docs.python.org/3/library/unittest.mock.html",
     "comment_syntax": {
       "#": "https://docs.python.org/3/reference/lexical_analysis.html#comments"
+    },
+    "coverage": {
+      "configs": "https://coverage.readthedocs.io/en/latest/config.html",
+      "pragmas": "https://coverage.readthedocs.io/en/latest/excluding.html",
+      "repo_checkers": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/python/guide.md#checkers"
     }
   },
   "convention_notes": [
@@ -152,5 +157,70 @@
     "libraries": ["unittest.mock", "mock", "pytest_mock"],
     "calls": []
   },
-  "entry_points": { "files": ["__main__.py"], "source": null }
+  "entry_points": {
+    "files": ["__main__.py"],
+    "source": null
+  },
+  "coverage": {
+    "configs": [
+      {
+        "files": ["pyproject.toml"],
+        "format": "toml",
+        "floor": ["tool", "coverage", "report", "fail_under"],
+        "exclusions": [
+          ["tool", "coverage", "*", "omit"],
+          ["tool", "coverage", "*", "include"],
+          ["tool", "coverage", "*", "source"],
+          ["tool", "coverage", "*", "exclude_lines"],
+          ["tool", "coverage", "*", "exclude_also"]
+        ],
+        "markers": [
+          ["tool", "coverage", "*", "exclude_lines"],
+          ["tool", "coverage", "*", "exclude_also"]
+        ]
+      },
+      {
+        "files": [".coveragerc"],
+        "format": "ini",
+        "floor": ["report", "fail_under"],
+        "exclusions": [
+          ["*", "omit"],
+          ["*", "include"],
+          ["*", "source"],
+          ["*", "exclude_lines"],
+          ["*", "exclude_also"]
+        ],
+        "markers": [
+          ["*", "exclude_lines"],
+          ["*", "exclude_also"]
+        ]
+      },
+      {
+        "files": ["setup.cfg", "tox.ini"],
+        "format": "ini",
+        "floor": ["coverage:report", "fail_under"],
+        "exclusions": [
+          ["coverage:*", "omit"],
+          ["coverage:*", "include"],
+          ["coverage:*", "source"],
+          ["coverage:*", "exclude_lines"],
+          ["coverage:*", "exclude_also"]
+        ],
+        "markers": [
+          ["coverage:*", "exclude_lines"],
+          ["coverage:*", "exclude_also"]
+        ]
+      }
+    ],
+    "marker_syntax": "regex",
+    "floor_in_proofs": false,
+    "pragmas": [
+      "#\\s*(?:pragma|PRAGMA)[:\\s]?\\s*(?:no|NO)\\s*(?:cover|COVER)"
+    ],
+    "reports": [],
+    "repo_checkers": {
+      "TEST.coverage-floor": ["python_quality/coverage.py"],
+      "TEST.coverage-ratchet": ["python_quality/coverage.py"]
+    }
+  }
 }

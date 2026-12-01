@@ -74,7 +74,17 @@ RULE_FACTS = {
             "no coverage exclusions",
             "no-cover pragmas",
             "lowering a floor",
-            "owner approval",
+            "owner exception",
+            "check floor, pragma or exclusion",
+        ),
+    ),
+    "TEST.coverage-floor": (
+        ("coverage-floor",),
+        (
+            "one line floor",
+            "catalogue minimum",
+            "proofs.toml [coverage] floor",
+            "owner exception with check minimum",
         ),
     ),
     "TEST.growth.justified": (

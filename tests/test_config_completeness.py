@@ -202,7 +202,7 @@ class ConfigCompleteTests(unittest.TestCase):
         config["approvals"] = [a for a in config["approvals"] if a["kind"] != "budget"]
         assert problems(config) == []
 
-    def test_budget_limits_and_floors_must_be_real_numbers(self) -> None:
+    def test_budget_limits_must_be_real_numbers(self) -> None:
         cases = {
             ("tests", "fast_tier_budget", "machines", 0, "wall_limit_s"): [
                 "20",
@@ -210,7 +210,6 @@ class ConfigCompleteTests(unittest.TestCase):
                 -1,
                 True,
             ],
-            ("tests", "coverage", "line_floor"): [101, -1, "85"],
         }
         for path, values in cases.items():
             for value in values:
