@@ -32,6 +32,9 @@ pytestmark = pytest.mark.seam
 CLEAN = json.loads((FIXTURES / "clean-repo.json").read_text())
 
 
+PYTHON = frozenset({"python"})
+
+
 def rule_paths(findings: list[Finding], rule_id: str) -> set[str]:
     return {finding.path for finding in findings if finding.rule_id == rule_id}
 
@@ -515,13 +518,15 @@ class CheckerCliTests(CheckerCase):
         from guardrails.commands.check import whole_repo
         from guardrails.context.config import validator
 
-        _, problems = whole_repo.configured_steps({
-            "checkers": {"check": {"run": ["diff-check"]}}
-        })
+        _, problems = whole_repo.configured_steps(
+            {"checkers": {"check": {"run": ["diff-check"]}}}, PYTHON
+        )
         assert [item.path for item in problems] == [".agentrails/config.json#checkers"]
         assert "checkers.check.run names unknown steps" in problems[0].message
 
-        steps, problems = whole_repo.configured_steps({"checkers": {"check": {}}})
+        steps, problems = whole_repo.configured_steps(
+            {"checkers": {"check": {}}}, PYTHON
+        )
         assert (steps, problems) == (list(validator.DEFAULT_STEPS), [])
         assert "adapter lint" in steps
         self.repo_config["checkers"]["check"] = {}
@@ -539,7 +544,7 @@ class CheckerCliTests(CheckerCase):
                 "check": {"repo": {"python-fanout": ["src/orders/cli/main.py"]}}
             }
         }
-        steps, problems = whole_repo.configured_steps(owned)
+        steps, problems = whole_repo.configured_steps(owned, PYTHON)
         assert problems == []
         assert steps == [
             step for step in validator.DEFAULT_STEPS if step != "python-fanout"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import sys
 import unittest
 import unittest.mock
@@ -148,6 +149,86 @@ class ConfigCliTests(CliCase):
                 assert (
                     "adapter takes one of the config's tests.adapters ['pytest']" in out
                 )
+
+
+PACK_FILES: dict[str, dict[str, str]] = {
+    "python": {"src/shop/cart.py": "VALUE = 1\n"},
+    "typescript": {"web/cart.ts": "export const total = 1;\n"},
+    "javascript": {"web/cart.mjs": "export const total = 1;\n"},
+    "go": {"svc/cart.go": "package svc\n"},
+    "shell script": {"bin/deploy": "#!/usr/bin/env bash\necho deploy\n"},
+    "shell source": {"scripts/run.sh": "echo run\n"},
+}
+PYTHON_STEP_RULES = ("FANOUT.", "PYQ", "PYS")
+
+
+class CheckPackTests(CliCase):
+    def repository(self, name: str, files: dict[str, str]) -> Path:
+        self.repo = self.repo.parent / name.replace(" ", "-")
+        run_text(["git", "init", "-q", str(self.repo)], check=True, timeout=60)
+        for path, text in files.items():
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        run_text(["git", "-C", str(self.repo), "add", "-A"], check=True, timeout=60)
+        return self.repo
+
+    def check_rules(self) -> set[str]:
+        _, out, _ = self.run_cli(*self.located("check"))
+        return {
+            line.split(": ")[1]
+            for line in out.splitlines()
+            if not line.startswith("remediation ") and line.count(": ") >= 2
+        }
+
+    def test_default_steps_judge_only_the_language_packs_the_repository_has(
+        self,
+    ) -> None:
+        for name, files in PACK_FILES.items():
+            with self.subTest(pack=name):
+                self.repository(name, files)
+                self.write_config(fixture())
+                python_rules = {
+                    rule
+                    for rule in self.check_rules()
+                    if rule.startswith(PYTHON_STEP_RULES)
+                }
+                assert ("FANOUT.general" in python_rules) == (name == "python")
+                assert python_rules == set() or name == "python"
+
+    def test_python_outside_the_owned_code_brings_no_python_steps(self) -> None:
+        files = {
+            **PACK_FILES["typescript"],
+            "node_modules/lib/setup.py": "VALUE = 1\n",
+            "third_party/vendored.py": "VALUE = 1\n",
+        }
+        self.repository("excluded", files)
+        values = fixture()
+        values["checkers"] = {"check": {"exclude": ["third_party/**"]}}
+        self.write_config(values)
+        assert not any(
+            rule.startswith(PYTHON_STEP_RULES) for rule in self.check_rules()
+        )
+
+    def test_config_check_refuses_a_run_step_for_a_missing_pack(self) -> None:
+        values = fixture()
+        values["checkers"] = {"check": {"run": ["python-fanout", "surface-lint"]}}
+        for name, problems in (
+            (
+                "typescript",
+                [
+                    "checkers.check.run: names steps ['python-fanout'] for language "
+                    "packs this repository lacks (it has ['typescript']); remove them"
+                ],
+            ),
+            ("python", []),
+        ):
+            with self.subTest(pack=name):
+                self.repository(name, PACK_FILES[name])
+                self.write_config(values)
+                code, out, _ = self.run_cli(*self.located("config-check"))
+                assert json.loads(out)["problems"] == problems
+                assert code == (1 if problems else 0)
 
 
 if __name__ == "__main__":

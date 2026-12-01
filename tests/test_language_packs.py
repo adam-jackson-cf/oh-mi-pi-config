@@ -249,6 +249,27 @@ class LanguagePackTests(unittest.TestCase):
             assert "directory" in pack
             assert "placement" in pack
 
+    def test_a_shebang_names_the_pack_of_an_extensionless_script(self) -> None:
+        for interpreter in conventions.load_pack("shell")["shebang_interpreters"]:
+            for line in (
+                f"#!/bin/{interpreter}",
+                f"#! /usr/local/bin/{interpreter} -e",
+                f"#!/usr/bin/env {interpreter}",
+                f"#!/usr/bin/env -S {interpreter} -eu",
+            ):
+                with self.subTest(line=line):
+                    assert conventions.shebang_pack(line) == "shell"
+        for line in (
+            "#!/usr/bin/env python3",
+            "#!/usr/bin/env node",
+            "#!/bin/bashful",
+            "# bash",
+            "echo hi",
+            "",
+        ):
+            with self.subTest(line=line):
+                assert conventions.shebang_pack(line) is None
+
 
 class TestSourceTests(unittest.TestCase):
     def test_runner_patterns_support_files_and_holder_folders_are_test_source(

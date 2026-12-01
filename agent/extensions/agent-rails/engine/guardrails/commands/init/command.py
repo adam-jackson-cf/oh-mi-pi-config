@@ -18,6 +18,7 @@ from guardrails.commands.init import (
     lsp,
     native_languages,
     native_python,
+    repo_controls,
     sections_draft,
 )
 from guardrails.context.config.section_schema import ConfigValueError
@@ -164,6 +165,10 @@ def initialise(
     settings = sections_draft.load_settings(options.settings)
     notes = lsp.notes(lsp.detect(repo))
     sections, report = sections_draft.drafted_sections(base, settings, notes)
+    sections["checkers"], owned = repo_controls.drafted_checkers(
+        repo, sections["checkers"]
+    )
+    report += owned
     sections["checkers"], python_report = with_python_checker(
         repo, sections["checkers"]
     )

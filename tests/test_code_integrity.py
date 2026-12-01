@@ -358,7 +358,7 @@ class IntegrityCodeTests(IntegrityCase):
             **BASE_REPO_CONFIG,
             "checkers": {
                 **BASE_REPO_CONFIG.get("checkers", {}),
-                "check": {"run": ["python-quality"], "exclude": ["**"]},
+                "check": {"run": ["surface-lint"], "exclude": ["**"]},
             },
         }
         write_config(self.repo.path, config(**repo_config))
@@ -497,7 +497,7 @@ class StagedDiffCheckTests(IntegrityCase):
             **BASE_REPO_CONFIG,
             "checkers": {
                 **BASE_REPO_CONFIG["checkers"],
-                "check": {"run": ["python-quality"], "exclude": ["**"]},
+                "check": {"run": ["surface-lint"], "exclude": ["**"]},
             },
         }
         self.repo.commit({"tests/fixtures/golden/out.txt": "old\n"}, repo_config)

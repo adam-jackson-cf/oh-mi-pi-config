@@ -431,6 +431,53 @@ class PythonCheckerDraftTests(InitCase):
         assert any("ghost" in line for line in output.splitlines()), output
 
 
+PYTHON_GATE = (
+    ROOT
+    / "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations"
+    / "python/gate/python_quality"
+)
+
+
+class RepoControlTests(InitCase):
+    def track_gate(self, home: str, names: tuple[str, ...]) -> None:
+        for name in names:
+            self.write(
+                f"{home}/python_quality/{name}", (PYTHON_GATE / name).read_text()
+            )
+        self.write("src/target/__init__.py", "")
+        git(self.repo, "add", "-A")
+
+    def test_the_repository_s_own_pack_gate_takes_the_steps_its_files_carry(
+        self,
+    ) -> None:
+        self.track_gate("checks/gate", ("code_rules.py", "fanout.py", "scalability.py"))
+        code, output = self.init()
+        assert code == 0, output
+        home = "checks/gate/python_quality"
+        assert self.draft()["checkers"]["check"]["repo"] == {
+            "python-quality": [f"{home}/code_rules.py"],
+            "python-fanout": [f"{home}/fanout.py"],
+            "python-scalability": [f"{home}/scalability.py"],
+        }
+        assert (
+            f"init: checkers.check.repo.python-fanout: the repository's own "
+            f"{home}/fanout.py carries this step" in output
+        )
+        assert not HARNESS_NAME.search(output), output
+
+    def test_a_step_the_config_already_runs_and_untracked_gates_stay(self) -> None:
+        values = config(checkers={"check": {"run": ["python-fanout"]}})
+        self.track_gate("gate", ("fanout.py", "scalability.py"))
+        write_config(self.repo, values)
+        self.write("gate/python_quality/code_rules.py", "VALUE = 1\n")
+        code, output = self.init()
+        assert code == 0, output
+        assert self.draft()["checkers"]["check"] == {
+            "run": ["python-fanout"],
+            "repo": {"python-scalability": ["gate/python_quality/scalability.py"]},
+        }
+
+
 class RequiredChecksTests(InitCase):
     """Required checks come from gh; any gh failure is reported, never guessed."""
 
