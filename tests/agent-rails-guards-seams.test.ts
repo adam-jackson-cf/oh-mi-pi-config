@@ -389,7 +389,7 @@ test("command substitutions enforce hook checks without executing shell expansio
 	} finally { h.cleanup(); }
 });
 
-test("Python launchers: the rails read the script or local module any launcher runs, and trust only their own CI runner", async () => {
+test("interpreters and pack runners: the rails read the script, local module or Go package any launcher runs, and trust only their own CI runner", async () => {
 	const h = harness();
 	try {
 		h.govern();
@@ -409,6 +409,26 @@ test("Python launchers: the rails read the script or local module any launcher r
 		for (const command of ["python3 tidy.py", "uv run tidy.py", "python3 -m pytest -q tests", "uv run pytest -q", "python3 -m http.server"]) {
 			assert.equal(await h.call("bash", { command }), undefined, command);
 		}
+		const goPush = "package main\n\nimport \"os/exec\"\n\nfunc main() {\n\t_ = exec.Command(\"git\", \"push\").Run()\n}\n";
+		const goTidy = "package main\n\nfunc main() {}\n";
+		const tsPush = "import { execSync } from \"node:child_process\";\nexecSync(\"git push origin main\");\n";
+		for (const dir of ["gopush", "gotidy"]) mkdirSync(join(h.root, dir));
+		const sources: [string, string][] = [["push.go", goPush], ["gopush/main.go", goPush], ["gotidy/main.go", goTidy], ["tidy.go", goTidy],
+			["push.ts", tsPush], ["tidy.ts", "console.log(1);\n"]];
+		for (const [file, text] of sources) writeFileSync(join(h.root, file), text);
+		for (const command of [
+			"go run push.go", "go run ./gopush", "go run -tags boundary ./gopush", "go -C gopush run .", "go run tidy.go gh",
+			"go run golang.org/x/tools/cmd/stringer@latest", "go run ./gomissing", "tsx push.ts",
+			"tsx watch push.ts", "npx tsx push.ts", "ts-node push.ts", "deno run -A push.ts", "deno eval 'new Deno.Command(\"git\")'",
+			"bun run push.ts", "node --import tsx push.ts", "bun tidy.ts gh",
+		]) assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
+		for (const command of ["tsx made.ts && git status", "go run -exec ./wrap.sh ./gotidy && git status"]) {
+			assertBlocked(await h.call("bash", { command }), "in a command with a git/gh word, cannot be checked", command);
+		}
+		for (const command of [
+			"go run tidy.go", "go run ./gotidy", "go -C gotidy run .", "go build ./...", "go test ./...", "tsx tidy.ts", "ts-node tidy.ts",
+			"deno run tidy.ts", "bun run tidy.ts", "node --import tsx tidy.ts", "bun test tests && git status", "bun run lint && git status",
+		]) assert.equal(await h.call("bash", { command }), undefined, command);
 	} finally { h.cleanup(); }
 });
 
