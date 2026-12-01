@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from typing import Any
 USAGE = """Fail when a repository's proofs.toml claims are not enforced and proven.
 
 Usage:
-  python3 validator.py --root <repo> [--proofs <file>] [--catalog <catalogue.json>] \\
+  python3 validator.py --root <repo> [--proofs <file>] [--catalog <catalogue.json>] [--base <commit>] \\
       [--structure-only] [--live-host-query]
 
 Reads proofs.toml (default <root>/proofs.toml) and the repo files it names. For every claim it checks
@@ -25,7 +26,9 @@ GATE.self-check must name one too. A later point (a scheduled or manual job) nam
 required merge status. Command-evidence exclusions run every time, except `host = true` ones, which run
 with host claims only under --live-host-query. With --catalog it also proves that every catalogue rule
 is covered by exactly one claim, with the enforcement point its evidence kind needs and, for a
-bespoke rule, a canary naming it, or by one approved exclusion of a conditional rule.
+bespoke rule, a canary naming it, or by one approved exclusion of a conditional rule. With --base (the CI
+validator job) it fails every rule pattern a claim held in the proofs file at that commit that no claim holds
+now, unless a [[not_applicable]] entry or an unexpired check = "claim" exception names it.
 --structure-only checks every field and path without running canaries or the hook check: planning
 evidence, never proof. Writes nothing. Its behaviour is the shipped-validator contract; a conformance runner
 proves it and any native port.
@@ -141,12 +144,22 @@ def _has_ref(root: Path, path: object, ref: object, owner: str) -> None:
         raise CoverageError(f"{owner}: {path} lacks ref: {needle}")
 
 
+def _child_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
 def _run(
     argv: list[str], root: Path, owner: str, timeout: int
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            argv, cwd=root, capture_output=True, text=True, check=False, timeout=timeout
+            argv,
+            cwd=root,
+            env=_child_environment(),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CoverageError(f"{owner}: command could not complete: {argv[0]}") from exc
@@ -380,6 +393,7 @@ def _origin_repository(root: Path) -> str | None:
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "remote", "get-url", "origin"],
+            env=_child_environment(),
             capture_output=True,
             text=True,
             check=False,
@@ -646,6 +660,57 @@ def validate(
     return sorted(errors), unqueried
 
 
+def _patterns(proofs: dict[str, Any]) -> set[str]:
+    claims = proofs.get("claim")
+    return {
+        rule
+        for claim in (claims if isinstance(claims, list) else [])
+        if isinstance(claim, dict) and isinstance(claim.get("rules"), list)
+        for rule in claim["rules"]
+        if isinstance(rule, str)
+    }
+
+
+def _claim_exception(entry: object, rule: str, path: str) -> bool:
+    if not isinstance(entry, dict) or entry.get("rule") != rule or entry.get("check") != "claim":
+        return False
+    if not isinstance(entry.get("path"), str) or not fnmatchcase(path, entry["path"]):
+        return False
+    try:
+        _expiry(str(entry.get("expires")), "exception")
+    except CoverageError:
+        return False
+    return True
+
+
+def _base_errors(root: Path, path: Path, proofs: dict[str, Any], base: str) -> list[str]:
+    logical = path.parent.resolve() / path.name
+    if not logical.is_relative_to(root) or not path.resolve().is_relative_to(root):
+        raise CoverageError("base: proofs file is outside the root")
+    relative = logical.relative_to(root).as_posix()
+    if _run(["git", "cat-file", "-e", f"{base}^{{commit}}"], root, "base", 30).returncode != 0:
+        raise CoverageError(f"base: commit not found: {base}")
+    if _run(["git", "cat-file", "-e", f"{base}:{relative}"], root, "base", 30).returncode != 0:
+        return []
+    try:
+        before = tomllib.loads(_run(["git", "show", f"{base}:{relative}"], root, "base", 30).stdout)
+    except tomllib.TOMLDecodeError as exc:
+        raise CoverageError(f"base: cannot read proofs file: {exc}") from exc
+    entries = proofs.get("not_applicable")
+    excluded = (
+        {entry.get("rule") for entry in entries if isinstance(entry, dict)}
+        if isinstance(entries, list)
+        else set()
+    )
+    exceptions = proofs.get("exception")
+    exceptions = exceptions if isinstance(exceptions, list) else []
+    return [
+        f"{pattern}: claim removed since base"
+        for pattern in sorted(_patterns(before) - _patterns(proofs) - excluded)
+        if not any(_claim_exception(entry, pattern, relative) for entry in exceptions)
+    ]
+
+
 def _load(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as handle:
@@ -672,6 +737,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--catalog", type=Path, help="prove catalogue coverage (skill runs)"
     )
+    parser.add_argument("--base", help="fail claims removed since this commit (CI runs)")
     parser.add_argument("--structure-only", action="store_true")
     parser.add_argument(
         "--live-host-query",
@@ -684,7 +750,8 @@ def main(argv: list[str] | None = None) -> int:
         print("proofs FAIL: target root is missing", file=sys.stderr)
         return 2
     try:
-        proofs = _load(args.proofs or root / "proofs.toml")
+        path = args.proofs or root / "proofs.toml"
+        proofs = _load(path)
         catalog = _catalog(args.catalog) if args.catalog else None
         errors, unqueried = validate(
             root,
@@ -693,6 +760,8 @@ def main(argv: list[str] | None = None) -> int:
             structure_only=args.structure_only,
             live_host_query=args.live_host_query,
         )
+        if args.base:
+            errors = sorted(errors + (_guard(errors, _base_errors, root, path, proofs, args.base) or []))
     except CoverageError as exc:
         errors, unqueried = [str(exc)], []
     if errors:

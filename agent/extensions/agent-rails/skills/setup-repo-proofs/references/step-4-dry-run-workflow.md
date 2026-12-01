@@ -54,6 +54,12 @@ before changing the target.
 8. Make `TEST.budget.t1-time`'s `baseline_runs_min` idle measure runs of the hook's T1 tests on the owner's machine and recommend the
    slowest run's T1 wall clock plus 20%, rounded up to a whole second, as that machine's limit; with no idle run possible the rule stays
    `blocked` and the result names the measure command.
+   Measure the coverage baseline for `TEST.coverage-floor` ([test evidence](test-evidence.md) "Coverage"): run CI's full T1 and T2 tests
+   with the coverage tool on the unfixed clone, over owned files only, and record the whole-repository percentage in the contract's metric,
+   the files under the catalogue's `minimum_floor_percent` sorted by uncovered lines, and each existing pragma and exclusion setting. At or
+   above the minimum, recommend `land` with the floor at the minimum. Below it, recommend `hold`: the checker and its canaries are
+   built and proven, the rule stays `blocked` with the measured percentage as its finding, and the work to reach the minimum (the
+   uncovered lines per file) is reported with the other fix work. Tests that cannot run make the measurement `unknown`, never zero.
    In a linked worktree of the temporary clone, add an untracked file that violates a rule, then commit one change the candidate gate
    accepts through the candidate hook from that worktree: the commit succeeds, and the clone's refs, branches and Git config are unchanged afterwards.
    Run the candidate hook and CI jobs' entrypoint calls with the owner's own `PATH` as well as the candidate environment, and report

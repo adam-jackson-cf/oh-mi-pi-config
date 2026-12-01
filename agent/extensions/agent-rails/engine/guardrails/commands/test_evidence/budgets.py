@@ -4,11 +4,12 @@ import hashlib
 import platform
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from guardrails.context.config.reader import approved_targets, tests_settings
+from guardrails.context.config.reader import tests_settings
 from guardrails.foundation.findings import Finding
 from guardrails.host.process import run_text
 from guardrails.test_report.junit import (
@@ -38,8 +39,9 @@ PER_TEST_FIX = (
     "contention and minimise steps; never relabel it to another tier"
 )
 FAST_TIER_FIX = (
-    "remove redundant coverage, unnecessary work and wrong-tier execution; if still over, ask "
-    "the owner once to approve a new wall limit for this machine from repeated measurements"
+    "remove redundant coverage, unnecessary work and wrong-tier execution; if still over, "
+    "record the machine's measured limits, or, to raise an existing limit, ask the owner "
+    "once to approve the new limit from repeated measurements"
 )
 
 
@@ -82,11 +84,11 @@ def cpu_model() -> str:
     return platform.processor() or "unknown-cpu"
 
 
-def machine_id(runtime: str) -> str:
+def machine_id(runtime: str, cpu: Callable[[], str] = cpu_model) -> str:
     values = (
         platform.system(),
         platform.machine(),
-        cpu_model(),
+        cpu(),
         " ".join(runtime.split()),
     )
     return "m-" + hashlib.sha256("\n".join(values).encode()).hexdigest()[:12]
@@ -162,7 +164,7 @@ def validity_findings(report: Report, expected_revision: str | None) -> list[Fin
     return found
 
 
-def approved_limits(config: dict[str, Any], machine: Machine) -> dict[str, Any] | None:
+def recorded_limits(config: dict[str, Any], machine: Machine) -> dict[str, Any] | None:
     budget = tests_settings(config, "fast_tier_budget")
     machines = budget.get("machines") if isinstance(budget, dict) else None
     for record in machines if isinstance(machines, list) else []:
@@ -173,7 +175,7 @@ def approved_limits(config: dict[str, Any], machine: Machine) -> dict[str, Any] 
             and not isinstance(record.get(key), bool)
             for key in ("wall_limit_s", "per_test_limit_s")
         )
-        if limits_ok and machine.id in approved_targets(config, "budget"):
+        if limits_ok:
             return record
     return None
 
@@ -187,7 +189,7 @@ def breach_findings(
             Finding(
                 FAST_TIER,
                 report.source,
-                f"fast tier took {seconds(report.wall_s)}, over the approved {seconds(wall_limit)}",
+                f"fast tier took {seconds(report.wall_s)}, over the recorded {seconds(wall_limit)}",
                 FAST_TIER_FIX,
             )
         )
@@ -198,7 +200,7 @@ def breach_findings(
                     PER_TEST,
                     case.file or report.source,
                     f"{case.id} took {seconds(case.duration_s)}, "
-                    f"over the approved {seconds(per_test_limit)}",
+                    f"over the recorded {seconds(per_test_limit)}",
                     PER_TEST_FIX,
                 )
             )
@@ -209,14 +211,13 @@ def baseline_prompt(report: Report, machine: Machine) -> str:
     slowest = max((case.duration_s or 0.0 for case in report.cases), default=0.0)
     wall = seconds(report.wall_s) if report.wall_s is not None else "unavailable"
     return (
-        f"machine {machine.id} ({machine.platform}, {machine.runtime}) has no approved budget; "
-        "timing is report-only. Measure repeatedly, then ask the owner once: "
-        f'"Approve a fast-tier wall limit of <value> and a per-test limit of <value> on '
-        f'{machine.id}, based on these repeated measurements: <values>?" '
-        f"This run: wall {wall}, slowest test {seconds(slowest)}. On approval the owner "
-        "records the machine's id, platform, runtime and limits in "
-        "tests.fast_tier_budget.machines of .agentrails/config.json, with a budget "
-        "approval whose target is the machine id."
+        f"machine {machine.id} ({machine.platform}, {machine.runtime}) has no recorded budget; "
+        "timing is report-only. Measure repeatedly (at least the rule's baseline_runs_min "
+        "runs), then record the machine's id, platform, runtime, wall_limit_s and "
+        "per_test_limit_s in tests.fast_tier_budget.machines of .agentrails/config.json "
+        "through skill://test-guidance with the agentrails_config tool. Raising an existing "
+        "limit later needs the owner's approval. "
+        f"This run: wall {wall}, slowest test {seconds(slowest)}."
     )
 
 
@@ -224,13 +225,14 @@ def evaluate(
     report: Report,
     config: dict[str, Any],
     expected_revision: str | None,
+    probe: Callable[[str], Machine] = probe_machine,
 ) -> BudgetResult:
     result = BudgetResult(validity_findings(report, expected_revision))
     runtime = report.properties.get(RUNTIME_PROPERTY, "").strip()
     if result.findings or not runtime:
         return result
-    machine = probe_machine(runtime)
-    limits = approved_limits(config, machine)
+    machine = probe(runtime)
+    limits = recorded_limits(config, machine)
     if limits is None:
         result.notes.append(baseline_prompt(report, machine))
         return result

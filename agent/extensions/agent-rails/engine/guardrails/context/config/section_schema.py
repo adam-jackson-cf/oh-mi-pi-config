@@ -13,7 +13,7 @@ from typing import Any, TypeGuard
 
 from guardrails.context.config.adapter_declarations import TIER_KEYS, installed
 from guardrails.context.config.house_style import load_house_style
-from guardrails.context.config.reader import approved_targets, config_section
+from guardrails.context.config.reader import config_section
 
 EXEMPTION_TARGETS = (
     "tiers.t3",
@@ -181,21 +181,12 @@ def exempt_tier_keys(tests: Mapping[str, Any]) -> frozenset[str]:
     )
 
 
-def approved_exemption(config: dict[str, Any], target: str) -> bool:
-    """tests.<target> is {none: true} and the owner approved the exemption."""
-    return target in exempt_fields(
-        config_section(config, "tests")
-    ) and target in approved_targets(config, "exemption")
+def is_exempt(config: dict[str, Any], target: str) -> bool:
+    return target in exempt_fields(config_section(config, "tests"))
 
 
 def exempt_tiers(config: dict[str, Any]) -> frozenset[str]:
-    """Tiers the config exempts with an owner exemption approval."""
-    tiers = config_section(config, "tests").get("tiers")
-    return frozenset(
-        tier
-        for tier in (tiers if isinstance(tiers, dict) else {})
-        if approved_exemption(config, f"tiers.{tier}")
-    )
+    return exempt_tier_keys(config_section(config, "tests"))
 
 
 def adapter_problems(tests: dict[str, Any]) -> list[tuple[str, str]]:

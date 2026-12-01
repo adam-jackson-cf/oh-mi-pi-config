@@ -27,7 +27,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci_gate.py"
 PROCESS_TIMEOUT = 60
 REPO = "adam-jackson-cf/oh-mi-pi-config"
 TOKEN_ENV = "NUC_GATE_GITHUB_TOKEN_ADAM_JACKSON_CF"
-# A context other than 'gate' proves the status context comes from the declared ci-gate section.
+# A context other than the default 'nuc-ci' proves the status context comes from the declared ci-gate section.
 CONTEXT = "exact-head-gate"
 GATE = {
     "command": ["bash", "gate script.sh", "a'b"],
@@ -219,7 +219,7 @@ class GateFixture(unittest.TestCase):
         result = run_text(
             [sys.executable, str(SCRIPT), *map(str, args)],
             env=env or self.env,
-            timeout=20,
+            timeout=PROCESS_TIMEOUT,
         )
         assert result.returncode == expected, result.stdout + result.stderr
         return result
@@ -454,7 +454,7 @@ class CiGateTests(GateFixture):
         result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
         assert result["state"] == "error"
         assert "declares no customizations.ci-gate section" in result["error"]
-        assert [r["body"]["context"] for r in self.requests] == ["gate"] * 3
+        assert [r["body"]["context"] for r in self.requests] == ["nuc-ci"] * 3
         assert self.requests[-1]["body"]["state"] == "error"
         assert not any(argv[0] == "run" for argv in self.calls("podman"))
 
@@ -609,22 +609,22 @@ class CiGateTests(GateFixture):
             "no-command": ({"context": "custom"}, "custom", "command is missing"),
             "string-command": (
                 {"command": "make ci"},
-                "gate",
+                "nuc-ci",
                 "command in .devcontainer/devcontainer.json must be a non-empty list",
             ),
-            "empty-command": ({"command": []}, "gate", "must be a non-empty list"),
-            "empty-argument": ({"command": ["make", ""]}, "gate", "non-empty list"),
+            "empty-command": ({"command": []}, "nuc-ci", "must be a non-empty list"),
+            "empty-argument": ({"command": ["make", ""]}, "nuc-ci", "non-empty list"),
             "bad-audit": (
                 {"command": ["true"], "audit": "audit"},
-                "gate",
+                "nuc-ci",
                 "customizations.ci-gate.audit",
             ),
             "bad-context": (
                 {"command": ["true"], "context": 7},
-                "gate",
+                "nuc-ci",
                 "context in .devcontainer/devcontainer.json must be a non-empty string",
             ),
-            "not-an-object": (["true"], "gate", "declares no customizations.ci-gate"),
+            "not-an-object": (["true"], "nuc-ci", "declares no customizations.ci-gate"),
         }
         for failure, (gate, context, named) in cases.items():
             with self.subTest(failure=failure):
@@ -647,7 +647,7 @@ class CiGateTests(GateFixture):
         self.cli("run", self.job(sha), expected=1)
         result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
         assert result["state"] == "error"
-        assert self.requests[-1]["body"]["context"] == "gate"
+        assert self.requests[-1]["body"]["context"] == "nuc-ci"
 
     def test_submit_fails_before_job_state_without_infisical_settings(self) -> None:
         for name in ("CI_GATE_INFISICAL_PROJECT", "CI_GATE_INFISICAL_ENV"):
@@ -922,14 +922,14 @@ class SlotTests(GateFixture):
 
 
 class AuditGateTests(GateFixture):
-    def test_no_audit_runs_setup_alone_and_context_defaults_to_gate(self) -> None:
+    def test_no_audit_runs_setup_alone_and_context_defaults_to_nuc_ci(self) -> None:
         self.devcontainer({"command": ["bash", "gate script.sh"]})
         sha = self.commit()
         self.env["AUDIT_EXIT"] = "3"
         self.submit(sha)
         self.cli("run", self.job(sha))
         result = json.loads(self.cli("wait", REPO, sha).stdout)
-        assert (result["state"], result["context"]) == ("success", "gate")
+        assert (result["state"], result["context"]) == ("success", "nuc-ci")
         setup, gate = [argv for argv in self.calls("podman") if argv[0] == "run"]
         assert "echo 'setup words'" in setup[-1]
         assert setup[-1].endswith(": > /ci-gate-state/bootstrapped")

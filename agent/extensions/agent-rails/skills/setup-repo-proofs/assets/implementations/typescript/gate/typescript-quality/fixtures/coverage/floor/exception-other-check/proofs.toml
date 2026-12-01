@@ -1,0 +1,7 @@
+[[exception]]
+rule = "TEST.coverage-ratchet"
+path = "vitest.config.ts"
+reason = "legacy suite"
+approved_by = "owner"
+expires = "2999-12-31"
+check = "floor"

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -41,6 +42,7 @@ def git(repo_root: Path, *arguments: str) -> None:
     subprocess.run(
         ["git", "-c", "init.defaultBranch=main", "-C", str(repo_root), *arguments],
         capture_output=True,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
         check=True,
         timeout=60,
     )

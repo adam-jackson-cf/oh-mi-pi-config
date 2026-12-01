@@ -25,9 +25,14 @@ It needs Git and a POSIX `sh`.
 ## Interface
 
 - Arguments: `--root <repo>` (required), `--proofs <file>` (default `<root>/proofs.toml`), `--catalog <catalogue.json>`,
-  `--structure-only`, `--live-host-query`. Any other argument is a usage error.
+  `--base <commit>`, `--structure-only`, `--live-host-query`. Any other argument is a usage error.
 - `--catalog` is for skill runs: every catalogue ID matches exactly one claim pattern or exclusion, an `always` rule is never
   excluded, and each covering claim has the point its `evidence_kind` needs. The shipped validator runs without it.
+- `--base <commit>` (CI validator job) reads the proofs file at that commit by its logical path (never a symlink's target)
+  and, in every mode, fails each `rules` pattern no current claim holds (`<pattern>: claim removed since base`;
+  narrowing `A.*` to `A.x` removes it) unless a `[[not_applicable]]` entry or an unexpired `check = "claim"` exception matching
+  the proofs file names it; an absent file compares nothing. Errors also: `base: commit not found: <commit>`,
+  `base: cannot read proofs file: <message>`, `base: proofs file is outside the root`.
 - `--structure-only` checks every field and path without running canaries or the hook check; command-evidence exclusions
   still run, and host queries run only with `--live-host-query`: planning evidence, never proof.
 - Exit 0 prints `proofs PASS`, `proofs PASS_WITH_APPROVED_EXCLUSIONS` (any `[[not_applicable]]`) or `proofs STRUCTURE_ONLY`, each
@@ -37,7 +42,8 @@ It needs Git and a POSIX `sh`.
   dependency_audit, no claims) start with that key, and catalogue-coverage errors with the rule ID or pattern; an unparsable file reports
   `cannot read proofs file: <name>: <parser message>`, the parser message being the language's own.
 - Exit 2: the root is not a directory (`proofs FAIL: target root is missing`) or the arguments are invalid.
-- It writes nothing, follows symlinks only inside the root and runs every command with the root as its working directory.
+- It writes nothing, follows symlinks only inside the root and runs every command with the root as its working directory and
+  without its caller's `GIT_*` variables.
 
 ## Schema
 
@@ -82,17 +88,17 @@ argv arrays. Only these top-level keys are allowed:
   the host (it then runs only with `--live-host-query`).
 - `[[exception]]`: an owner-approved exception for a repo checker: `rule`, `path` (a glob, or the test ID `<file>::<name>` for a
   rule that judges individual tests), `reason`, `approved_by`, `expires` (a quoted `YYYY-MM-DD` date; the validator fails once the
-  UTC date passes it) and optional `check` (one sub-check of the rule).
+  UTC date passes it) and optional `check` (one sub-check; unset covers every check).
   A deferral is a `TEST.tier-selectors` exception whose `path` is the deferred test's ID or its file; its `reason` names the job
   that runs it and the budget it breaks or the environment it needs and the point that lacks it.
   Third-party tool suppressions stay in the tool's config.
 - Settings with no native home, each a table read only by the repo checker that needs it; omit any the target does not use:
   `[structure]` (tiers, import package, source root, owners, ownership areas), `[layout]` (support and fixtures folders, test file
   patterns; never a list of owned names tests may patch),
-  `[test_budget]` (approved limits per machine), `[python_quality]` (the settings the Python reference
+  `[test_budget]` (limits per machine), `[python_quality]` (the settings the Python reference
   checkers read), `[surface]`
   (the lever's command, doctor marker and directory arguments, the feature map path, the journey pattern), `[identity_artefacts]`
   (path to the reason test-only work never changes it), `[golden]` (golden-file globs and the change-record file), `[coverage]`
-  (the floor, for a coverage tool with no floor setting such as `go test -cover` or kcov) and
+  (`floor`, only for a tool with no floor setting, such as kcov) and
   `[dependency_audit]` (`excluded`, an array of `{path, origin}` tables: an exact repo-relative lock path, with no `*?[`, no `..`
   and no leading `/`, and a nonempty `origin`; the validator checks only this shape).
