@@ -1,0 +1,66 @@
+{
+  "about": "The language server guardrails init proves for each language pack (engine/data/conventions) a repository holds: init starts the server on PATH and asks it for the references of a symbol the definition pattern finds in the pack's source, else in the canary files written to a scratch workspace with the repository's workspace_files copied in. native names a repository-pinned server that replaces the default from min_major of its package's version.",
+  "servers": {
+    "python": {
+      "server": "pyright-langserver",
+      "arguments": ["--stdio"],
+      "install": "install pyright (npm install -g pyright, or uv tool install pyright)",
+      "language_id": "python",
+      "definition": "^(?:async\\s+def|def|class)\\s+(?P<name>[A-Za-z_]\\w*)",
+      "workspace_files": ["pyproject.toml"],
+      "canary_files": {
+        "agent_rails_lsp_canary.py": "def agent_rails_lsp_canary():\n    return 1\n",
+        "agent_rails_lsp_caller.py": "from agent_rails_lsp_canary import agent_rails_lsp_canary\n\nagent_rails_lsp_canary()\n"
+      },
+      "source": "https://microsoft.github.io/pyright/#/installation"
+    },
+    "typescript": {
+      "server": "typescript-language-server",
+      "arguments": ["--stdio"],
+      "install": "npm install -g typescript typescript-language-server",
+      "language_id": "typescript",
+      "definition": "^export\\s+(?:async\\s+)?(?:function|class|const|let)\\s+(?P<name>[A-Za-z_$][\\w$]*)",
+      "workspace_files": ["package.json", "tsconfig.json"],
+      "canary_files": {
+        "agent-rails-lsp-canary.ts": "export function agentRailsLspCanary(): number {\n  return 1;\n}\n",
+        "agent-rails-lsp-caller.ts": "import { agentRailsLspCanary } from \"./agent-rails-lsp-canary\";\n\nagentRailsLspCanary();\n"
+      },
+      "native": {
+        "package": "node_modules/typescript/package.json",
+        "min_major": 7,
+        "server": "bin/tsc",
+        "arguments": ["--lsp", "--stdio"],
+        "install": "install the repository's pinned TypeScript with its package manager",
+        "source": "https://github.com/microsoft/typescript-go#what-works-so-far"
+      },
+      "source": "https://github.com/typescript-language-server/typescript-language-server#installing"
+    },
+    "go": {
+      "server": "gopls",
+      "arguments": ["serve"],
+      "install": "go install golang.org/x/tools/gopls@latest",
+      "language_id": "go",
+      "definition": "^func\\s+(?:\\([^)]*\\)\\s*)?(?P<name>[A-Za-z_]\\w*)",
+      "workspace_files": [],
+      "canary_files": {
+        "go.mod": "module agentrailslspcanary\n\ngo 1.21\n",
+        "canary.go": "package agentrailslspcanary\n\nfunc AgentRailsLspCanary() int {\n\treturn 1\n}\n",
+        "caller.go": "package agentrailslspcanary\n\nvar _ = AgentRailsLspCanary()\n"
+      },
+      "source": "https://go.dev/gopls/#installation"
+    },
+    "shell": {
+      "server": "bash-language-server",
+      "arguments": ["start"],
+      "install": "npm install -g bash-language-server",
+      "language_id": "shellscript",
+      "definition": "^(?:function\\s+)?(?P<name>[A-Za-z_]\\w*)\\s*\\(\\s*\\)",
+      "workspace_files": [],
+      "canary_files": {
+        "agent-rails-lsp-canary.sh": "#!/bin/sh\nagent_rails_lsp_canary() {\n  echo 1\n}\n",
+        "agent-rails-lsp-caller.sh": "#!/bin/sh\n. ./agent-rails-lsp-canary.sh\nagent_rails_lsp_canary\n"
+      },
+      "source": "https://github.com/bash-lsp/bash-language-server#installation"
+    }
+  }
+}

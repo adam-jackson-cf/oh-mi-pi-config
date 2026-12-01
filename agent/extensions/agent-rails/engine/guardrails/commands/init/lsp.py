@@ -12,66 +12,28 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any
 
+from guardrails.context.config import packs
 from guardrails.foundation import conventions
 from guardrails.foundation.child_env import repo_environment
 from guardrails.foundation.findings import Finding, config_label
-from guardrails.foundation.source.tree import languages
+from guardrails.foundation.inventory import InventoryError, repo_paths
 from guardrails.host.process import start_piped
 
 RULE = "CONFIG.complete"
 DEFAULT_TIMEOUT_S = 60.0
-PYTHON_CANARY = (
-    ("agent_rails_lsp_canary.py", "def agent_rails_lsp_canary():\n    return 1\n"),
-    (
-        "agent_rails_lsp_caller.py",
-        "from agent_rails_lsp_canary import agent_rails_lsp_canary\n\nagent_rails_lsp_canary()\n",
-    ),
-)
-TYPESCRIPT_CANARY = (
-    (
-        "agent-rails-lsp-canary.ts",
-        "export function agentRailsLspCanary(): number {\n  return 1;\n}\n",
-    ),
-    (
-        "agent-rails-lsp-caller.ts",
-        'import { agentRailsLspCanary } from "./agent-rails-lsp-canary";\n\n'
-        "agentRailsLspCanary();\n",
-    ),
-)
+SERVERS_FILE = "language-servers.json"
 
 
 @dataclass(frozen=True)
 class Stack:
     name: str
-    markers: tuple[str, ...]
     server: str
     install: str
     language_id: str
     definition: str
+    workspace_files: tuple[str, ...]
     canary_files: tuple[tuple[str, str], ...]
-    arguments: tuple[str, ...] = ("--stdio",)
-
-
-STACKS = (
-    Stack(
-        "python",
-        ("pyproject.toml",),
-        "pyright-langserver",
-        "install pyright (npm install -g pyright, or uv tool install pyright)",
-        "python",
-        r"^(?:async\s+def|def|class)\s+(?P<name>[A-Za-z_]\w*)",
-        PYTHON_CANARY,
-    ),
-    Stack(
-        "typescript",
-        ("package.json", "tsconfig.json"),
-        "typescript-language-server",
-        "npm install -g typescript typescript-language-server",
-        "typescript",
-        r"^export\s+(?:async\s+)?(?:function|class|const|let)\s+(?P<name>[A-Za-z_$][\w$]*)",
-        TYPESCRIPT_CANARY,
-    ),
-)
+    arguments: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -86,27 +48,46 @@ class CanaryError(Exception):
     pass
 
 
-def detect(repo: Path) -> list[Stack]:
-    stacks = [
-        stack
-        for stack in STACKS
-        if any((repo / name).is_file() for name in stack.markers)
-    ]
-    for index, stack in enumerate(stacks):
-        if stack.name != "typescript":
-            continue
-        package = repo / "node_modules/typescript/package.json"
-        if not package.is_file():
-            continue
-        metadata = json.loads(package.read_text(encoding="utf-8"))
-        if re.match(r"^(?:[7-9]|\d{2,})\.", str(metadata.get("version", ""))):
-            stacks[index] = replace(
-                stack,
-                server=str((package.parent / "bin/tsc").resolve()),
-                install="install the repository's pinned TypeScript with its package manager",
-                arguments=("--lsp", "--stdio"),
-            )
-    return stacks
+def servers() -> tuple[Stack, ...]:
+    servers: dict[str, dict[str, Any]] = conventions.data(SERVERS_FILE)["servers"]
+    return tuple(
+        Stack(
+            name,
+            entry["server"],
+            entry["install"],
+            entry["language_id"],
+            entry["definition"],
+            tuple(entry["workspace_files"]),
+            tuple(entry["canary_files"].items()),
+            tuple(entry["arguments"]),
+        )
+        for name, entry in servers.items()
+    )
+
+
+def pinned(repo: Path, stack: Stack) -> Stack:
+    native = conventions.data(SERVERS_FILE)["servers"][stack.name].get("native")
+    if native is None or not (repo / native["package"]).is_file():
+        return stack
+    package = repo / native["package"]
+    metadata = json.loads(package.read_text(encoding="utf-8"))
+    major = re.match(r"^(\d+)\.", str(metadata.get("version", "")))
+    if major is None or int(major.group(1)) < native["min_major"]:
+        return stack
+    return replace(
+        stack,
+        server=str((package.parent / native["server"]).resolve()),
+        install=native["install"],
+        arguments=tuple(native["arguments"]),
+    )
+
+
+def detect(repo: Path) -> tuple[list[Stack], list[str]]:
+    try:
+        present = packs.packs_of(repo, repo_paths(repo))
+    except InventoryError as error:
+        return [], [f"lsp: language packs not listed; {error}"]
+    return [pinned(repo, stack) for stack in servers() if stack.name in present], []
 
 
 def notes(stacks: list[Stack]) -> list[dict[str, Any]]:
@@ -117,10 +98,11 @@ def notes(stacks: list[Stack]) -> list[dict[str, Any]]:
 
 
 def source_files(root: Path, stack: Stack) -> list[Path]:
+    extensions = conventions.load_pack(stack.name)["extensions"]
     found = []
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
-        if path.suffix not in languages()[stack.name] or conventions.ignored_path(
+        if path.suffix not in extensions or conventions.ignored_path(
             relative.as_posix()
         ):
             continue
@@ -303,9 +285,9 @@ def canary(repo: Path, stack: Stack, server: str, timeout: float) -> str:
         )
     with tempfile.TemporaryDirectory(prefix="agent-rails-lsp-canary-") as scratch:
         workspace = Path(scratch).resolve()
-        for marker in stack.markers:
-            if (repo / marker).is_file():
-                shutil.copyfile(repo / marker, workspace / marker)
+        for name in stack.workspace_files:
+            if (repo / name).is_file():
+                shutil.copyfile(repo / name, workspace / name)
         for name, text in stack.canary_files:
             (workspace / name).write_text(text, encoding="utf-8")
         symbol = find_symbol(workspace, stack)
@@ -356,7 +338,5 @@ def readiness(
             continue
         lines.append(f"lsp: {stack.name} server {found} canary ok: {result}")
     if not stacks:
-        lines.append(
-            "lsp: no pyproject.toml, package.json or tsconfig.json in the repo root"
-        )
+        lines.append("lsp: no language pack with a language server in the repository")
     return findings, lines

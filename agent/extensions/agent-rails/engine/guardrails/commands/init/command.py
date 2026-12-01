@@ -157,13 +157,26 @@ def with_python_checker(repo: Path, checkers: object) -> tuple[object, list[str]
     return {**checkers, "python": python}, report
 
 
+def language_servers(
+    repo: Path, options: argparse.Namespace
+) -> tuple[list[dict[str, Any]], list[str], list[Finding]]:
+    stacks, unlisted = lsp.detect(repo)
+    findings, lines = lsp.readiness(
+        repo,
+        stacks,
+        allow_missing=options.allow_missing_lsp,
+        timeout=options.lsp_timeout,
+    )
+    return lsp.notes(stacks), unlisted + lines, findings
+
+
 def initialise(
     repo: Path, out: Path, options: argparse.Namespace
 ) -> tuple[list[str], list[Finding]]:
     found = discovery.discover(repo, offline=options.offline)
     base, origin = existing_sections(repo)
     settings = sections_draft.load_settings(options.settings)
-    notes = lsp.notes(lsp.detect(repo))
+    notes, lsp_lines, lsp_findings = language_servers(repo, options)
     sections, report = sections_draft.drafted_sections(base, settings, notes)
     sections["checkers"], owned = repo_controls.drafted_checkers(
         repo, sections["checkers"]
@@ -183,12 +196,6 @@ def initialise(
         f"fill: {problem}" for problem in sections_draft.section_problems(sections)
     ]
     report += native_proposals(repo, sections["structure"])
-    lsp_findings, lsp_lines = lsp.readiness(
-        repo,
-        lsp.detect(repo),
-        allow_missing=options.allow_missing_lsp,
-        timeout=options.lsp_timeout,
-    )
     summary = [f"init: {line}" for line in changes or ["no changes"]]
     handoff = [f"init: draft at {out}."]
     return summary + report + lsp_lines + handoff, lsp_findings

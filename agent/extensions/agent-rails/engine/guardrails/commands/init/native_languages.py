@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from guardrails.commands.init.native_tools import HEADER, load_data
+from guardrails.context.config import packs
 from guardrails.foundation import conventions
 from guardrails.foundation.inventory import InventoryError, repo_paths
 
@@ -209,9 +210,7 @@ def first_file(repo: Path, names: tuple[str, ...]) -> str | None:
 
 
 def shell_scripts(repo: Path) -> bool:
-    return any(
-        PurePosixPath(path).suffix in SHELL_SUFFIXES for path in repo_paths(repo)
-    )
+    return "shell" in packs.packs_of(repo, repo_paths(repo))
 
 
 def typescript_configs(
