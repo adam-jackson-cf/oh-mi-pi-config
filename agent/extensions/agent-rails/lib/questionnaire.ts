@@ -8,11 +8,15 @@ export type QaUi = Pick<ExtensionUIContext, "select" | "formDialog">;
 /** The sections the Q&A writes. */
 export type QaSections = { autonomy: Autonomy; ci: Ci; gates: Omit<Gates, "audit"> };
 export type RuleOption = { id: string; summary: string };
+/** A code-check rule no language pack of the repository can carry, with the engine's reason. */
+export type ExcludedRule = { id: string; reason: string };
 /** A CI context seen on the default branch: a GitHub check run or a commit status. */
 export type CiContext = { name: string; source: "check-run" | "status" };
 /** What the Q&A reads besides the owner. */
 export type QaEnv = {
-	branch: string; rules: RuleOption[]; contexts: CiContext[];
+	branch: string; contexts: CiContext[];
+	/** The code-check rules the repository's language packs carry, offered for review, and those they cannot, never asked. */
+	rules: RuleOption[]; notApplicable: ExcludedRule[];
 	/** The answers to prefill: the config's, or the last answers the engine refused. */
 	current: QaSections | undefined;
 	/** Why the engine refused the last answers; the form lists them first. */
@@ -66,6 +70,18 @@ function autonomyChoices(env: QaEnv): { value: Preset | "current"; name: string;
 	return entries;
 }
 
+const familyOf = (id: string) => id.includes(".") ? `${id.split(".")[0]}.*` : `${id.replace(/\d+$/, "")}*`;
+
+/** Not-applicable rules grouped by reason, each group named by its rule IDs or, for several, their families. */
+function excludedFamilies(excluded: ExcludedRule[]): string[] {
+	const groups = new Map<string, string[]>();
+	for (const rule of excluded) groups.set(rule.reason, [...groups.get(rule.reason) ?? [], rule.id]);
+	return [...groups].map(([reason, ids]) => {
+		const names = ids.length > 1 ? [...new Set(ids.map(familyOf))] : ids;
+		return `${names.map(name => code(name)).join(", ")}: ${escape(reason)}`;
+	});
+}
+
 function intro(env: QaEnv): string[] {
 	const seen = env.contexts.length
 		? `CI statuses seen on ${code(env.branch)}: ${env.contexts.map(context => `${code(context.name)} (${context.source === "status" ? "commit status" : "check run"})`).join(", ")}.`
@@ -79,7 +95,9 @@ function intro(env: QaEnv): string[] {
 		list(RUNNER_KEYS.map(runner => meaning(RUNNERS[runner].name, RUNNERS[runner].detail))),
 		"<p><strong>Gates</strong>: checks the rails run themselves. Keep all four on unless one cannot run in this repository.</p>",
 		list(GATE_KEYS.map(key => meaning(GATES[key].name, GATES[key].detail))),
-		"<p><strong>Code-check rules</strong>: the harness's code checks. Review after submit lists each rule to switch on or off.</p>",
+		`<p><strong>Code-check rules</strong>: the harness's code checks for this repository's language packs. Review after submit lists each of the ${env.rules.length} to switch on or off. ` +
+		`${env.notApplicable.length} more apply to no language pack here and are not asked:</p>`,
+		list(excludedFamilies(env.notApplicable)),
 		"<p>Merge policies and the after-merge command: <code>/agentrails merging</code>. Judgment questions: <code>/agentrails judgments</code>.</p>",
 	];
 }

@@ -177,6 +177,15 @@ async function recordAll(s: Surface): Promise<void> {
 	}
 }
 
+/** A repository with no language pack reviews only pack-neutral rules; the form names the rest with their reasons. */
+function assertNoPackRulesAsked(s: Surface, form: string): void {
+	const reviewed = s.asked.find(entry => entry.title.startsWith("Code-check rules"))?.options ?? [];
+	assert.ok(reviewed.includes("CODE.no-comments: on"), reviewed.join("\n"));
+	assert.deepEqual(reviewed.filter(label => /^(?:RUFF|MYPY|PYQ|PYS|TSC|OXLINT|PRETTIER|GOLANGCI|SHELLCHECK|SHFMT|FANOUT)/.test(label)), [],
+		"a repository with no language pack is offered no pack's rules for review");
+	assert.match(form, /<code>RUFF\.\*<\/code>: Ruff lints Python only; this repository has no language pack/, "the form names each rule it does not ask, with its reason");
+}
+
 describe("the onboarding Q&A", () => {
 	test("the onboarding instruction maps each skill's outputs to its sections", () => {
 		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
@@ -246,6 +255,7 @@ describe("/agentrails onboard", () => {
 		assert.equal(existsSync(s.draft()), false, "onboarding deletes the draft");
 		assert.equal(s.session.onboarding.has(s.root), false);
 		assert.equal(git(s.root, "config", "--get", "core.hooksPath").trim(), ".githooks");
+		assertNoPackRulesAsked(s, first);
 		const offered = s.asked.flatMap(entry => [entry.title, ...(entry.kind === "form" ? entry.options : [])]);
 		assert.ok(!offered.some(text => /audit/.test(text)), offered.join("\n"));
 		assert.deepEqual(s.ghCalls.filter(args => args[1] !== "user").map(args => args[1]), [
