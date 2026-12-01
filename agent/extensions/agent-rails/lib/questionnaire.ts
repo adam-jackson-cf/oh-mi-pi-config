@@ -22,14 +22,11 @@ export type RuleOption = { id: string; summary: string };
 export type OfferedQuestion = { key: string; mode: "enforced" | "shadow"; shadowable: boolean };
 /** A CI context seen on the default branch: a GitHub check run or a commit status. */
 export type CiContext = { name: string; source: "check-run" | "status" };
-/** A merge policy the Q&A offers ticked, with why it fits this repository. */
-export type ProposedPolicy = { policy: MergePolicy; why: string };
 /** What the Q&A reads besides the owner. */
 export type QaEnv = {
 	branch: string; rules: RuleOption[]; questions: OfferedQuestion[]; contexts: CiContext[];
 	/** The answers to prefill: the config's, or the last answers the engine refused. */
 	current: QaSections | undefined;
-	proposedPolicies: ProposedPolicy[];
 	/** The approvals the config still lacks; the form asks the owner to tick each. */
 	pending: NeededApproval[];
 	/** Why the engine refused the last answers; the form lists them first. */
@@ -104,14 +101,9 @@ function defaultCi(env: QaEnv): CiChoice {
 	return { runner: first.source === "status" ? "ci-gate" : "github-actions", context: first.name };
 }
 
-/** The merge policies the form lists: the current ones, then each proposal not already among them. */
+/** The merge policies the form lists: the current ones. */
 function offeredPolicies(env: QaEnv): { policy: MergePolicy; name: string; detail: string }[] {
-	const current = env.current?.mergePolicies ?? [];
-	const kept = current.map((policy, index) => ({ policy, name: `Keep policy ${index + 1}`, detail: escape(policyText(policy)) }));
-	const proposed = env.proposedPolicies
-		.filter(entry => !current.some(policy => JSON.stringify(policy) === JSON.stringify(entry.policy)))
-		.map((entry, index) => ({ policy: entry.policy, name: `Add policy ${kept.length + index + 1}`, detail: `${escape(policyText(entry.policy))} (${escape(entry.why)})` }));
-	return [...kept, ...proposed];
+	return (env.current?.mergePolicies ?? []).map((policy, index) => ({ policy, name: `Keep policy ${index + 1}`, detail: escape(policyText(policy)) }));
 }
 
 function autonomyFieldset(env: QaEnv, prior: Prior): string {
@@ -171,7 +163,8 @@ function policiesFieldset(env: QaEnv, prior: Prior): string {
 	const offered = offeredPolicies(env);
 	return fieldset("Merge policies",
 		"<p>A pull request no policy matches merges by rebase, after prove() and structure_review(). A policy changes that for pull requests from one branch prefix into one base. " +
-		"Example: base <code>main</code>, prefix <code>dependabot/</code>, rebase, no proof lets Dependabot updates merge once CI is green.</p>",
+		"A policy without proof covers every branch with its prefix, including one an agent pushes. " +
+		"Example: base <code>main</code>, prefix <code>release/</code>, merge, with proof keeps merge commits for release branches.</p>",
 		...(offered.length ? [meanings(offered), ...offered.map((entry, index) => checkbox(prior, `policy_${index}`, entry.name, true))] : ["<p>No merge policies yet.</p>"]),
 		"<p>Tick <strong>Add another</strong> to describe a new policy in a dialog after you submit this form.</p>",
 		checkbox(prior, "add_policy", "Add another", false));

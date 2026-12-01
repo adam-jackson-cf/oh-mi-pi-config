@@ -9,7 +9,7 @@ import {
 	SECTION_SKILL, SETUP_SECTIONS, checkFile, checkSection, deleteDraft, draftGaps, draftPath, emptyDraft, engineChecked, ensureRepoExcludes,
 	neededApprovals, readDraft, runConfigCheck, skillScope, skillVersion, writeConfig, writeDraft, type ConfigCheck, type Draft, type SetupSection,
 } from "./config-writer.ts";
-import { QUESTIONNAIRE_VERSION, runQuestionnaire, type CiContext, type ProposedPolicy, type QaEnv, type QaResult, type QaSections } from "./questionnaire.ts";
+import { QUESTIONNAIRE_VERSION, runQuestionnaire, type CiContext, type QaEnv, type QaResult, type QaSections } from "./questionnaire.ts";
 import { resolveConfig, type AfterMerge, type AgentRailsConfig, type Commands, type ConfigState, type EngineSection } from "./repo-config.ts";
 import { parseOrigin } from "./git-paths.ts";
 import { githubLogin, registerOwnerApprovals } from "./owner-approvals.ts";
@@ -115,16 +115,6 @@ async function ciContexts(run: Run, main: string, path: string): Promise<CiConte
 	return [...found.values()];
 }
 
-// Dependabot opens its update PRs on dependabot/ branches; no agent wrote them, so no proof covers them.
-async function proposedPolicies(main: string, branch: string): Promise<ProposedPolicy[]> {
-	for (const name of ["dependabot.yml", "dependabot.yaml"]) {
-		if (await stat(join(main, ".github", name)).then(found => found.isFile(), () => false)) {
-			return [{ policy: { base: branch, headPrefix: "dependabot/", method: "rebase", proof: false }, why: `.github/${name} opens these PRs, and no agent wrote them` }];
-		}
-	}
-	return [];
-}
-
 type QaAt = { main: string; slug: string; branch: string };
 
 async function qaEnv(run: Run, at: QaAt, config: Pick<AgentRailsConfig, "tests" | "approvals">, current: QaSections | undefined): Promise<QaEnv> {
@@ -135,7 +125,6 @@ async function qaEnv(run: Run, at: QaAt, config: Pick<AgentRailsConfig, "tests" 
 	return {
 		branch: at.branch, rules, questions, current, pending, problems: [],
 		contexts: await ciContexts(run, at.main, `repos/${at.slug}/commits/${at.branch}`),
-		proposedPolicies: current === undefined ? await proposedPolicies(at.main, at.branch) : [],
 	};
 }
 

@@ -271,18 +271,18 @@ describe("/agentrails onboard", () => {
 			runners.push(String(preset["ci_runner"]));
 			return round === 0 ? { ...preset, ci_runner: "ci-gate", autonomy: "ask" } : { ...preset, ci_runner: "github-actions" };
 		} });
+		// A proof-free dependabot/ policy would also cover a branch an agent names dependabot/…, so none is proposed.
 		mkdirSync(join(s.root, ".github"));
 		writeFileSync(join(s.root, ".github", "dependabot.yml"), "version: 2\n");
 		await s.run("onboard");
 		await recordAll(s);
 		await s.run("configure");
-		assert.match(s.forms[0] ?? "", /Add policy 1<\/strong>: base main, head prefix &quot;dependabot\/&quot;, rebase, no proof/);
+		assert.doesNotMatch(s.forms[0] ?? "", /policy_0/);
 		assert.match(s.forms[1] ?? "", /commands\.ci: is missing: the ci-gate runner runs it/);
 		assert.deepEqual(runners, ["github-actions", "ci-gate"], "the second form keeps the refused answers");
 		const config = s.read();
 		assert.deepEqual([config.autonomy, config.ci, config.mergePolicies], [
-			{ branch: "ask", pr: "ask", merge: "ask" }, { enabled: true, runner: "github-actions", requiredContext: "gate" },
-			[{ base: "main", headPrefix: "dependabot/", method: "rebase", proof: false }],
+			{ branch: "ask", pr: "ask", merge: "ask" }, { enabled: true, runner: "github-actions", requiredContext: "gate" }, [],
 		]);
 	}, TIMEOUT_MS);
 

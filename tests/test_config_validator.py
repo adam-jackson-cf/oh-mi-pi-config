@@ -437,6 +437,14 @@ class Command(unittest.TestCase):
                 ]
             },
         )
+        budget = tests["fast_tier_budget"]
+        twice = {**budget, "machines": budget["machines"] * 2}
+        path.write_text(json.dumps({**tests, "fast_tier_budget": twice}))
+        code, result = run_cli("--needed-approvals", str(path))
+        assert (code, [entry["target"] for entry in result["approvals"]]) == (
+            0,
+            ["a1b2c3d4e5f60718"],
+        ), "one approval covers repeated records of one machine"
         code, result = run_cli(
             "--needed-approvals", str(Path(temp.name) / "absent.json")
         )
