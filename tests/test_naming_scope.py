@@ -321,7 +321,7 @@ class StructureScopeTests(NamingScopeCase):
 
 
 class ProveScopeTests(NamingScopeCase):
-    """prove(), structure dispatch and Python path rules share the same introduced-path scope."""
+    """prove() and structure dispatch share the same introduced-path scope."""
 
     def test_prove_blocks_new_bad_name_but_not_legacy_names_or_placement(self) -> None:
         harness = self.root / "harness"
@@ -434,58 +434,3 @@ class ProveScopeTests(NamingScopeCase):
         assert not any(
             f.path == "catalogue/reader.py" or "legacyUtils" in f.path for f in found
         )
-
-    def test_configured_python_path_rules_apply_at_edit_commit_and_pr_events(
-        self,
-    ) -> None:
-        self.repo_config["checkers"]["python"] = {
-            "maintained_roots": ["catalogue", "legacyUtils"]
-        }
-        self.write("legacyUtils/writer.py")
-        assert self.findings("--event", "edit", "legacyUtils/writer.py") == []
-        self.write("catalogue/Cart.py")
-        found = self.findings("--event", "edit", "catalogue/Cart.py")
-        assert any(
-            f.rule_id == "PYQ107" and f.path == "catalogue/Cart.py" for f in found
-        )
-        self.git("add", "catalogue/Cart.py")
-        found = self.findings("--event", "staged")
-        assert any(
-            f.rule_id == "PYQ107" and f.path == "catalogue/Cart.py" for f in found
-        )
-        self.commit()
-        head = self.git("rev-parse", "HEAD").strip()
-        found = self.findings("--base", self.base, "--head", head)
-        assert any(
-            f.rule_id == "PYQ107" and f.path == "catalogue/Cart.py" for f in found
-        )
-        assert not any(f.rule_id == "PYQ105" and "legacyUtils" in f.path for f in found)
-
-    def test_path_check_reuses_python_path_rules_without_content_quality(self) -> None:
-        from guardrails.commands.python_policy import quality
-
-        self.repo_config["checkers"]["python"] = {
-            "maintained_roots": ["catalogue"],
-            "class_limits": {"max_lines": 1},
-        }
-        self.write(
-            "catalogue/cart.py",
-            "class Cart:\n    def calculate(self):\n        return 1\n",
-        )
-        found = self.findings("--event", "edit", "catalogue/cart.py")
-        assert not any(f.rule_id == "PYQ200" for f in found)
-        content = quality.run(self.repo, self.repo_config, ["catalogue/cart.py"])
-        assert any(f.rule_id == "PYQ200" for f in content)
-
-    def test_non_python_skill_names_follow_the_same_new_segment_scope(self) -> None:
-        self.repo_config["checkers"]["python"] = {
-            "maintained_roots": ["catalogue"],
-            "skill_roots": ["skills"],
-        }
-        self.write("skills/Legacy_Name/guide.md", "Guide\n")
-        self.commit()
-        self.write("skills/Legacy_Name/usage.md", "Usage\n")
-        assert self.findings("--event", "edit", "skills/Legacy_Name/usage.md") == []
-        self.write("skills/New_Skill/guide.md", "Guide\n")
-        found = self.findings("--event", "edit", "skills/New_Skill/guide.md")
-        assert any(f.rule_id == "PYQ106" for f in found)

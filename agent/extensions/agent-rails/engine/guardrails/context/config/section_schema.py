@@ -132,6 +132,56 @@ CHECKER_SECTIONS = (
     "toolchain_parity",
 )
 
+RETIRED_PYTHON_KEYS = {
+    "script_roots": "PYQ101 and PYQ107",
+    "script_names": "PYQ101",
+    "script_name_exceptions": "PYQ101",
+    "test_roots": "PYQ102",
+    "test_groups": "PYQ102",
+    "test_root_files": "PYQ101 to PYQ107",
+    "skill_roots": "PYQ105 and PYQ106",
+    "non_package_dirs": "PYQ105",
+    "data_label_dirs": "PYQ103 and PYQ105",
+    "generic_name_allowlist": "PYQ103 and PYQ104",
+    "class_limits.max_public_methods": "PYQ201",
+    "class_limits.max_init_args": "PYQ202",
+    "analyzer_roots": "PYQ210",
+    "analyzer_bases": "PYQ210",
+    "analyzer_entrypoints": "PYQ211",
+    "analyzer_like_roots": "PYS251, PYS252 and PYS253",
+    "ownership_markers": "PYS253",
+}
+REFUSED_CHECKER_KEYS = {
+    (
+        "coverage_ratchet",
+        "approvals",
+    ): "record each entry in approvals as kind 'ratchet'",
+    (
+        "test_evidence",
+        "approved_skips",
+    ): "record each entry in approvals as kind 'skip'",
+    ("python", "excluded_paths"): "list these paths in checkers.check.exclude, "
+    "which every language's checks honour",
+    **{
+        ("python", *key.split(".")): f"the harness retired {rules}, which alone "
+        "read it; a repository that needs the check carries it in its own controls"
+        for key, rules in RETIRED_PYTHON_KEYS.items()
+    },
+}
+
+
+def refused_checker_keys(
+    checkers: Mapping[str, Any], path: str
+) -> list[tuple[str, str]]:
+    problems = []
+    for keys, home in REFUSED_CHECKER_KEYS.items():
+        settings: object = checkers
+        for key in keys[:-1]:
+            settings = settings.get(key) if isinstance(settings, dict) else None
+        if isinstance(settings, dict) and keys[-1] in settings:
+            problems.append((".".join((path, *keys)), f"is refused: {home}"))
+    return problems
+
 
 def is_missing_text(value: object) -> bool:
     if not isinstance(value, str):

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from guardrails.checker.python_rules.settings import (
+from guardrails.commands.python_policy.settings import (
     PythonSettings,
     finding,
     inventory_finding,

@@ -148,6 +148,48 @@ class LanguagePackTests(unittest.TestCase):
             assert any(item.check == "child-repeats-parent" for item in repeated)
             assert naming.path_findings(repo, next(iter(baseline)), {})
 
+    def test_skill_folders_and_command_files_use_the_asset_id_casing(self) -> None:
+        def asset_messages(repo: Path, path: str, existing: set[str]) -> list[str]:
+            found = naming.path_findings(repo, path, {}, existing_paths=existing)
+            return [
+                item.message
+                for item in found
+                if item.message.startswith(("skill folder", "command or workflow"))
+            ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for folder in ("skills/order_audit", "skills/order-audit", "Legacy_Skill"):
+                (repo / folder).mkdir(parents=True)
+                (repo / folder / "SKILL.md").write_text("# Skill\n", encoding="utf-8")
+            (repo / "skills/notes_only").mkdir()
+            assert asset_messages(repo, "skills/order_audit/SKILL.md", set()) == [
+                "skill folder 'order_audit' is not kebab-case"
+            ]
+            assert asset_messages(
+                repo, "skills/order_audit/references/run_it.md", set()
+            )
+            assert asset_messages(repo, "skills/order-audit/SKILL.md", set()) == []
+            assert asset_messages(repo, "skills/notes_only/guide.md", set()) == []
+            legacy = {"Legacy_Skill/SKILL.md"}
+            assert asset_messages(repo, "Legacy_Skill/usage.md", legacy) == []
+            for path in (
+                ".claude/commands/run_checks.md",
+                ".github/workflows/ci_gate.yml",
+            ):
+                with self.subTest(path=path):
+                    assert asset_messages(repo, path, set()) == [
+                        f"command or workflow file '{Path(path).name}' is not kebab-case"
+                    ]
+            for path in (
+                ".claude/commands/run-checks.md",
+                ".github/workflows/ci-gate.yml",
+                "guardrails/commands/run_checks.py",
+                ".claude/commands/README.md",
+            ):
+                with self.subTest(path=path):
+                    assert asset_messages(repo, path, set()) == []
+
     def test_code_versions_fail_but_data_version_paths_remain_allowed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
