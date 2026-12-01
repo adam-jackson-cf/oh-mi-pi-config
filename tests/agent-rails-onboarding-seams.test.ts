@@ -81,6 +81,7 @@ function surface(script: Script = {}) {
 	const tools = new Map<string, Tool>();
 	const handlers = new Map<string, Function[]>();
 	const session = { reads: new Set<string>(), onboarding: new Set<string>() };
+	let activeTools: string[] = [];
 	const pi = {
 		async exec(command: string, args: string[], options?: { cwd?: string; timeout?: number }): Promise<ExecResult> {
 			if (command !== "gh") return realExec(command, args, options);
@@ -93,6 +94,8 @@ function surface(script: Script = {}) {
 		on(name: string, handler: Function) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
 		registerCommand(name: string, options: Command) { commands.set(name, options); },
 		registerTool(tool: Tool) { tools.set(tool.name, tool); },
+		getActiveTools: () => [...activeTools],
+		async setActiveTools(names: string[]) { activeTools = names; },
 		async sendUserMessage(text: string) { sent.push(text); },
 	};
 	registerOwnerSurface(pi, { check: { argv: CHECK }, engineDir: ENGINE, skillsDir: skills, session: () => session });
@@ -116,7 +119,7 @@ function surface(script: Script = {}) {
 	const ctx = { cwd: root, hasUI: true, agent: { kind: "main", id: "main", name: "main", depth: 0 }, ui, sessionManager: { getSessionId: () => "s1" } };
 	const configFile = configPathFor(root);
 	return {
-		temp, root, skills, asked, forms, notes, sent, ghCalls, session, ctx, tools, handlers, config: configFile,
+		temp, root, skills, asked, forms, notes, sent, ghCalls, session, ctx, tools, handlers, config: configFile, activeTools: () => activeTools,
 		failGh: () => { ghFails = true; },
 		run: async (args: string) => { await commands.get("agentrails")?.handler(args, ctx); return notes.at(-1) ?? ""; },
 		completions: (prefix: string) => commands.get("agentrails")?.getArgumentCompletions?.(prefix),
@@ -202,7 +205,8 @@ describe("/agentrails onboard", () => {
 		assert.match(await s.run("onboard"), /onboarding example-owner\/ledger started/);
 		assert.equal(s.sent.length, 1);
 		assert.ok(s.sent[0]?.includes("still missing: commands, checkers, structure, houseStyle, tests"), s.sent.join("\n"));
-		assert.ok(s.session.onboarding.has(s.root));
+		assert.deepEqual([s.session.onboarding.has(s.root), s.activeTools()], [true, ["agentrails", "agentrails_config", "handoff"]],
+			"onboarding starts, and switches the rails' tools on for the agent");
 		assert.ok(s.exclude().includes("/.agentrails/") && s.exclude().includes("/.proofs/"), s.exclude().join("|"));
 
 		const unread = await s.record("commands", { commit: ["make", "gate"] });

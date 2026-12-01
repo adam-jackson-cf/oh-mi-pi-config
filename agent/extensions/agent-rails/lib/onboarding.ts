@@ -14,7 +14,7 @@ import { resolveConfig, type AfterMerge, type AgentRailsConfig, type Commands, t
 import { parseOrigin } from "./git-paths.ts";
 import { githubLogin, registerOwnerApprovals } from "./owner-approvals.ts";
 import type { RailCode } from "./rails-ledger.ts";
-import { SUBPROCESS_TIMEOUT_MS } from "./rails-runtime.ts";
+import { activateRailTools, SUBPROCESS_TIMEOUT_MS, type RailToolsApi } from "./rails-runtime.ts";
 
 export { skillVersion } from "./config-writer.ts";
 
@@ -26,7 +26,7 @@ export type OnboardingContext = Pick<ExtensionContext, "cwd" | "hasUI" | "agent"
 export type AgentRailsDeps = {
 	check: ConfigCheck; engineDir: string; skillsDir: string; session: (ctx: OnboardingContext) => OnboardingSession;
 };
-type AgentRailsApi = Pick<ExtensionAPI, "exec" | "on" | "registerCommand" | "registerTool" | "sendUserMessage">;
+type AgentRailsApi = Pick<ExtensionAPI, "exec" | "on" | "registerCommand" | "registerTool" | "sendUserMessage"> & RailToolsApi;
 type Located = Extract<ConfigState, { main: string }>;
 type Run = { pi: AgentRailsApi; deps: AgentRailsDeps; ctx: OnboardingContext };
 
@@ -205,6 +205,7 @@ async function offerHooksPath(run: Run, main: string): Promise<string | undefine
 async function startOnboarding(run: Run, state: Located, slug: string, gaps: string[]): Promise<void> {
 	await ensureRepoExcludes(run.pi, state.main);
 	run.deps.session(run.ctx).onboarding.add(state.main);
+	await activateRailTools(run.pi);
 	say(run.ctx, `Agent rails: onboarding ${slug} started. The agent runs the setup skills and records: ${gaps.join(", ")}. The Q&A form opens when it has recorded them.`);
 	await run.pi.sendUserMessage(onboardingInstruction(slug, state.main, gaps, resolve(run.deps.engineDir, "..", "setup", "code-index.sh")));
 }
@@ -442,6 +443,7 @@ export function registerAgentRails(pi: AgentRailsApi, deps: AgentRailsDeps): voi
 			"Pass the whole section value and the scope the skill run covered. On an onboarded repository the owner must confirm the rewrite.",
 		parameters: toolParams,
 		approval: "write",
+		defaultInactive: true,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const text = await recordSection({ pi, deps, ctx }, toolParams.parse(params), due);
 			return { ...reply(text), details: text.startsWith(refused("")) ? { code: WRITE_REFUSED } : {} };

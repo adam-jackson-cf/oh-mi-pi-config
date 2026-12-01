@@ -11,7 +11,7 @@ import {
 import {
 	SUBPROCESS_TIMEOUT_MS, loadMapping, detailsSchema, policyEvent, absolute, repoRoot,
 	paths, pathArguments, gitActions, note, fileErrorSchema,
-	codeRunsGit, INDEX_WRITES, commitScopeArgument,
+	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools,
 	recordRead, subagentPathReason, type GitAction, type Mapping, type State as SharedState, type ToolEvent,
 	blockLine, closeEpisodes, coded, insertEntries, openEpisode, RailError, refuse, resolvedLine, storePath as defaultStorePath,
 	type Episode, type LedgerLine, type RailCode, type Refusal,
@@ -106,7 +106,8 @@ function headFormatReason(head: string | undefined): Refusal | undefined {
 	return undefined;
 }
 type ExecApi = Pick<ExtensionAPI, "exec">;
-type AgentRailsApi = Pick<ExtensionAPI, "on" | "exec" | "registerCommand" | "registerTool" | "sendUserMessage"> & { pi: Pick<ExtensionAPI["pi"], "settings"> };
+type AgentRailsApi = Pick<ExtensionAPI, "on" | "exec" | "registerCommand" | "registerTool" | "sendUserMessage" | "getActiveTools" | "setActiveTools"> &
+	{ pi: Pick<ExtensionAPI["pi"], "settings"> };
 const toolReply = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 interface State extends SharedState {
 	pathFailures: Map<string, string[]>;
@@ -751,8 +752,9 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		return reached;
 	}
 	// Rail state is armed the first time the rails reach a repository, whichever repository the session
-	// started in: the pinned omp settings, and each reached repository's origin for drift checks.
+	// started in: the rails' tools, the pinned omp settings, and each reached repository's origin for drift checks.
 	async function armRails(ctx: ExtensionContext, roots: string[], atStart: boolean): Promise<void> {
+		await activateRailTools(pi);
 		pinSettings(pi.pi.settings);
 		const { armed } = stateFor(ctx);
 		for (const root of roots) {
@@ -1014,8 +1016,9 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	});
 	pi.on("tool_result", async (runtimeEvent, ctx) => {
 		const event = policyEvent(runtimeEvent);
-		if (loadError) return { additionalContext: loadError };
 		const state = stateFor(ctx);
+		// A load error reaches only calls that touch a repository the rails run for.
+		if (loadError) return await reachesRails(event, ctx, state) ? { additionalContext: loadError } : undefined;
 		try {
 			if (event.toolName === "eval") await trust.evidence.end(event.toolCallId, root => commonDir(pi, root));
 			return await recordResult(event, ctx, state, true);
@@ -1045,6 +1048,8 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		const state = stateFor(ctx);
 		let refusals: Refusal[];
 		let reason: string | undefined;
+		// A load error blocks handoff only in a session where a call reached a repository the rails run for.
+		if (loadError && !state.calls) return undefined;
 		if (loadError) [refusals, reason] = [[refuse("rails-config", loadError)], loadError];
 		else try {
 			refusals = await handoffReasons(ctx, state);
@@ -1069,6 +1074,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			"Pass acknowledge only after reviewing an extension change the rails asked you to review.",
 		parameters: agentRailsToolParams,
 		loadMode: "essential",
+		defaultInactive: true,
 		approval: "write",
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			if (loadError) return toolReply(loadError);

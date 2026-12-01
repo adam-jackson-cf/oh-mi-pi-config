@@ -188,12 +188,19 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		await replay(ctx, sessionFor(ctx));
 	});
 
+	// Whether the rails run for the repository holding cwd; a rollout request elsewhere gets no rails reply.
+	async function railsHere(ctx: ExtensionContext): Promise<boolean> {
+		const root = await repoRoot(ctx.cwd);
+		return root ? deps.railsOn(ctx, root) : false;
+	}
+
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (deps.loadError() || ctx.agent.kind !== "main" || event.reason !== "prompt") return;
 		const session = sessionFor(ctx);
 		const parts = session.started ? [] : await firstPromptMessages(session, ctx);
 		session.started = true;
-		if ((event.prompt ?? "").split("\n").some(line => ROLLOUT_DIRECTIVE.test(line.trim()))) parts.push(await rails.optInRollout(ctx));
+		const rollout = (event.prompt ?? "").split("\n").some(line => ROLLOUT_DIRECTIVE.test(line.trim()));
+		if (rollout && await railsHere(ctx)) parts.push(await rails.optInRollout(ctx));
 		return parts.length ? agentMessage(parts.join("\n\n")) : undefined;
 	});
 
@@ -353,6 +360,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 			"The next session here receives it as context and deletes it after its first turn.",
 		parameters: handoffParams,
 		approval: "write",
+		defaultInactive: true,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const root = await repoRoot(ctx.cwd);
 			const text = !root ? "Agent rails: handoff needs a Git worktree."

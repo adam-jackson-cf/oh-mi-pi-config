@@ -166,9 +166,12 @@ source.
 A repo never depends on or mentions omp or agent-rails in tracked files. Its rails settings live
 in `.agentrails/config.json` in its main checkout, kept out of git through
 `<git-common-dir>/info/exclude`; linked worktrees read the main checkout's file.
-`guardrails config-check` validates it strictly. Agent tools never write it. A repository whose config
-is missing or invalid is refused with the onboarding text, naming the slug and the engine's
-problems; `rails_kernel.py` refuses with the same route to `/agentrails onboard`. Rails and
+`guardrails config-check` validates it strictly. Agent tools never write it. The rails are opt-in:
+a repository with no config gets no rail, no rails message and none of the rails' tools
+(`agentrails`, `agentrails_config`, `handoff`), which switch on only once a session reaches a
+repository with a config or the owner starts onboarding one. A repository whose config is invalid
+is refused with the onboarding text, naming the slug and the engine's problems; `rails_kernel.py`
+refuses the same way, and says a repository without a config does not use agent rails. Rails and
 `rails_kernel.py` strip the harness's `AGENT` variable from every repo command they run.
 
 The owner manages the config with `/agentrails`, an owner slash command that agents cannot run.
