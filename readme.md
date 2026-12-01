@@ -193,10 +193,6 @@ Subcommands that prompt need an interactive omp session.
 | Onboarding draft | `<git-common-dir>/agentrails/draft.json` |
 | Decision store | `~/.omp/agent/agent-rails/agent-rails.db` |
 | Restart reviews | `~/.omp/agent/agent-rails-reviews.json` |
-| NUC `ci-gate` config | `~/.local/share/ci-gate/configs/<owner>/<name>/config.json` on the NUC |
-
-The NUC copy comes from `/agentrails export` on the Mac, then `ci_gate.py config-import <file>` on
-the NUC; `XDG_DATA_HOME` replaces `~/.local/share` when set.
 
 ## Normal workflow
 
@@ -269,14 +265,24 @@ missing from `scripts/ci-gate-repos.json` needs a setup PR, never a CI waiver.
 
 The `ci-gate` role is `scripts/ci_gate.py` on the owner's Linux NUC, running
 exact-SHA gates in rootless Podman with gVisor on its KVM platform. Only repositories in
-`scripts/ci-gate-repos.json` can run, and any of them may declare runner
-`ci-gate`. The NUC reads its own copy of each repository's config, which
-`ci_gate.py config-import <file>` validates and installs under
-`${XDG_DATA_HOME:-~/.local/share}/ci-gate/configs/<owner>/<name>/config.json`.
-It posts the GitHub commit status context named by the config's `ci.requiredContext`,
-recorded in the job's `job.json`. A missing or invalid config, or one that does not route
-CI to `ci-gate`, gets an `error` result with a `publicationError` and no status, so rails
-never sees a guessed context.
+`scripts/ci-gate-repos.json` can run. A repository needs nothing else on the NUC and no
+agent-rails onboarding: it declares its gate in the checked-out commit's
+`.devcontainer/devcontainer.json`, beside the image and `postCreateCommand`:
+
+```json
+"customizations": {
+  "ci-gate": {
+    "command": ["bash", "scripts/run-ci-quality-gates.sh"],
+    "context": "gate",
+    "audit": ["bash", "scripts/audit-dependencies.sh"]
+  }
+}
+```
+
+`command` is required. `context` names the commit status and defaults to `gate`. `audit` is
+optional. A missing or malformed declaration is an `error` result posted on the declared
+context, or on `gate` when none can be read. An agent-rails repository that routes CI to
+`ci-gate` keeps `ci.requiredContext` equal to that context.
 
 Resubmitting a running SHA does not launch another job. Successful and failed
 gate results stay cached; an infrastructure `error` is retried on resubmission.
@@ -285,9 +291,9 @@ for success, 1 for gate failure/error or status-publication failure, and 2 when 
 wait expires. Publication failures preserve the gate outcome in `result.json`,
 add a `publicationError`, and print the publication error to stderr.
 The runner uses two containers on the same checkout. The first has network: it runs the
-devcontainer's `postCreateCommand`, then the config's `commands.audit` dependency audit when
-`gates.audit` is true. The second runs `commands.ci` with `--network=none`. A failed audit is
-a cached `failure` and skips `commands.ci`. Bootstrap or install failures before the audit are
+devcontainer's `postCreateCommand`, then the declared `audit` when there is one. The second
+runs the declared `command` with `--network=none`. A failed audit is a cached `failure` and
+skips the gate command. Bootstrap or install failures before the audit are
 infrastructure `error` results, so normal resubmission recreates the checkout and retries
 them. A phase marker outside the checkout distinguishes them from a nonzero audit result.
 When the image's `USER` is a numeric non-root user, both containers map the checkout owner
