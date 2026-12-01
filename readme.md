@@ -176,8 +176,8 @@ Subcommands that prompt need an interactive omp session.
 
 | Command | Does |
 | --- | --- |
-| `/agentrails onboard` | Runs the setup skills, then opens the preset Q&A form and writes config |
-| `/agentrails configure` | Shows the Q&A form again on a valid config |
+| `/agentrails onboard` | Runs the setup skills; the Q&A form opens when they finish |
+| `/agentrails configure` | Shows the Q&A form and writes the config, first time or later |
 | `/agentrails export <file>` | Writes the valid config to a file outside every Git work tree |
 | `/agentrails import <file>` | Validates an exported file against the origin, then writes it |
 | `/agentrails status` | Shows the config state, its problems and the onboarding draft |

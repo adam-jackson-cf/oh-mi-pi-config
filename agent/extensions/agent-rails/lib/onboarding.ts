@@ -31,8 +31,8 @@ type Located = Extract<ConfigState, { main: string }>;
 type Run = { pi: AgentRailsApi; deps: AgentRailsDeps; ctx: OnboardingContext };
 
 const SUBCOMMANDS = {
-	onboard: "run the setup skills, then the Q&A, and write .agentrails/config.json",
-	configure: "re-run the Q&A for an onboarded repository",
+	onboard: "run the setup skills; the Q&A form opens when the agent has recorded every section",
+	configure: "answer the Q&A and write .agentrails/config.json, from a finished onboarding draft or the current config",
 	export: "export <file>: write the config to a file outside every Git work tree",
 	import: "import <file>: validate a config file against this repository's origin and write it",
 	status: "show the config state, problems, onboarding state and draft",
@@ -230,7 +230,7 @@ async function finishOnboarding(run: Run, state: Located, slug: string, draft: D
 	}
 	const env = await qaEnv(run, { main: state.main, slug, branch }, assembled.base, undefined);
 	const outcome = await answeredConfig(run, state.main, assembled.base, env);
-	if (outcome === "cancelled") return say(run.ctx, "Agent rails: onboarding Q&A cancelled; nothing was written. Run /agentrails onboard to answer it.");
+	if (outcome === "cancelled") return say(run.ctx, "Agent rails: onboarding Q&A cancelled; nothing was written. Run /agentrails configure to answer it.");
 	if (outcome !== "written") return say(run.ctx, `Agent rails: the onboarding config was not written: ${outcome.failure}`, "error");
 	await deleteDraft(run.pi, state.main);
 	run.deps.session(run.ctx).onboarding.delete(state.main);
@@ -238,6 +238,7 @@ async function finishOnboarding(run: Run, state: Located, slug: string, draft: D
 	say(run.ctx, `Agent rails: ${slug} is onboarded (${state.path}).${hooks ? ` ${hooks}` : ""}`);
 }
 
+// onboard runs the setup skills; configure answers the Q&A once they recorded every section.
 async function onboard(run: Run): Promise<void> {
 	if (!interactive(run.ctx, "onboard")) return;
 	const state = await resolveConfig(run.pi, run.deps.engineDir, run.ctx.cwd);
@@ -245,32 +246,43 @@ async function onboard(run: Run): Promise<void> {
 	if (state.kind === "ok") return say(run.ctx, `Agent rails: ${state.config.repo.slug} is already onboarded (${state.path}); run /agentrails configure to change the Q&A answers.`);
 	const slug = await originOf(run, state.main);
 	if (slug === undefined) return say(run.ctx, "Agent rails: cannot read this repository's GitHub origin.", "error");
-	const draft = await readDraft(run.pi, state.main);
-	const gaps = draftGaps(draft);
-	if (draft === null || gaps.length) return startOnboarding(run, state, slug, gaps);
-	return finishOnboarding(run, state, slug, draft);
+	const gaps = draftGaps(await readDraft(run.pi, state.main));
+	if (!gaps.length) return say(run.ctx, "Agent rails: every setup section is recorded; run /agentrails configure to answer the Q&A.");
+	return startOnboarding(run, state, slug, gaps);
 }
 
 const ONLY_QUESTIONNAIRE = /^onboarding\.questionnaireVersion: /;
 
 // The config configure rewrites: a valid one, or one refused only for an older questionnaire version.
-async function configurable(state: Located, ctx: OnboardingContext): Promise<AgentRailsConfig | undefined> {
+async function configurable(state: Located): Promise<AgentRailsConfig | undefined> {
 	if (state.kind === "ok") return state.config;
 	if (state.kind === "invalid" && state.problems.every(problem => ONLY_QUESTIONNAIRE.test(problem))) {
 		const config: AgentRailsConfig = JSON.parse(await readFile(state.path, "utf8"));
 		return config;
 	}
-	const why = state.kind === "missing" ? "has no config" : `has an invalid config: ${state.problems.join("; ")}`;
-	say(ctx, `Agent rails: this repository ${why}; run /agentrails onboard.`, "error");
 	return undefined;
+}
+
+// configure without a usable config: the first Q&A, from an onboarding draft with every section recorded.
+async function firstQa(run: Run, state: Located): Promise<void> {
+	const draft = await readDraft(run.pi, state.main);
+	const gaps = draftGaps(draft);
+	if (draft === null || gaps.length) {
+		const why = state.kind === "invalid" ? `has an invalid config (${state.problems.join("; ")})` : "has no config";
+		const lacking = draft === null ? "" : ` The onboarding draft still lacks ${gaps.join(", ")}.`;
+		return say(run.ctx, `Agent rails: this repository ${why}; run /agentrails onboard first.${lacking}`, "error");
+	}
+	const slug = await originOf(run, state.main);
+	if (slug === undefined) return say(run.ctx, "Agent rails: cannot read this repository's GitHub origin.", "error");
+	return finishOnboarding(run, state, slug, draft);
 }
 
 async function configure(run: Run): Promise<void> {
 	if (!interactive(run.ctx, "configure")) return;
 	const state = await resolveConfig(run.pi, run.deps.engineDir, run.ctx.cwd);
 	if (!located(state, run.ctx)) return;
-	const config = await configurable(state, run.ctx);
-	if (config === undefined) return;
+	const config = await configurable(state);
+	if (config === undefined) return firstQa(run, state);
 	const at = { main: state.main, slug: config.repo.slug, branch: config.repo.defaultBranch };
 	const base = { ...config, onboarding: { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION } };
 	const outcome = await answeredConfig(run, state.main, base, await qaEnv(run, at, config, qaSections(config)));
@@ -414,7 +426,7 @@ async function dueQa(run: Run, due: QaDue): Promise<void> {
 	if (!due.size || run.ctx.agent.kind !== "main" || !run.ctx.hasUI) return;
 	const state = await resolveConfig(run.pi, run.deps.engineDir, run.ctx.cwd);
 	if (!("main" in state) || !due.delete(state.main) || state.kind === "ok") return;
-	await subcommand(run, "onboard");
+	await subcommand(run, "configure");
 }
 
 /** Registers /agentrails, the agentrails_config tool and the owner's $approve/$revoke config lines. */

@@ -275,7 +275,7 @@ describe("/agentrails onboard", () => {
 		writeFileSync(join(s.root, ".github", "dependabot.yml"), "version: 2\n");
 		await s.run("onboard");
 		await recordAll(s);
-		await s.run("onboard");
+		await s.run("configure");
 		assert.match(s.forms[0] ?? "", /Add policy 1<\/strong>: base main, head prefix &quot;dependabot\/&quot;, rebase, no proof/);
 		assert.match(s.forms[1] ?? "", /commands\.ci: is missing: the ci-gate runner runs it/);
 		assert.deepEqual(runners, ["github-actions", "ci-gate"], "the second form keeps the refused answers");
@@ -300,15 +300,17 @@ describe("/agentrails onboard", () => {
 		assert.match(await s.run("bogus"), /usage: \/agentrails <onboard\|configure\|export\|import\|status>/);
 	}, TIMEOUT_MS);
 
-	test("a cancelled Q&A writes nothing, keeps the draft and opens again only through /agentrails onboard", async () => {
+	test("a cancelled Q&A writes nothing, keeps the draft and opens again only through /agentrails configure", async () => {
 		const s = open({ form: () => undefined });
 		await s.run("onboard");
 		await recordAll(s);
 		await s.emit("agent_end", {});
-		assert.equal(s.notes.at(-1), "Agent rails: onboarding Q&A cancelled; nothing was written. Run /agentrails onboard to answer it.");
+		assert.equal(s.notes.at(-1), "Agent rails: onboarding Q&A cancelled; nothing was written. Run /agentrails configure to answer it.");
 		await s.emit("agent_end", {});
 		assert.equal(s.forms.length, 1, "a later turn's end does not reopen a cancelled form");
-		await s.run("onboard");
+		assert.equal(await s.run("onboard"), "Agent rails: every setup section is recorded; run /agentrails configure to answer the Q&A.");
+		assert.equal(s.sent.length, 1, "onboard runs the setup skills only while a section is missing");
+		await s.run("configure");
 		assert.equal(s.forms.length, 2);
 		assert.equal(existsSync(s.config), false);
 		assert.ok(existsSync(s.draft()));
@@ -329,7 +331,7 @@ describe("/agentrails onboard", () => {
 		await s.run("onboard");
 		await recordAll(s);
 		Reflect.deleteProperty(s.ctx.ui, "formDialog");
-		assert.match(await s.run("onboard"), /not written: this omp host cannot show forms/);
+		assert.match(await s.run("configure"), /not written: this omp host cannot show forms/);
 		assert.equal(s.asked.length, 0);
 		assert.equal(existsSync(s.config), false);
 	}, TIMEOUT_MS);
@@ -365,9 +367,14 @@ describe("/agentrails configure", () => {
 		assert.equal(s.read().onboarding.questionnaireVersion, 1);
 		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
 		s.place({ ...MINIMAL, commands: { commit: [] } });
-		assert.match(await s.run("configure"), /has an invalid config: commands.commit/);
+		assert.match(await s.run("configure"), /has an invalid config \(commands.commit.*\); run \/agentrails onboard first\.$/);
 		rmSync(s.config);
-		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard/);
+		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard first\.$/);
+		await s.run("onboard");
+		s.session.reads.add("skill://setup-repo-proofs");
+		await s.record("commands", { commit: ["make", "gate"] });
+		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard first\. The onboarding draft still lacks checkers, structure, houseStyle, tests, the test-guidance stamp\./);
+		assert.equal(s.forms.length, 1, "configure opens no form before every setup section is recorded");
 	}, TIMEOUT_MS);
 });
 

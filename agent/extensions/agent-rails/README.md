@@ -19,9 +19,10 @@ Restart omp sessions after the extension changes: running sessions keep the old 
 
 In an omp session inside a repository with a GitHub origin, run `/agentrails onboard`: the agent
 runs the setup skills and records each section. When its turn ends with every section recorded,
-one form opens, preset to the recommended answers, that also asks for the budget and exemption
+the Q&A form opens, preset to the recommended answers, that also asks for the budget and exemption
 approvals the tests section needs, then writes `.agentrails/config.json`. A refused config shows
-the form again with the engine's problems; after a cancel, `/agentrails onboard` opens it again.
+the form again with the engine's problems. `/agentrails configure` opens the same form: after a
+cancelled first form, and later to change the answers.
 The rails run from the first `/agentrails onboard` in a session; an invalid
 config refuses ordinary work until the owner fixes it.
 
