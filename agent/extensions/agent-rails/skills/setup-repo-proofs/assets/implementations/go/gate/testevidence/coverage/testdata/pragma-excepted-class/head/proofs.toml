@@ -1,0 +1,7 @@
+[[exception]]
+rule = "TEST.coverage-ratchet"
+path = "pkg/[!x]ervice.go"
+reason = "legacy package still being brought up"
+approved_by = "owner"
+expires = "2999-12-31"
+check = "pragma"

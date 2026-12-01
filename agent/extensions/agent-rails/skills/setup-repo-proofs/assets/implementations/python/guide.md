@@ -20,7 +20,8 @@ Write `gate/__main__.py`, the check entrypoint, which calls each checker. They n
 
 `gate/proof/validator.py` follows the [validator contract](../../../references/validator-contract.md); the skill itself runs this
 file. Run it as `python3 -m gate.proof.validator --root .` through the check entrypoint; the validator claim's `ci` `ref` is that
-entrypoint call in the workflow. The skill's conformance run (`scripts/check_validator_conformance.py`) proves it.
+entrypoint call in the workflow; the CI validator job adds `--base <resolved base commit>`, so a removed or narrowed claim
+fails it. The skill's conformance run (`scripts/check_validator_conformance.py`) proves it.
 
 ## Checkers
 
@@ -31,6 +32,7 @@ entrypoint call in the workflow. The skill's conformance run (`scripts/check_val
 | `FANOUT.general`, `FANOUT.large-module` | `python_quality/fanout.py` | `... fanout --repo-root . --source-root <root> --root-package <pkg>` |
 | `CODE.no-placeholder-bodies` | `python_quality/placeholder.py` | `python -m gate.python_quality.placeholder --exclude '<glob>'` |
 | `CODE.no-product-mocks` | `python_quality/product_mocks.py` | `python -m gate.python_quality.product_mocks --exclude '<glob>'` |
+| `TEST.coverage-floor`, `TEST.coverage-ratchet` | `python_quality/coverage.py` | `python -m gate.python_quality.coverage floor --repo-root .`; `python -m gate.python_quality.coverage ratchet --repo-root . --base <commit>` |
 | `TEST.*` run reports | pytest's own `--junitxml`; no adapter code | the check entrypoint per tier |
 
 Run them through the repository's package manager when it has one (`uv run python -m ...`). Each exits 0 when clean and nonzero

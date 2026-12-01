@@ -4,27 +4,29 @@ import { parse, TomlError } from "smol-toml";
 import { checkHost, hooks } from "./checks.ts";
 import type { Claim } from "./claims.ts";
 import { claims } from "./claims.ts";
+import { run } from "./commands.ts";
 import { coverage } from "./coverage.ts";
 import type { Exclusion } from "./exclusions.ts";
-import { exceptions, exclusions } from "./exclusions.ts";
+import { claimException, exceptions, exclusions } from "./exclusions.ts";
 import { shape } from "./shape.ts";
 import type { Context, Table } from "./values.ts";
-import { CoverageError, anyMatch, fail, guard, isDirectory, isTable, realPath } from "./values.ts";
+import { CoverageError, anyMatch, fail, guard, inside, isDirectory, isTable, realPath } from "./values.ts";
 
-const USAGE = `Usage: node proof/validator.ts --root <repo> [--proofs <file>] [--catalog <catalogue.json>] [--structure-only] [--live-host-query]
+const USAGE = `Usage: node proof/validator.ts --root <repo> [--proofs <file>] [--catalog <catalogue.json>] [--base <commit>] [--structure-only] [--live-host-query]
 
 Reads proofs.toml (default <root>/proofs.toml) and the repo files it names. Exit 0 prints proofs PASS,
 PASS_WITH_APPROVED_EXCLUSIONS or STRUCTURE_ONLY; exit 1 prints every error as "proofs FAIL: <error>";
 exit 2: the root is missing or the arguments are invalid.
 `;
 const SELF_CHECK = "GATE.self-check";
-const VALUE_FLAGS = new Set(["--root", "--proofs", "--catalog"]);
+const VALUE_FLAGS = new Set(["--root", "--proofs", "--catalog", "--base"]);
 const SWITCHES = new Set(["--structure-only", "--live-host-query"]);
 
 type Options = {
   root: string;
   proofs?: string;
   catalog?: string;
+  base?: string;
   structureOnly: boolean;
   live: boolean;
 };
@@ -67,6 +69,7 @@ function options(values: Map<string, string>, switches: Set<string>): Options | 
     root,
     proofs: values.get("--proofs"),
     catalog: values.get("--catalog"),
+    base: values.get("--base"),
     structureOnly: switches.has("--structure-only"),
     live: switches.has("--live-host-query"),
   };
@@ -149,10 +152,72 @@ function report(proofs: Table, unqueriedIds: string[], structureOnly: boolean): 
   process.stdout.write(`proofs ${result}: ${claimCount} claims, ${excluded} exclusions\n`);
 }
 
+function patterns(proofs: Table): Set<string> {
+  const found = new Set<string>();
+  for (const claim of Array.isArray(proofs.claim) ? proofs.claim : []) {
+    if (isTable(claim) && Array.isArray(claim.rules)) {
+      for (const rule of claim.rules) {
+        if (typeof rule === "string") {
+          found.add(rule);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function baseErrors(root: string, file: string, proofs: Table, base: string): string[] {
+  const absolute = path.resolve(file);
+  const parent = realPath(path.dirname(absolute));
+  const resolved = realPath(absolute);
+  // The base path keeps the proofs file's own name, so a symlinked proofs.toml is read as proofs.toml at the commit.
+  const logical = parent === undefined ? undefined : path.join(parent, path.basename(absolute));
+  if (logical === undefined || resolved === undefined || !inside(root, logical) || !inside(root, resolved)) {
+    throw fail("base: proofs file is outside the root");
+  }
+  const relative = path.relative(root, logical).split(path.sep).join("/");
+  if (run(["git", "cat-file", "-e", `${base}^{commit}`], root, "base", 30).code !== 0) {
+    throw fail(`base: commit not found: ${base}`);
+  }
+  if (run(["git", "cat-file", "-e", `${base}:${relative}`], root, "base", 30).code !== 0) {
+    return [];
+  }
+  const shown = run(["git", "show", `${base}:${relative}`], root, "base", 30).stdout;
+  let before: Table;
+  try {
+    before = parse(shown);
+  } catch (error) {
+    if (error instanceof TomlError) {
+      throw fail(`base: cannot read proofs file: ${parserMessage(error)}`);
+    }
+    throw error;
+  }
+  const excluded = new Set<unknown>();
+  for (const entry of Array.isArray(proofs.not_applicable) ? proofs.not_applicable : []) {
+    if (isTable(entry)) {
+      excluded.add(entry.rule);
+    }
+  }
+  const current = patterns(proofs);
+  const exceptionEntries = Array.isArray(proofs.exception) ? proofs.exception : [];
+  return [...patterns(before)]
+    .filter((pattern) => !current.has(pattern) && !excluded.has(pattern))
+    .filter((pattern) => !exceptionEntries.some((entry) => claimException(entry, pattern, relative)))
+    .sort()
+    .map((pattern) => `${pattern}: claim removed since base`);
+}
+
 function check(context: Context, opts: Options): [Table, Outcome] {
-  const proofs = loadProofs(opts.proofs ?? path.join(context.root, "proofs.toml"));
+  const file = opts.proofs ?? path.join(context.root, "proofs.toml");
+  const proofs = loadProofs(file);
   const catalog = opts.catalog === undefined ? undefined : loadCatalog(opts.catalog);
-  return [proofs, validate(context, proofs, catalog)];
+  const outcome = validate(context, proofs, catalog);
+  const { base } = opts;
+  if (base) {
+    outcome.errors.push(...(guard(outcome.errors, () => baseErrors(context.root, file, proofs, base)) ?? []));
+    outcome.errors.sort();
+  }
+  return [proofs, outcome];
 }
 
 function main(args: string[]): number {

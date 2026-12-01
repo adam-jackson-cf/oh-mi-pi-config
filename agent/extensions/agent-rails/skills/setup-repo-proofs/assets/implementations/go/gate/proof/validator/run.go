@@ -31,11 +31,22 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+func childEnvironment() []string {
+	kept := []string{}
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
+
 func run(command []string, root, owner string, timeout time.Duration) (result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	process := exec.CommandContext(ctx, command[0], command[1:]...)
 	process.Dir = root
+	process.Env = childEnvironment()
 	var stdout, stderr bytes.Buffer
 	process.Stdout, process.Stderr = &stdout, &stderr
 	err := process.Run()

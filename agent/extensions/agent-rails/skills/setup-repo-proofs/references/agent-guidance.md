@@ -50,5 +50,7 @@ filled with the target's facts. Its index is the skill's `SKILL.md`.
   - `glossary`: the glossary path an instruction file names.
   - `repository_decisions`: each `Repository decisions` bullet of an earlier install, unchanged unless a Step 5 decision in
     this run replaces or withdraws it, then each other owner decision Step 5 recorded about this skill's text that no kept
-    bullet already states (re-confirming a kept bullet changes nothing); with none, remove the heading and this placeholder line.
-- **Rendering checks.** No `{{` remains and the frontmatter parses; the pointer resolves to the index, and the link to the index folder.
+    bullet already states (re-confirming a kept bullet changes nothing); with none, remove the whole section: its heading, its
+    lead sentence and this placeholder line.
+- **Rendering checks.** No `{{` remains and the frontmatter parses; the pointer resolves to the index, and the link to the index folder;
+  `Repository decisions` appears only as its own section's heading, and only when that section holds a bullet.

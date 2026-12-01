@@ -44,6 +44,17 @@ A test framework without an adapter gets one per [test adapter](test-adapter.md)
   Fingerprints normalise local names in call paths and assertions and keep literal inputs, expected values and
   parameter rows, so cases on two sides of a threshold stay distinct; never rely on filename similarity alone.
 
+## Coverage
+
+- `TEST.coverage-floor`: one floor home holds a floor of at least the catalogue's `minimum_floor_percent` (95) for owned code, and CI's
+  full T1 and T2 run fails below it. The hook never measures coverage: it runs only the affected tests, so its percentage means nothing.
+- Step 4 measures the starting percentage. A repository below the minimum holds the rule `blocked` until its tests reach it; an interim
+  floor is an owner-requested `TEST.coverage-floor` exception with `check = "minimum"` and an `expires` date, never the default.
+- `TEST.coverage-ratchet` guards the floor and what it measures: an added pragma, a lowered or removed floor and an added or changed
+  exclusion setting each need an unexpired `TEST.coverage-ratchet` exception naming the file and the check.
+- Reach the floor with outcome or property tests or by deleting unreachable code, never with exclusions or pragmas.
+  [Language packs](language-packs.md) "Coverage" names each pack's floor setting, report, pragmas, exclusion settings and checker.
+
 ## Verification surface
 
 - A product that starts a process users drive (server, UI, daemon, interactive tool) gets a lever: one command performing launch,

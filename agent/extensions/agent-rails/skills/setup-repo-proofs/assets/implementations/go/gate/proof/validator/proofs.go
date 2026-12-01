@@ -2,9 +2,12 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 var configTables = []string{"structure", "layout", "test_budget", "python_quality", "surface", "identity_artefacts", "golden", "dependency_audit", "coverage"}
@@ -646,9 +649,114 @@ func expiry(expires, owner string) error {
 	if err != nil || len(expires) != len("2006-01-02") {
 		return fail("%s: expires must be a YYYY-MM-DD date", owner)
 	}
-	now := time.Now().UTC()
-	if day.Before(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)) {
+	if day.Before(today()) {
 		return fail("%s: expired on %s; fix the finding or renew it with the owner", owner, expires)
 	}
 	return nil
+}
+
+func today() time.Time {
+	now := time.Now().UTC()
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func patterns(proofs table) map[string]bool {
+	found := map[string]bool{}
+	for _, item := range list(proofs["claim"]) {
+		claim, ok := item.(table)
+		if !ok {
+			continue
+		}
+		for _, rule := range list(claim["rules"]) {
+			if name, ok := rule.(string); ok {
+				found[name] = true
+			}
+		}
+	}
+	return found
+}
+
+func excepted(items []any, rule, relative string, now time.Time) bool {
+	for _, item := range items {
+		entry, ok := item.(table)
+		if !ok || entry["rule"] != rule || entry["check"] != "claim" {
+			continue
+		}
+		pattern, ok := entry["path"].(string)
+		if !ok || !matches(relative, pattern) {
+			continue
+		}
+		expires, ok := entry["expires"].(string)
+		if !ok {
+			continue
+		}
+		day, err := time.Parse("2006-01-02", expires)
+		if err == nil && !day.Before(now) {
+			return true
+		}
+	}
+	return false
+}
+
+func baseErrors(root, proofsPath string, proofs table, base string) ([]string, error) {
+	absolute, absErr := filepath.Abs(proofsPath)
+	parent, parentErr := filepath.EvalSymlinks(filepath.Dir(absolute))
+	resolved, fileErr := filepath.EvalSymlinks(absolute)
+	if absErr != nil || parentErr != nil || fileErr != nil {
+		return nil, fail("base: proofs file is outside the root")
+	}
+	// The base path keeps the proofs file's own name, so a symlinked proofs.toml is read as proofs.toml at the commit.
+	relative, logicalInside := relativeInside(root, filepath.Join(parent, filepath.Base(absolute)))
+	_, resolvedInside := relativeInside(root, resolved)
+	if !logicalInside || !resolvedInside {
+		return nil, fail("base: proofs file is outside the root")
+	}
+	relative = filepath.ToSlash(relative)
+	commit, err := run([]string{"git", "cat-file", "-e", base + "^{commit}"}, root, "base", 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if commit.code != 0 {
+		return nil, fail("base: commit not found: %s", base)
+	}
+	object, err := run([]string{"git", "cat-file", "-e", base + ":" + relative}, root, "base", 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if object.code != 0 {
+		return nil, nil
+	}
+	shown, err := run([]string{"git", "show", base + ":" + relative}, root, "base", 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var raw map[string]any
+	if _, err := toml.Decode(shown.stdout, &raw); err != nil {
+		return nil, fail("base: cannot read proofs file: %v", err)
+	}
+	before, _ := normalised(raw).(table)
+	excluded := map[string]bool{}
+	for _, item := range list(proofs["not_applicable"]) {
+		if entry, ok := item.(table); ok {
+			if rule, ok := entry["rule"].(string); ok {
+				excluded[rule] = true
+			}
+		}
+	}
+	current := patterns(proofs)
+	now := today()
+	var removed []string
+	for rule := range patterns(before) {
+		if !current[rule] && !excluded[rule] {
+			removed = append(removed, rule)
+		}
+	}
+	sort.Strings(removed)
+	var errs []string
+	for _, rule := range removed {
+		if !excepted(list(proofs["exception"]), rule, relative, now) {
+			errs = append(errs, rule+": claim removed since base")
+		}
+	}
+	return errs, nil
 }

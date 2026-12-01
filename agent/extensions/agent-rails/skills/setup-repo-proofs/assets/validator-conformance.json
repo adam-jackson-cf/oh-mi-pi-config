@@ -1837,6 +1837,148 @@
         }
       ],
       "expect": []
+    },
+    {
+      "name": "base with every claim kept",
+      "base_edits": [],
+      "edits": [],
+      "expect": [],
+      "stdout": [
+        "proofs HOST_NOT_QUERIED: host",
+        "proofs PASS_WITH_APPROVED_EXCLUSIONS: 2 claims, 1 exclusions"
+      ]
+    },
+    {
+      "name": "base claim removed",
+      "base_edits": [],
+      "edits": [
+        {"path": ["claim", 1], "value": null}
+      ],
+      "expect": [
+        "GIT.required-checks: claim removed since base"
+      ]
+    },
+    {
+      "name": "base claim removed under structure only",
+      "base_edits": [],
+      "structure_only": true,
+      "edits": [
+        {"path": ["claim", 1], "value": null}
+      ],
+      "expect": [
+        "GIT.required-checks: claim removed since base"
+      ]
+    },
+    {
+      "name": "base pattern narrowed",
+      "base_edits": [],
+      "edits": [
+        {"path": ["claim", 0, "rules"], "value": ["A.rule", "A.hook", "GATE.self-check"]}
+      ],
+      "expect": [
+        "A.*: claim removed since base"
+      ]
+    },
+    {
+      "name": "base claim renamed with its rules kept",
+      "base_edits": [],
+      "edits": [
+        {"path": ["claim", 0, "id"], "value": "gate"}
+      ],
+      "expect": []
+    },
+    {
+      "name": "base claim removed with a not-applicable exclusion",
+      "base_edits": [
+        {"path": ["claim", 0, "rules"], "value": ["A.*", "GATE.self-check", "B.cond"]},
+        {"path": ["not_applicable"], "value": null}
+      ],
+      "edits": [],
+      "expect": []
+    },
+    {
+      "name": "base claim removed with a claim exception",
+      "base_edits": [
+        {"path": ["claim", 0, "rules"], "value": ["A.*", "GATE.self-check", "C.extra"]}
+      ],
+      "edits": [
+        {"path": ["exception"], "value": [
+          {"rule": "A.rule", "path": "legacy/**", "reason": "owner choice", "approved_by": "owner", "expires": "2999-12-31"},
+          {"rule": "C.extra", "path": "proofs.toml", "reason": "owner retired C", "approved_by": "owner", "expires": "2999-12-31", "check": "claim"}
+        ]}
+      ],
+      "expect": []
+    },
+    {
+      "name": "base claim removed with an exception for another check",
+      "base_edits": [
+        {"path": ["claim", 0, "rules"], "value": ["A.*", "GATE.self-check", "C.extra"]}
+      ],
+      "edits": [
+        {"path": ["exception"], "value": [
+          {"rule": "A.rule", "path": "legacy/**", "reason": "owner choice", "approved_by": "owner", "expires": "2999-12-31"},
+          {"rule": "C.extra", "path": "proofs.toml", "reason": "owner choice", "approved_by": "owner", "expires": "2999-12-31", "check": "minimum"}
+        ]}
+      ],
+      "expect": [
+        "C.extra: claim removed since base"
+      ]
+    },
+    {
+      "name": "base claim removed with an exception for another path",
+      "base_edits": [
+        {"path": ["claim", 0, "rules"], "value": ["A.*", "GATE.self-check", "C.extra"]}
+      ],
+      "edits": [
+        {"path": ["exception"], "value": [
+          {"rule": "A.rule", "path": "legacy/**", "reason": "owner choice", "approved_by": "owner", "expires": "2999-12-31"},
+          {"rule": "C.extra", "path": "other.toml", "reason": "owner retired C", "approved_by": "owner", "expires": "2999-12-31", "check": "claim"}
+        ]}
+      ],
+      "expect": [
+        "C.extra: claim removed since base"
+      ]
+    },
+    {
+      "name": "base claim removed with an expired claim exception",
+      "base_edits": [
+        {"path": ["claim", 0, "rules"], "value": ["A.*", "GATE.self-check", "C.extra"]}
+      ],
+      "edits": [
+        {"path": ["exception"], "value": [
+          {"rule": "A.rule", "path": "legacy/**", "reason": "owner choice", "approved_by": "owner", "expires": "2999-12-31"},
+          {"rule": "C.extra", "path": "proofs.toml", "reason": "owner retired C", "approved_by": "owner", "expires": "2000-01-01", "check": "claim"}
+        ]}
+      ],
+      "expect": [
+        "C.extra: claim removed since base",
+        "exception[1]: expired on 2000-01-01; fix the finding or renew it with the owner"
+      ]
+    },
+    {
+      "name": "base without a proofs file",
+      "base_absent": true,
+      "edits": [],
+      "expect": []
+    },
+    {
+      "name": "base commit not found",
+      "base_commit": "0123456789abcdef0123456789abcdef01234567",
+      "edits": [],
+      "expect": [
+        "base: commit not found: 0123456789abcdef0123456789abcdef01234567"
+      ]
+    },
+    {
+      "name": "base claim removed behind a proofs symlink",
+      "base_edits": [],
+      "proofs_link": true,
+      "edits": [
+        {"path": ["claim", 1], "value": null}
+      ],
+      "expect": [
+        "GIT.required-checks: claim removed since base"
+      ]
     }
   ]
 }
