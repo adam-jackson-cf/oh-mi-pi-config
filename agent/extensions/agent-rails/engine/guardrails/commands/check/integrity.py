@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 COMMENTS = "CODE.no-comments"
 PLACEHOLDERS = "CODE.no-placeholder-bodies"
 MOCKS = "CODE.no-product-mocks"
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIRECTIVE = re.compile(
     r"^(?:noqa\b|type:\s*ignore\b|pyright:|fmt:\s*(?:off|on)\b|ruff:|isort:|"
     r"pylint:|eslint-|@ts-(?:expect-error|ignore|nocheck)\b|prettier-ignore\b|"
@@ -131,12 +132,44 @@ def start(node: SgNode) -> int:
     return node.range().start.index
 
 
-def docstring_findings(root: SgNode, path: str, added: set[int]) -> list[Finding]:
-    return [
-        finding(COMMENTS, path, number, "added docstring")
-        for statement in python.docstrings(root)
-        for number in added_lines(statement, added)
+def prose(
+    text: str, path: str, root: SgNode | None, added: set[int]
+) -> list[tuple[int, str]]:
+    if root is None:
+        found = comments.lexed(text, conventions.comment_syntax(path))
+        lines = comment_lines(found, text, added - parser_directives(text, path))
+        return [(number, "added comment") for number in lines]
+    held = [
+        (number, "added comment")
+        for number in comment_lines(tree_comments(root, path), text, added)
     ]
+    if tree.language_of(path) == "python":
+        held.extend(
+            (number, "added docstring")
+            for statement in python.docstrings(root)
+            for number in added_lines(statement, added)
+        )
+    return held
+
+
+def prose_findings(
+    text: str, path: str, root: SgNode | None, added: set[int]
+) -> list[Finding]:
+    return [
+        finding(COMMENTS, path, number, what)
+        for number, what in prose(text, path, root, added)
+    ]
+
+
+def base_prose(text: str | None, path: str) -> set[int]:
+    if text is None or "\0" in text:
+        return set()
+    every = set(range(1, len(text.splitlines()) + 1))
+    try:
+        root = None if tree.language_of(path) is None else tree.parse(path, text)
+    except tree.SourceError:
+        return set()
+    return {number for number, _ in prose(text, path, root, every)}
 
 
 def placeholder_statement(item: SgNode) -> bool:
@@ -191,19 +224,12 @@ def mock_import_finding(item: python.PythonImport, path: str) -> Finding | None:
 
 
 def python_findings(
-    text: str, path: str, added: set[int], config: dict[str, Any]
+    root: SgNode, path: str, added: set[int], config: dict[str, Any]
 ) -> list[Finding]:
-    try:
-        root = tree.parse(path, text)
-    except tree.SourceError as error:
-        return [finding(COMMENTS, path, error.line or 1, str(error))]
     found_imports = python.imports(root)
     names = declaration_names(found_imports)
     protocol_methods = protocol_members(root, names)
-    findings = [
-        *comment_findings(tree_comments(root, path), text, path, added),
-        *docstring_findings(root, path, added),
-    ]
+    findings = []
     if not path.endswith(modules.stub_extension()):
         for node in tree.of_kinds(root, FUNCTIONS):
             if start(node) in protocol_methods:
@@ -230,24 +256,37 @@ def tree_comments(root: SgNode, path: str) -> list[comments.Comment]:
     return comments.tree_comments(root, conventions.comment_syntax(path))
 
 
+@dataclass(frozen=True)
+class Added:
+    lines: set[int]
+    reworded: set[int]
+
+
 def inspect(
-    text: str, path: str, added: set[int], config: dict[str, Any]
+    text: str, path: str, added: Added, config: dict[str, Any]
 ) -> list[Finding]:
-    if not added:
+    if not added.lines:
         return []
+    written = added.lines - added.reworded
     language = tree.language_of(path)
+    if language is None:
+        return prose_findings(text, path, None, written)
+    try:
+        root = tree.parse(path, text)
+    except tree.SourceError as error:
+        return [finding(COMMENTS, path, error.line or 1, str(error))]
+    findings = prose_findings(text, path, root, written)
     if language == "python":
-        return python_findings(text, path, added, config)
-    if language is not None:
-        return script_findings(text, path, added, config)
-    found = comments.lexed(text, conventions.comment_syntax(path))
-    return comment_findings(found, text, path, added - parser_directives(text, path))
+        findings.extend(python_findings(root, path, added.lines, config))
+    elif language == "typescript" and product_source(path, config):
+        findings.extend(script_mock_findings(root, path, added.lines))
+    return findings
 
 
-def comment_findings(
-    found: list[comments.Comment], text: str, path: str, added: set[int]
-) -> list[Finding]:
-    findings = []
+def comment_lines(
+    found: list[comments.Comment], text: str, added: set[int]
+) -> list[int]:
+    lines_found = []
     for comment in found:
         if comment.line == 1 and text.startswith("#!"):
             continue
@@ -258,23 +297,8 @@ def comment_findings(
         ):
             value = lines[line - comment.line]
             if not DIRECTIVE.match(value) and (value or not has_directive):
-                findings.append(finding(COMMENTS, path, line, "added comment"))
-    return findings
-
-
-def script_findings(
-    text: str, path: str, added: set[int], config: dict[str, Any]
-) -> list[Finding]:
-    """TypeScript, JavaScript and Go: the comments their grammar reads and, in
-    TypeScript and JavaScript product code, mock imports and mock API calls."""
-    try:
-        root = tree.parse(path, text)
-    except tree.SourceError as error:
-        return [finding(COMMENTS, path, error.line or 1, str(error))]
-    findings = comment_findings(tree_comments(root, path), text, path, added)
-    if tree.language_of(path) == "typescript" and product_source(path, config):
-        findings.extend(script_mock_findings(root, path, added))
-    return findings
+                lines_found.append(line)
+    return lines_found
 
 
 def mocked(specifier: str) -> bool:
@@ -352,17 +376,37 @@ def check_files(
             "--",
             *change.paths,
         ]
+        before = file_at(repo, base, change.old_path or path)
         patch = git(repo, *args)
-        added: set[int] = set()
-        for line in patch.splitlines():
-            match = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
-            if match:
-                start, count = int(match[1]), int(match[2] or 1)
-                added.update(range(start, start + count))
-        if not patch and file_at(repo, base, change.old_path or path) is None:
-            added.update(range(1, len(text.splitlines()) + 1))
+        added = diff_added(patch, Before(change.old_path or path, before))
+        if not patch and before is None:
+            added.lines.update(range(1, len(text.splitlines()) + 1))
         findings.extend(inspect(text, path, added, config))
     return findings
+
+
+@dataclass(frozen=True)
+class Before:
+    path: str
+    text: str | None
+
+
+def diff_added(patch: str, before: Before) -> Added:
+    added = Added(set(), set())
+    replaced: list[tuple[int, int]] = []
+    for line in patch.splitlines():
+        match = HUNK.match(line)
+        if match:
+            old, removed = int(match[1]), int(match[2] or 1)
+            start, count = int(match[3]), int(match[4] or 1)
+            added.lines.update(range(start, start + count))
+            replaced.extend(
+                (old + offset, start + offset) for offset in range(min(removed, count))
+            )
+    if replaced:
+        held = base_prose(before.text, before.path)
+        added.reworded.update(new for old, new in replaced if old in held)
+    return added
 
 
 def commit_findings(repo: Path, config: dict[str, Any]) -> list[Finding]:

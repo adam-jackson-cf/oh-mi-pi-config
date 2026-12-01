@@ -90,10 +90,27 @@ class IntegrityCommentTests(IntegrityCase):
             ("CODE.no-comments", "line 5"),
         ]
 
-    def test_unchanged_comments_ignored_and_touched_comment_lines_block(self) -> None:
-        assert self.check({"src/existing.py": "# existing\nx = 2\n"}) == []
-        findings = self.check({"src/existing.py": "# updated\nx = 2\n"})
-        assert [item.rule_id for item in findings] == ["CODE.no-comments"]
+    def test_comments_reworded_in_place_pass_and_comments_in_new_places_block(
+        self,
+    ) -> None:
+        self.base = self.repo.commit({
+            "src/docs.py": '"""Module."""\ndef run():\n    """Run it."""\n    return 1  # one\n',
+            "src/a.ts": "// note\nconst x = 1; // unit\n",
+            "scripts/run.sh": "# note\necho ok\n",
+            "src/directives.py": "# noqa: E402\nx = 1\n",
+        })
+        findings = self.check({
+            "src/existing.py": "# updated\nx = 2  # new\n# more\n",
+            "src/docs.py": '"""Module text."""\ndef run():\n    """Run it now."""\n    return 2  # one\n',
+            "src/a.ts": "// a note\nconst x = 2; // unit\n",
+            "scripts/run.sh": "# a note\necho done\n",
+            "src/directives.py": "# explanation\nx = 1\n",
+        })
+        assert sorted((item.path, item.message) for item in findings) == [
+            ("src/directives.py", "line 1: added comment"),
+            ("src/existing.py", "line 2: added comment"),
+            ("src/existing.py", "line 3: added comment"),
+        ]
 
     def test_tool_directives_are_exempt(self) -> None:
         python = [

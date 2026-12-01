@@ -1635,7 +1635,7 @@
       "kind": "bespoke",
       "applicability": "always",
       "contract": {
-        "scope": "added diff lines, including touched comment lines; existing unchanged comments remain",
+        "scope": "added diff lines; a changed line that replaces a base comment or docstring line at the same offset in its diff hunk rewords that comment and is not an added comment, while a comment on a code line or a new line is added; existing unchanged comments remain",
         "python": "comments and module, class and function docstrings read through the tree-sitter Python grammar",
         "typescript_javascript_go": "comments read through the tree-sitter TypeScript, TSX, JavaScript and Go grammars",
         "other_languages": "every other file type: the line and block markers its convention pack's comment_syntax names (shell, and the tooling pack's per-file patterns), skipping markers inside the pack's string quotes",
