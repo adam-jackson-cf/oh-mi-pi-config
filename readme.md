@@ -244,7 +244,7 @@ the find canary run only on devices that run omp.
 ## CI runners
 
 The repo config's `ci` section declares what must pass, not where it runs:
-`"ci": {"enabled": true, "runner": "ci-gate", "requiredContext": "gate"}`. Rails and `prove()`
+`"ci": {"enabled": true, "runner": "ci-gate", "requiredContext": "nuc-ci"}`. Rails and `prove()`
 check only that the required context is green on the exact head, whoever posts
 it. The runner is a role name. Each device's untracked `~/.omp/ci-runners.json`,
 written by `scripts/device_rollout.py`, maps roles to submit, wait, status and logs
@@ -276,15 +276,15 @@ agent-rails onboarding: it declares its gate in the checked-out commit's
 "customizations": {
   "ci-gate": {
     "command": ["bash", "scripts/run-ci-quality-gates.sh"],
-    "context": "gate",
+    "context": "nuc-ci",
     "audit": ["bash", "scripts/audit-dependencies.sh"]
   }
 }
 ```
 
-`command` is required. `context` names the commit status and defaults to `gate`. `audit` is
+`command` is required. `context` names the commit status and defaults to `nuc-ci`. `audit` is
 optional. A missing or malformed declaration is an `error` result posted on the declared
-context, or on `gate` when none can be read. An agent-rails repository that routes CI to
+context, or on `nuc-ci` when none can be read. An agent-rails repository that routes CI to
 `ci-gate` keeps `ci.requiredContext` equal to that context.
 
 Resubmitting a running SHA does not launch another job. Successful and failed
