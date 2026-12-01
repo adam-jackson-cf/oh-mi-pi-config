@@ -1,4 +1,10 @@
 {
   "build": { "dockerfile": "Containerfile" },
-  "postCreateCommand": "bash scripts/install-quality-gates.sh"
+  "postCreateCommand": "bash scripts/install-quality-gates.sh",
+  "customizations": {
+    "ci-gate": {
+      "command": ["bash", "scripts/run-ci-quality-gates.sh"],
+      "audit": ["bash", "scripts/audit-dependencies.sh"]
+    }
+  }
 }
