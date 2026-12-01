@@ -460,7 +460,6 @@ async function interpreterScript(target: string | undefined, cwd: string | undef
 	return found.size <= SCRIPT_BYTES ? readFile(path, "utf8") : "git";
 }
 
-/** The word index of the script a runner runs, past its leading subcommand and options. */
 function runnerTarget(words: string[], runner: Runner): number {
 	let index = runner.subcommands.includes(words[0] ?? "") ? 1 : 0;
 	for (; index < words.length; index++) {
@@ -472,7 +471,6 @@ function runnerTarget(words: string[], runner: Runner): number {
 	return index;
 }
 
-/** How many leading words name what go run builds: its .go files, else one package. */
 function goTargetCount(words: string[]): number {
 	const args = words.findIndex(word => !GO_FILE.test(word));
 	if (args < 0) return words.length;
@@ -888,7 +886,6 @@ class ShellScan {
 		if (text === undefined && SCRIPT_FILE.test(target ?? "")) this.refuseWithGitWord(`script ${target}, which does not exist before this command`);
 	}
 
-	/** go run builds and runs Go source: the rails read the files or local package it names, and refuse what they cannot read. */
 	async go(): Promise<void> {
 		const cwd = await this.goDirectory();
 		if (this.words[0] !== "run") { this.program("go", "go"); return; }
