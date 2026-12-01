@@ -315,10 +315,13 @@ class CiGateTests(GateFixture):
             "pending",
             "success",
         ]
-        assert [r["body"]["description"] for r in self.requests][:2] == [
+        assert [r["body"]["description"] for r in self.requests] == [
             "Queued on NUC (0s)",
             "Running on NUC (slot 0)",
+            f"success: passed (run {result['durationSeconds']:.0f}s, "
+            f"queued {result['queuedSeconds']:.0f}s)",
         ]
+        assert result["queuedSeconds"] >= 0
         for request in self.requests:
             assert request["body"]["context"] == CONTEXT
             assert len(request["body"]["description"]) <= 140
@@ -465,6 +468,9 @@ class CiGateTests(GateFixture):
         result = json.loads(self.cli("wait", REPO, self.sha, expected=1).stdout)
         assert (result["state"], result["exitCode"]) == ("failure", 7)
         assert self.requests[-1]["body"]["state"] == "failure"
+        assert self.requests[-1]["body"]["description"].startswith(
+            "failure: exit 7 (run "
+        )
         assert json.loads(self.submit().stdout) == result
         assert len(self.calls("systemd-run")) == 1
 
@@ -717,7 +723,7 @@ class CiGateTests(GateFixture):
                 assert self.requests[-1]["body"]["state"] == "success"
                 assert (
                     self.requests[-1]["body"]["description"]
-                    == f"success: gate ({saved['durationSeconds']:.1f}s)"
+                    == f"success: passed (run {saved['durationSeconds']:.0f}s, queued {saved['queuedSeconds']:.0f}s)"
                 )
                 assert "publicationError" not in retried
                 assert retried == {
@@ -746,7 +752,7 @@ class CiGateTests(GateFixture):
                             "publish",
                             str(self.job(sha)),
                             "success",
-                            f"success: gate ({saved['durationSeconds']:.1f}s)",
+                            f"success: passed (run {saved['durationSeconds']:.0f}s, queued {saved['queuedSeconds']:.0f}s)",
                         ]
                         for call in self.calls("infisical")
                     )
@@ -890,6 +896,8 @@ class SlotTests(GateFixture):
             self.cli("run", self.job(queued), expected=1)
         result = json.loads((self.job(queued) / "result.json").read_text())
         assert (result["state"], result["error"]) == ("error", "queue timeout")
+        assert result["durationSeconds"] == 0
+        assert result["queuedSeconds"] >= 1, "a job that never got a slot only queued"
         assert not (self.root / ("entered-" + queued)).exists()
         # The gate's own limit starts once it holds the slot and stops a blocked container.
         child = self.start_run(self.sha)
