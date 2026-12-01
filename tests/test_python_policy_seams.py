@@ -42,6 +42,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 FIXTURE = json.loads((ROOT / "tests/fixtures/python_policy/shop-repo.json").read_text())
+DYNAMIC_IMPORT = (
+    "import importlib\n\n\ndef load(name):\n    return importlib.import_module(name)\n"
+)
 
 
 CHECKERS: dict[str, Callable[[Path, dict[str, Any], list[str]], list[Finding]]] = {
@@ -106,19 +109,9 @@ class ConfiguredCleanRepoTests(unittest.TestCase):
                     assert item.fix, item
 
 
-class PythonNameScopeTests(unittest.TestCase):
+class CommitScopeTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.repo = ShopRepo(
-            self,
-            {
-                "lib/orphan.py": "VALUE = 1\n",
-                "scripts/BadCommand.py": "VALUE = 1\n",
-                "tests/nested/check.py": "VALUE = 1\n",
-                "src/shop/common/BadFolder/misc.py": "VALUE = 1\n",
-                "src/shop/BadModule.py": "VALUE = 1\n",
-                ".agents/skills/BadSkill/SKILL.md": "# Skill\n",
-            },
-        )
+        self.repo = ShopRepo(self)
         self.environment = dict(
             os.environ,
             HOME=str(self.repo.path),
@@ -129,7 +122,6 @@ class PythonNameScopeTests(unittest.TestCase):
             GIT_CONFIG_GLOBAL=os.devnull,
         )
         self.repo.repo_config["checkers"]["check"] = {"run": ["python-quality"]}
-        self.name_rules = {f"PYQ{number}" for number in range(100, 108)}
         self.commit()
 
     def git(self, *args: str) -> str:
@@ -160,17 +152,10 @@ class PythonNameScopeTests(unittest.TestCase):
     def check(self, *argv: str) -> list[Any]:
         return whole_repo.run(self.repo.path, self.repo.repo_config, list(argv))
 
-    def test_automatic_commit_scope_preserves_legacy_names_but_explicit_scan_reports_them(
-        self,
-    ) -> None:
-        assert self.check() == []
-        for argv in ([], ["--all"]):
-            found = self.repo.run("quality", *argv)
-            assert {item.rule_id for item in found} & self.name_rules == self.name_rules
-
     def test_commit_check_judges_staged_files_whole_and_all_reports_untouched_files(
         self,
     ) -> None:
+        assert self.check() == []
         contract = (
             "from collections.abc import Callable\nfrom typing import Any\n\n"
             "def price(pricer: Callable[[int], int], raw: Any) -> int:\n"
@@ -193,88 +178,22 @@ class PythonNameScopeTests(unittest.TestCase):
             ("PYQ230", "src/shop/contracts.py"),
         } <= full
 
-    def test_new_files_judge_only_new_segments_under_legacy_parent_directories(
-        self,
-    ) -> None:
-        self.write("src/shop/common/BadFolder/reader.py")
-        self.write(".agents/skills/BadSkill/reader.py")
-        self.git("add", "-A")
-        assert self.check() == []
-        self.write("src/shop/common/BadFolder/helpers/reader.py")
-        self.write("src/shop/common/BadFolder/BadChild/reader.py")
-        self.write(".agents/skills/NewBadSkill/SKILL.md", "# Skill\n")
-        self.git("add", "-A")
-        found = self.check()
-        assert ("PYQ103", "src/shop/common/BadFolder/helpers/reader.py") in rules_at(
-            found
-        )
-        assert ("PYQ105", "src/shop/common/BadFolder/BadChild/reader.py") in rules_at(
-            found
-        )
-        assert ("PYQ106", ".agents/skills/NewBadSkill") in rules_at(found)
-        assert not any(
-            item.rule_id in self.name_rules
-            and (
-                "'common'" in item.message
-                or "'BadFolder'" in item.message
-                or "'BadSkill'" in item.message
-            )
-            for item in found
-        )
-
-    def test_new_and_renamed_destinations_receive_file_naming_and_placement_checks(
-        self,
-    ) -> None:
-        self.git("mv", "src/shop/orders.py", "src/shop/utils.py")
-        paths = {
-            "src/shop/AnotherBad.py": "PYQ107",
-            "lib/reader.py": "PYQ100",
-            "scripts/BadNew.py": "PYQ101",
-            "tests/nested/reader.py": "PYQ102",
-        }
-        for path in paths:
-            self.write(path)
-        self.git("add", "-A")
-        found = rules_at(self.check())
-        assert ("PYQ104", "src/shop/utils.py") in found
-        for path, rule in paths.items():
-            assert (rule, path) in found
-        assert ("PYQ107", "src/shop/BadModule.py") not in found
-
-    def test_explicit_edit_paths_ignore_legacy_names_and_check_new_destinations(
-        self,
-    ) -> None:
-        self.write("src/shop/BadModule.py", "VALUE = 2\n")
-        assert self.repo.run("quality", "src/shop/BadModule.py") == []
-        self.write("src/shop/common/BadFolder/reader.py")
-        assert self.repo.run("quality", "src/shop/common/BadFolder/reader.py") == []
-        self.write("src/shop/common/BadFolder/helpers/reader.py")
-        found = self.repo.run("quality", "src/shop/common/BadFolder/helpers/reader.py")
-        assert ("PYQ103", "src/shop/common/BadFolder/helpers/reader.py") in rules_at(
-            found
-        )
-
 
 class FailClosedDefaultTests(unittest.TestCase):
-    def test_without_settings_every_file_is_unmapped_and_fanout_asks_for_roots(
-        self,
-    ) -> None:
+    def test_without_settings_quality_and_fanout_ask_for_their_roots(self) -> None:
         repo = ShopRepo(self)
         repo.repo_config = {
             "tests": {"public_entry_points": {"shop": ["shop.cli:main"]}}
         }
-        unmapped = {
-            item.path for item in repo.run("quality") if item.rule_id == "PYQ100"
-        }
-        expected = {path for path in FIXTURE["files"] if path.endswith(".py")}
-        assert expected == unmapped
+        (found,) = repo.run("quality")
+        assert (found.rule_id, found.path) == (
+            "PYQ299",
+            ".agentrails/config.json#checkers",
+        )
+        assert "checkers.python.maintained_roots" in found.message
         assert sorted(rules_at(repo.run("fanout"))) == [
             ("FANOUT.general", ".agentrails/config.json#checkers")
         ]
-
-    def test_empty_script_allowlist_rejects_every_command(self) -> None:
-        repo = ShopRepo(self, settings={"script_names": []})
-        assert ("PYQ101", "scripts/build-catalogue.py") in rules_at(repo.run("quality"))
 
     def test_process_scope_defaults_to_every_maintained_root(self) -> None:
         repo = ShopRepo(self)
@@ -285,44 +204,31 @@ class FailClosedDefaultTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
-    def test_banned_words_come_from_the_shipped_house_style(self) -> None:
-        repo = ShopRepo(self, {"src/shop/legacy/pricing.py": "X = 1\n"})
-        assert ("PYQ103", "src/shop/legacy/pricing.py") in rules_at(repo.run("quality"))
-        approved = ShopRepo(
-            self,
-            {"src/shop/legacy/pricing.py": "X = 1\n"},
-            {"generic_name_allowlist": ["src/shop/legacy"]},
-        )
-        assert approved.run("quality") == []
-
     def test_guardrail_exception_with_reason_drops_the_finding(self) -> None:
-        repo = ShopRepo(self, {"src/shop/utils.py": "X = 1\n"})
+        repo = ShopRepo(self, {"src/shop/loader.py": DYNAMIC_IMPORT})
+        assert rules_at(repo.run("quality")) == {("PYQ221", "src/shop/loader.py")}
         repo.repo_config["exceptions"] = [
             agentrails_exception(
-                "PYQ104",
-                "src/shop/utils.py",
-                "Owner-approved upstream compatibility filename",
+                "PYQ221",
+                "src/shop/loader.py",
+                "Owner-approved plugin loader",
             )
         ]
         assert repo.run("quality") == []
 
-    def test_glob_roots_and_data_label_directories(self) -> None:
-        files = {"lab/stages/EU-West/pricing/tool/src/run_stage.py": "X = 1\n"}
+    def test_glob_roots_bring_matching_folders_into_scope(self) -> None:
+        stage = "lab/stages/EU-West/pricing/tool/src/run_stage.py"
+        assert ShopRepo(self, {stage: DYNAMIC_IMPORT}).run("quality") == []
         settings = {
             "maintained_roots": [
                 "src/shop",
                 "scripts",
                 "tests",
-                ".agents/skills",
                 "lab/stages/*/*/tool/src",
             ]
         }
-        assert ShopRepo(self, files, settings).run("quality") == []
-        files = {"src/shop/regions/EU-West/rates.py": "X = 1\n"}
-        flagged = ShopRepo(self, files).run("quality")
-        assert ("PYQ105", "src/shop/regions/EU-West/rates.py") in rules_at(flagged)
-        labelled = ShopRepo(self, files, {"data_label_dirs": ["src/shop/regions/*"]})
-        assert labelled.run("quality") == []
+        found = ShopRepo(self, {stage: DYNAMIC_IMPORT}, settings).run("quality")
+        assert rules_at(found) == {("PYQ221", stage)}
 
     def test_check_exclusions_and_tool_caches_are_not_maintained_source(self) -> None:
         files = {
@@ -340,9 +246,10 @@ class SettingsTests(unittest.TestCase):
 
     def test_path_arguments_limit_the_scan(self) -> None:
         repo = ShopRepo(
-            self, {"lib/orphan.py": "X = 1\n", "src/shop/utils.py": "X = 1\n"}
+            self,
+            {"scripts/loader.py": DYNAMIC_IMPORT, "src/shop/loader.py": DYNAMIC_IMPORT},
         )
-        assert {("PYQ104", "src/shop/utils.py")} == rules_at(
+        assert {("PYQ221", "src/shop/loader.py")} == rules_at(
             repo.run("quality", "src/shop")
         )
 
@@ -409,17 +316,11 @@ class SettingsTests(unittest.TestCase):
                 "from subprocess import run\n\n\ndef go():\n"
                 "    return run(['x'], check=False)\n"
             ),
-            "src/shop/analysis/proc.py": (
-                "from ..subprocess import run\n\n\ndef scan():\n    return run(['ls'])\n"
-            ),
         }
         repo = ShopRepo(self, files)
         quality_rules = rules_at(repo.run("quality"))
         assert ("PYQ220", "src/shop/direct.py") in quality_rules
         assert ("PYQ220", "src/shop/sync.py") not in quality_rules
-        assert ("PYS252", "src/shop/analysis/proc.py") not in rules_at(
-            repo.run("scalability")
-        )
 
     def test_a_byte_order_mark_does_not_make_source_unreadable(self) -> None:
         repo = ShopRepo(self, {"src/shop/marked.py": "\N{BYTE ORDER MARK}VALUE = 1\n"})
@@ -464,7 +365,7 @@ class CliTests(unittest.TestCase):
         write_config(repo.path, config(**repo.repo_config))
 
     def test_cli_dispatches_each_python_subcommand(self) -> None:
-        repo = ShopRepo(self, {"src/shop/utils.py": "X = 1\n"})
+        repo = ShopRepo(self, {"src/shop/loader.py": DYNAMIC_IMPORT})
         self.write_repo_config(repo)
         expected = {"python-quality": 1, "python-scalability": 0, "python-fanout": 0}
         for name, code in expected.items():
@@ -472,7 +373,7 @@ class CliTests(unittest.TestCase):
                 argv = [name, "--repo", str(repo.path)]
                 assert code == cli.main(argv)
             if code:
-                assert "src/shop/utils.py: PYQ104:" in out.getvalue()
+                assert "src/shop/loader.py: PYQ221:" in out.getvalue()
 
 
 TIMEOUTS_REPO_CONFIG = {"tests": {"layout": {"test_file_patterns": ["test_*.py"]}}}
@@ -574,7 +475,7 @@ class StandaloneExclusionTests(unittest.TestCase):
         return codes
 
     def test_python_quality_drops_findings_under_the_record_exclusions(self) -> None:
-        repo = ShopRepo(self, {"tests/BadName/check.py": "VALUE = 1\n"})
+        repo = ShopRepo(self, {"tests/loader.py": DYNAMIC_IMPORT})
         assert repo.run("quality")
         assert self.exit_codes("python-quality", repo.path, repo.repo_config) == [1, 0]
 

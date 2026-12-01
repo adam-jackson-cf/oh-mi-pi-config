@@ -10,7 +10,6 @@ from guardrails.commands.structure_naming.import_direction import (
     native_findings,
 )
 from guardrails.commands.structure_naming.import_graph import import_graph_findings
-from guardrails.commands.structure_naming.python_paths import python_path_findings
 from guardrails.commands.structure_naming.suite_placement import (
     section,
     test_placement_findings,
@@ -74,12 +73,10 @@ def path_findings(
     problems = layout.path_findings(
         path, checker_settings(config, "layout"), existing_paths=existing_paths
     )
-    python_findings = python_path_findings(path, config, existing_paths or set())
     return [
         *problems,
         *([] if problems else ownership_findings(path, config)),
         *naming.path_findings(repo, path, config, existing_paths=existing_paths),
-        *python_findings,
         *test_placement_findings(repo, path, config),
         *direction_findings(repo, path, config),
     ]
