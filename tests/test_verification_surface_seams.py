@@ -126,12 +126,7 @@ class FeatureMapTests(SurfaceRepoTestCase):
     def test_missing_map_is_reported_and_exemption_disables_the_rule(self) -> None:
         findings = self.check(surface_repo_config(feature_map_path="docs/nowhere"))
         assert [finding.rule_id for finding in findings] == ["SURFACE.feature-map"]
-        exempt = {
-            "tests": {"verification_surface": {"none": True}},
-            "approvals": [
-                approval("exemption", "verification_surface", "library (ADR-4)")
-            ],
-        }
+        exempt = {"tests": {"verification_surface": {"none": True}}}
         assert self.check(exempt) == []
 
 

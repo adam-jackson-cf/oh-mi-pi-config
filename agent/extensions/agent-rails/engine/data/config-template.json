@@ -62,14 +62,14 @@
     "run_events": {
       "commit": "<test-guidance commands and checks: command>",
       "ci": "<test-guidance commands and checks: command>",
-      "nightly_scheduler": "<test-guidance commands and checks: scheduler, or {none: true} with an owner exemption approval>",
+      "nightly_scheduler": "<test-guidance commands and checks: scheduler, or {none: true}>",
       "nightly_branches": "<test-guidance commands and checks: branches or branch selection rule>"
     },
     "fast_tier_budget": {
       "duration_report_command": "<test-guidance tier budgets: command>",
       "machines": [
         {
-          "id": "<test-guidance tier budgets: machine id from the budget checker's probe; the owner approves its budget>",
+          "id": "<test-guidance tier budgets: machine id from the budget checker's probe; its measured limits are recorded through test-guidance, and the owner approves only a raise>",
           "platform": "<test-guidance tier budgets: platform>",
           "runtime": "<test-guidance tier budgets: runtime>",
           "wall_limit_s": "<test-guidance tier budgets: wall limit in seconds>",
@@ -94,7 +94,7 @@
       "readiness_probe": "<test-guidance boundary launch: command or probe>"
     },
     "verification_surface": {
-      "lever_command": "<no test-guidance output: the repository's command, or the whole section {none: true} with an owner exemption approval>",
+      "lever_command": "<no test-guidance output: the repository's command, or the whole section {none: true}>",
       "doctor_marker": "<the repository's doctor failure marker>",
       "feature_map_path": "<the repository's path>",
       "journey_file_pattern": "<the repository's pattern>",
@@ -102,7 +102,7 @@
       "evidence_dir_arg": "<the repository's argument>"
     },
     "identity_artefacts": {
-      "<path>": "<no test-guidance output: the repository's preservation rule, or the whole section {none: true} with an owner exemption approval>"
+      "<path>": "<no test-guidance output: the repository's preservation rule, or the whole section {none: true}>"
     },
     "layout": {
       "support_dir": "<test-guidance layout: directory>",

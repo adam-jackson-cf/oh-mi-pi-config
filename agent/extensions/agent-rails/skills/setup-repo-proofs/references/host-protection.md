@@ -16,5 +16,7 @@ Control files are `proofs.toml`, the validator, CI workflow files, the check ent
 path (the dependency-audit exception file included). Agents never edit them or the branch protection, except in a change the
 owner approved at Step 5 or Step 6, and they write exception entries only as the owner approved them. Required statuses gate
 these changes, not human review: every claim's CI status and the validator's own status (`GATE.self-check`) block a merge
-that breaks a claim. A required status proves only the claims `proofs.toml` still holds; it does not stop a change that removes a claim.
+that breaks a claim, and the validator's `--base` comparison blocks one that removes or narrows a claim unless the same change
+adds an approved `[[not_applicable]]` exclusion or a `check = "claim"` exception for it
+([validator contract](validator-contract.md)).
 The skill never writes `CODEOWNERS` entries or requires code-owner review.

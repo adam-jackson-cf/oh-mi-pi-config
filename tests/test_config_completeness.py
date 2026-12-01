@@ -155,14 +155,12 @@ class ConfigCompleteTests(unittest.TestCase):
         assert problems(config) == []
         assert section_schema.exempt_tiers(config) == {"t3"}
 
-    def test_a_t3_exemption_needs_an_approval_and_no_adapter_in_t3(self) -> None:
+    def test_a_t3_exemption_needs_no_approval_and_no_adapter_in_t3(self) -> None:
         config = fixture()
         t3_selection = config["tests"]["adapters"][0]["tiers"].pop("t3")
         config["tests"]["tiers"]["t3"] = {"none": True}
-        assert keys_of(problems(config)) == {"tests.tiers.t3"}
-        assert section_schema.exempt_tiers(config) == set()
-        config["approvals"].append(approval("exemption", "tiers.t3", "no suites yet"))
         assert problems(config) == []
+        assert section_schema.exempt_tiers(config) == {"t3"}
         config["tests"]["adapters"][0]["tiers"]["t3"] = t3_selection
         assert keys_of(problems(config)) == {"tests.adapters[0].tiers.t3"}
 
@@ -184,7 +182,6 @@ class ConfigCompleteTests(unittest.TestCase):
                 {"none": True, "approval": "ADR-0001"},
                 "tests.verification_surface.approval",
             ),
-            "no exemption approval": ({"none": True}, "tests.verification_surface"),
         }
         for name, (value, key) in cases.items():
             with self.subTest(name=name):
@@ -194,6 +191,16 @@ class ConfigCompleteTests(unittest.TestCase):
         config = fixture()
         config["tests"]["run_events"]["nightly_scheduler"] = "none: no scheduler host"
         assert keys_of(problems(config)) == {"tests.run_events.nightly_scheduler"}
+
+    def test_an_exemption_needs_no_approval(self) -> None:
+        config = fixture()
+        config["tests"]["verification_surface"] = {"none": True}
+        assert problems(config) == []
+
+    def test_a_recorded_machine_needs_no_budget_approval(self) -> None:
+        config = fixture()
+        config["approvals"] = [a for a in config["approvals"] if a["kind"] != "budget"]
+        assert problems(config) == []
 
     def test_budget_limits_and_floors_must_be_real_numbers(self) -> None:
         cases = {

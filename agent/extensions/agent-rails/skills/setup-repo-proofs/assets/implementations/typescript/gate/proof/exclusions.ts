@@ -1,6 +1,6 @@
 import { contains, run } from "./commands.ts";
 import type { Context, Table } from "./values.ts";
-import { argv, checkedTable, fail, guard, isTable, text } from "./values.ts";
+import { argv, checkedTable, fail, guard, isTable, matches, text } from "./values.ts";
 
 export type Exclusion = {
   rule: string;
@@ -108,7 +108,21 @@ function expiry(expires: string, owner: string): void {
   if (!validDate(expires)) {
     throw fail(`${owner}: expires must be a YYYY-MM-DD date`);
   }
-  if (expires < new Date().toISOString().slice(0, 10)) {
+  if (expires < today()) {
     throw fail(`${owner}: expired on ${expires}; fix the finding or renew it with the owner`);
   }
+}
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function claimException(value: unknown, rule: string, file: string): boolean {
+  if (!isTable(value) || value.rule !== rule || value.check !== "claim") {
+    return false;
+  }
+  if (typeof value.path !== "string" || !matches(file, value.path)) {
+    return false;
+  }
+  return typeof value.expires === "string" && validDate(value.expires) && value.expires >= today();
 }

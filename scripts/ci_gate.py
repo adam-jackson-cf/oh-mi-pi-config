@@ -4,10 +4,10 @@
 A repository in ci-gate-repos.json declares its gate in the checked-out commit's
 .devcontainer/devcontainer.json, beside the image and postCreateCommand the gate already uses:
 
-    "customizations": {"ci-gate": {"command": [...], "context": "gate", "audit": [...]}}
+    "customizations": {"ci-gate": {"command": [...], "context": "nuc-ci", "audit": [...]}}
 
 `command` runs offline in the second container; `context` names the commit status (default
-"gate"); the optional `audit` runs online after postCreateCommand. Nothing else is required.
+"nuc-ci"); the optional `audit` runs online after postCreateCommand. Nothing else is required.
 
 Jobs share CI_GATE_SLOTS slots (default 2), each pinned to an even share of the CPUs. A job waits
 at most CI_GATE_QUEUE_TIMEOUT seconds for a slot, then runs for at most CI_GATE_TIMEOUT seconds.
@@ -91,7 +91,7 @@ def load(path: Path) -> Any:
     return json.loads(path.read_text())
 
 
-DEFAULT_CONTEXT = "gate"
+DEFAULT_CONTEXT = "nuc-ci"
 DEVCONTAINER = ".devcontainer/devcontainer.json"
 
 

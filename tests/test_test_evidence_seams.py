@@ -73,9 +73,8 @@ class BudgetCommandTests(RepoTestCase):
             [*git, "rev-parse", "HEAD"], check=True, timeout=30
         ).stdout.strip()
         report = self.copy_fixture("pytest-clean.xml", REVISION, head)
-        with contextlib.redirect_stderr(io.StringIO()) as err:
+        with contextlib.redirect_stderr(io.StringIO()):
             assert budgets.run(self.repo, repo_config(), ["--junit", report]) == []
-        assert "no approved budget" in err.getvalue()
 
 
 class CollectionTests(RepoTestCase):

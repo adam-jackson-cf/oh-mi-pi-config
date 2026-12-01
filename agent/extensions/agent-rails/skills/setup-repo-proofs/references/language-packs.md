@@ -35,16 +35,34 @@ repository in any pack adapts a named tool instead of inventing one. A repositor
 
 ## Coverage
 
-`TEST.coverage-ratchet` reads the floor from the tool's own setting when it has one, else from `proofs.toml` `[coverage]`:
+`TEST.coverage-floor` and `TEST.coverage-ratchet` read one floor: the tool's own setting when it has one, else `proofs.toml`
+`[coverage]` `floor`. A floor in both homes, or in two tool configs, is a finding.
 
-- Python: coverage.py `fail_under` (`[tool.coverage.report]`); pragmas `# pragma: no cover` and every configured `exclude_lines`
-  or `exclude_also` pattern.
-- TypeScript: Vitest `coverage.thresholds`, Jest `coverageThreshold` or c8 `--check-coverage`; pragmas `istanbul ignore`,
-  `c8 ignore` and `v8 ignore` comments.
-- Go: `go-test-coverage` `threshold` in `.testcoverage.yml` (its `// coverage-ignore` comment is a pragma); plain
-  `go test -cover` has no floor setting, so its floor lives in `[coverage]`.
-- Shell: kcov or bashcov have no floor setting, so the floor lives in `[coverage]`; kcov `--exclude-line` and
-  `--exclude-region` markers and bashcov `# :nocov:` blocks are pragmas.
+| Pack | Floor setting | Measured by | Pragmas | Exclusion settings |
+| --- | --- | --- | --- | --- |
+| Python | coverage.py `fail_under` in `pyproject.toml` `[tool.coverage.report]`, `.coveragerc` `[report]`, `setup.cfg` or `tox.ini` `[coverage:report]` | `coverage report` itself | `# pragma: no cover` and every configured `exclude_lines` or `exclude_also` pattern | `omit`, `include`, `source`, `exclude_lines`, `exclude_also` |
+| TypeScript | Vitest `test.coverage.thresholds.lines`, Jest `coverageThreshold.global.lines` or c8 `lines` with `check-coverage` | the test runner itself | `istanbul ignore`, `c8 ignore` and `v8 ignore` comments | Vitest `test.coverage.include`/`exclude`, Jest `collectCoverageFrom`/`coveragePathIgnorePatterns`, c8 `include`/`exclude`/`all` |
+| Go | `go-test-coverage` `threshold.total` in `.testcoverage.yml`, else `[coverage]` `floor` | `go-test-coverage` itself, else the checker reading the `go test -coverprofile` profile | `// coverage-ignore` (go-test-coverage only) | `.testcoverage.yml` `exclude` |
+| Shell | `[coverage]` `floor` (kcov and bashcov have none) | the checker reading kcov's `cobertura.xml` or bashcov's `coverage/.last_run.json` | `# :nocov:` and every marker a tracked file's kcov `--exclude-line` or `--exclude-region` names | kcov `--exclude-*` and `--include-*` flags in tracked files |
+
+Each pack ships one coverage checker with two commands, run through the check entrypoint
+([Python](../assets/implementations/python/guide.md), [Go](../assets/implementations/go/guide.md),
+[TypeScript](../assets/implementations/typescript/guide.md); shell repositories run the Python one, as they do the validator):
+
+- `floor --repo-root <dir> [--report <file>]` (`TEST.coverage-floor`): finds the floor; reports a missing floor, a floor in two
+  homes, a floor not statically readable (a Vitest or Jest value that is not a literal), and a floor under the catalogue's
+  `minimum_floor_percent` that no unexpired `TEST.coverage-floor` exception covers (with `check` unset or `minimum`). With `--report`
+  (only where the tool has no floor setting) it compares the report's line coverage with the floor; a missing or unreadable report
+  is a finding. CI runs it after the full T1 and T2 run; the hook never does.
+- `ratchet --repo-root <dir> --base <commit>` (`TEST.coverage-ratchet`): compares the event's files with `<base>` (the check
+  entrypoint's resolved commit, [gate wiring](gate-wiring.md) "Scope and diff base"): an added line holding a pragma, a lowered or
+  removed floor, and an added, changed or removed exclusion setting are findings unless an unexpired `TEST.coverage-ratchet` exception whose
+  `path` matches the file covers that check (`check` unset, or `pragma`, `floor` or `exclusion`).
+
+Both read `[[exception]]` entries from `proofs.toml`, treat an exception as unexpired through its `expires` date in UTC, apply an
+exception without `check` to every check of its rule, and exit 0
+when clean, 1 with `<file>:<line>: <rule>: <problem>; <fix>` per finding (line 1 for a file-level finding), and 2 on a usage error.
+[The conformance cases](../assets/conformance-cases.json) with these rule IDs fix the verdicts every port gives.
 
 ## Structure and code rules
 

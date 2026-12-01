@@ -12,9 +12,14 @@ const OUTPUT_LIMIT = 256 * 1024 * 1024;
 const GITHUB_REMOTE =
   /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
 
+function childEnvironment(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+}
+
 export function run(command: string[], root: string, owner: string, timeoutSeconds: number): Outcome {
   const result = spawnSync(command[0], command.slice(1), {
     cwd: root,
+    env: childEnvironment(),
     encoding: "utf8",
     timeout: timeoutSeconds * 1000,
     maxBuffer: OUTPUT_LIMIT,
@@ -53,6 +58,7 @@ export function hasRef(root: string, file: unknown, ref: unknown, owner: string)
 
 export function originRepository(root: string): string | undefined {
   const result = spawnSync("git", ["-C", root, "remote", "get-url", "origin"], {
+    env: childEnvironment(),
     encoding: "utf8",
     timeout: 30_000,
     stdio: ["ignore", "pipe", "pipe"],

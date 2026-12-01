@@ -30,6 +30,8 @@ with rule-ID evidence for every claim.
 5. List test layers and evidence: unit, integration, seam, journey, smoke, coverage, timeouts, fixtures and CI matrix.
    Record where each per-repo value already lives (principle 3 of [design principles](design-principles.md)).
    When a `proofs.toml` exists, record its claims, exclusions, exceptions and settings, and rerun its validator.
+   For coverage, record the coverage tool and its config, the command and CI job that measure it, the report it writes, any floor
+   with its home ([language packs](language-packs.md) "Coverage") and each existing pragma and exclusion setting with its count.
 6. Run `python3 <skill>/scripts/find_rule_evidence.py --repo <target> --catalog <skill>/assets/guardrail-rules.json [--exclude <glob> ...]`
    (expect exit 0).
    It prints, per catalogue rule, the tracked lines naming its ID or its tool identifier (a `PLR0904` select), or no hits.

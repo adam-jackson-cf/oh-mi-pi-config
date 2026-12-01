@@ -27,6 +27,7 @@ Shell cannot parse TOML, so a shell-only repository ships the [Python](../python
 | --- | --- | --- |
 | `CODE.no-placeholder-bodies` | `shell-quality/placeholder.sh`: a body of only `:`, `true` or a placeholder message | `placeholder.sh --exclude '<glob>'` |
 | `CODE.no-product-mocks` | none: shell has no mock library; a fake command on `PATH` is judged by `TEST.no-self-mocking` | |
+| `TEST.coverage-floor`, `TEST.coverage-ratchet` | `python_quality/coverage.py` with `--pack shell` (Python pack checker) | `python -m gate.python_quality.coverage floor --repo-root . --pack shell [--report <file>]`; `python -m gate.python_quality.coverage ratchet --repo-root . --pack shell --base <commit>` |
 | `TEST.*` run reports | Bats's own `--report-formatter junit`; no adapter code | the check entrypoint per tier |
 
 Each checker exits 0 when clean and nonzero with `<file>:<line>: <rule>: <problem>; <fix>` per finding. With no paths it reads

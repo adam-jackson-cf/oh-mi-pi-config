@@ -20,6 +20,9 @@ Prove that no applicable rule is merely named, skipped or disconnected from exec
    and missing measurements fail. Prove machine selection against the approved limits; an unapproved machine reports timing and prompts
    for a baseline. For `TEST.growth.justified`, accept a new test with a descriptive behaviour name and reject a generic one with the
    rename-or-remove fix. For `TEST.duplicate-path`, accept distinct fingerprints and reject a duplicate, naming both tests.
+   Run the coverage checker's `floor` command over a fixture at the floor and one below it, and its `ratchet` command over an added
+   pragma, a lowered floor and an added exclusion setting, each with and without its exception; confirm CI's full run measures
+   coverage and fails below the floor, and that the hook does not measure it.
 4. Prove `GATE.enforced` in an isolated checkout: the hook is installed, a compliant change permits the commit and a violating one blocks it with the same
    status. For every rule, whether it judges added lines, paths or whole files, a staged violation blocks and an unstaged or untracked one leaves a
    clean staged commit unblocked.
