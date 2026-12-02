@@ -35,3 +35,14 @@ test("review threads fail closed if GitHub repeats a cursor or reports a differe
 test("an empty review connection permits an open PR", async () => {
 	assert.equal(await reviewThreadsReason(response(), "/checkout", target), undefined);
 });
+
+test("closed PRs and unreadable reviews fail closed while resolved and outdated threads are ignored", async () => {
+	assert.match((await reviewThreadsReason(response({ state: "CLOSED" }), "/checkout", target))?.reason ?? "", /only an open PR can merge/);
+	const failing = { exec: async () => ({ code: 1, killed: false, stdout: "", stderr: "offline" }) };
+	assert.match((await reviewThreadsReason(failing, "/checkout", target))?.reason ?? "", /cannot verify GitHub review threads/);
+	const resolved = response({ reviewThreads: {
+		nodes: [{ ...thread, isResolved: true }, { ...thread, isOutdated: true }],
+		pageInfo: { hasNextPage: false, endCursor: null },
+	} });
+	assert.equal(await reviewThreadsReason(resolved, "/checkout", target), undefined);
+});

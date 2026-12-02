@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { test } from "bun:test";
+import { afterEach, test } from "bun:test";
 import { agentDir, openStore, storePath, withStore } from "../agent/extensions/agent-rails/lib/decision-store.ts";
 import { latestJudgmentCall, readJudgmentCalls } from "../agent/extensions/agent-rails/lib/judgment-calls.ts";
 
@@ -24,8 +24,15 @@ function columns(row: Row, index: number) {
 	if (row.choice) return { ...base, choice: JSON.stringify(row.choice) };
 	return { ...base, outcome: row.outcome ?? "pass", probability: row.probability ?? 0.2 };
 }
+const directories: string[] = [];
+afterEach(() => {
+	for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
 function store(rows: Row[]): string {
-	const path = join(mkdtempSync(join(tmpdir(), "judgment-calls-")), "agent-rails.db");
+	const directory = mkdtempSync(join(tmpdir(), "judgment-calls-"));
+	directories.push(directory);
+	const path = join(directory, "agent-rails.db");
 	withStore(db => {
 		const insert = db.query(`INSERT INTO decisions (id, call_id, ts, source, judgment, question, mode, status, error, outcome, probability,
 			choice_probabilities, model, question_version, language, judgment_version, trigger, machine, state_sha256)

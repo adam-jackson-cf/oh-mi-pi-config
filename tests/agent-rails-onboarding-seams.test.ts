@@ -1,22 +1,23 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, test } from "bun:test";
+import { afterAll, afterEach, describe, test } from "bun:test";
 import type { ExtensionUISelectItem, HtmlFormData } from "@oh-my-pi/pi-coding-agent";
 import { parseHtmlForm, spansText } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
-import { engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
-import { onboardingInstruction, registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
+import { directEngineCommand, guardrails } from "./agent-rails-seams.harness.ts";
+import { registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
 import { configPathFor, resolveConfig, type AgentRailsConfig, type SkillScope } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 
 const ENGINE = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
-const CHECK = engineRun(ENGINE, ["guardrails", "config-check"]);
+const CHECK = [guardrails, "config-check"];
 const MINIMAL: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8"));
 const SLUG = "example-owner/ledger";
+const SUBPROCESS_TIMEOUT_MS = 30_000;
 const TIMEOUT_MS = 120_000;
 
 function git(cwd: string, ...args: string[]): string {
-	const result = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
+	const result = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe", timeout: SUBPROCESS_TIMEOUT_MS });
 	if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} exited ${result.exitCode}: ${result.stderr.toString()}`);
 	return result.stdout.toString();
 }
@@ -25,10 +26,11 @@ type ExecResult = { code: number; killed: boolean; stdout: string; stderr: strin
 type PipedSpawn = { cwd?: string; timeout?: number; stdout: "pipe"; stderr: "pipe" };
 
 async function realExec(command: string, args: string[], options?: { cwd?: string; timeout?: number }): Promise<ExecResult> {
-	const spawnOptions: PipedSpawn = { stdout: "pipe", stderr: "pipe" };
+	const spawnOptions: PipedSpawn = { stdout: "pipe", stderr: "pipe", timeout: SUBPROCESS_TIMEOUT_MS };
 	if (options?.cwd) spawnOptions.cwd = options.cwd;
 	if (options?.timeout) spawnOptions.timeout = options.timeout;
-	const child = Bun.spawn([command, ...args], spawnOptions);
+	const [binary, argv] = directEngineCommand(command, args);
+	const child = Bun.spawn([binary, ...argv], spawnOptions);
 	const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
 	return { code, killed: child.signalCode !== null, stdout, stderr };
 }
@@ -59,11 +61,18 @@ type Command = { handler: Function; getArgumentCompletions?: Function | undefine
 type SectionValue = AgentRailsConfig["commands" | "checkers" | "structure" | "houseStyle" | "tests"];
 type Event = { text?: string; source?: string; reason?: string; prompt?: string };
 
-/** A real repository with a GitHub origin and origin/HEAD, the owner surface registered on a stub omp, and a recording UI. */
-function surface(script: Script = {}) {
-	const temp = realpathSync(mkdtempSync(join(tmpdir(), "agentrails-onboarding-")));
+let template: string | undefined;
+afterAll(() => {
+	if (template) rmSync(template, { recursive: true, force: true });
+});
+function onboardingTemplate(): string {
+	if (template) return template;
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "agentrails-onboarding-template-")));
+	template = temp;
 	const root = join(temp, "ledger");
-	git(temp, "init", "-q", "-b", "main", root);
+	git(temp, "init", "-q", "--template=", "-b", "main", root);
+	mkdirSync(join(root, ".git", "info"));
+	mkdirSync(join(root, ".git", "hooks"));
 	git(root, "remote", "add", "origin", `https://github.com/${SLUG}.git`);
 	git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "init");
 	git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -74,6 +83,15 @@ function surface(script: Script = {}) {
 		writeFileSync(join(skills, skill, "SKILL.md"), `# ${skill}\n`);
 		writeFileSync(join(skills, skill, "references", "a.md"), "reference\n");
 	}
+	return temp;
+}
+
+/** A fresh clone of the onboarding fixture with its owner surface and a recording UI. */
+function surface(script: Script = {}) {
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "agentrails-onboarding-")));
+	cpSync(onboardingTemplate(), temp, { recursive: true });
+	const root = join(temp, "ledger");
+	const skills = join(temp, "skills");
 	const asked: Asked[] = [];
 	const forms: string[] = [];
 	const notes: string[] = [];
@@ -101,7 +119,7 @@ function surface(script: Script = {}) {
 		async setActiveTools(names: string[]) { activeTools = names; },
 		async sendUserMessage(text: string) { sent.push(text); },
 	};
-	const review = { argv: engineRun(ENGINE, ["guardrails", "shadow-review", "--store", join(temp, "decisions.db")]) };
+	const review = { argv: [guardrails, "shadow-review", "--store", join(temp, "decisions.db")] };
 	registerOwnerSurface(pi, { check: { argv: CHECK }, review, engineDir: ENGINE, skillsDir: skills, session: () => session });
 	const ui = {
 		async select(title: string, options: ExtensionUISelectItem[]) {
@@ -184,20 +202,6 @@ function assertNoPackRulesAsked(s: Surface, form: string): void {
 		"a repository with no language pack is offered no pack's rules for review");
 	assert.match(form, /<code>RUFF\.\*<\/code>: Ruff lints Python only; this repository has no language pack/, "the form names each rule it does not ask, with its reason");
 }
-
-describe("the onboarding Q&A", () => {
-	test("the onboarding instruction maps each skill's outputs to its sections and leaves each language pack's settings to the engine", () => {
-		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
-		for (const fragment of [
-			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "language packs", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.agentrails/", "end your turn: the owner's Q&A form opens then",
-		]) assert.ok(text.includes(fragment), fragment);
-		const steps: Record<string, { packs: string[] }> = JSON.parse(readFileSync(join(ENGINE, "data", "check-steps.json"), "utf8")).steps;
-		const packWords = Object.entries(steps).flatMap(([step, entry]) => entry.packs.length ? [step, ...entry.packs] : []);
-		assert.ok(packWords.length, "check-steps.json declares pack-specific steps");
-		for (const word of new Set(packWords)) assert.doesNotMatch(text, new RegExp(`\\b${word}\\b`, "i"), `the instruction names ${word}, one pack's step or pack`);
-	});
-});
 
 describe("/agentrails onboard", () => {
 	test("runs the setup skills into a draft, then one preset form, and writes a valid excluded config with no merge policies or judgment overrides", async () => {

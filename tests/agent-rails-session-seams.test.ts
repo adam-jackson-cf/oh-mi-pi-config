@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
 import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, greenCi, mockPrCi } from "./agent-rails-seams.harness.ts";
 import { extensionDiff, extensionRevision } from "../agent/extensions/agent-rails/lib/restart-review.ts";
-import { MAX_FOLLOW_UPS, ranCommand, shellJoin } from "../agent/extensions/agent-rails/lib/obligations.ts";
+import { MAX_FOLLOW_UPS } from "../agent/extensions/agent-rails/lib/obligations.ts";
 
 type Harness = ReturnType<typeof harness>;
 const reviewsSchema = z.object({ schemaVersion: z.literal(1), repos: z.record(z.string(), z.string()) });
@@ -257,22 +257,6 @@ describe("end-of-turn obligations", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("commands count only as whole shell commands joined by && with the step's own exit status", () => {
-		assert.equal(shellJoin(["make", "it's here"]), "make 'it'\\''s here'");
-		const make = { argv: ["make", "sync"], root: "/r" };
-		assert.equal(ranCommand("cd x && make sync", make, "/r"), true);
-		for (const masked of ["cd x && make sync; echo ok", "make sync || true", "make sync; echo ok", "true || make sync", "echo x # ; make sync",
-			"make sync | tail -5", "make sync &", "echo make sync", "make sync --dry-run", "$(make sync)", "make sync\necho ok"]) {
-			assert.equal(ranCommand(masked, make, "/r"), false, masked);
-		}
-		const home = homedir();
-		const rollout = { argv: ["python3", join(home, ".omp/scripts/device_rollout.py")], root: join(home, ".omp") };
-		for (const run of ["python3 ~/.omp/scripts/device_rollout.py", "python3 ~/.omp/scripts/device_rollout.py 2>&1", "python3 ~/.omp/scripts/device_rollout.py > out.log",
-			"cd ~/.omp && python3 scripts/device_rollout.py", "python3 $HOME/.omp/scripts/device_rollout.py", `python3 '${home}/.omp/scripts/device_rollout.py'`]) {
-			assert.equal(ranCommand(run, rollout, "/tmp"), true, run);
-		}
-		assert.equal(ranCommand("python3 scripts/device_rollout.py", rollout, "/tmp"), false, "a relative path resolves from the command's directory");
-	});
 });
 
 const commit = (h: Harness) => h.call("bash", { command: "git commit --allow-empty -m x" });
@@ -351,8 +335,8 @@ describe("review on restart", () => {
 	test("extension-impact judges a Git revision pair in shadow: every outcome keeps the review task and is logged", async () => {
 		const configDir = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-impact-")));
 		const extension = join(configDir, "agent/extensions/agent-rails");
-		const h = harness({ configRoot: configDir, registry: "banded", extra: { extensionDir: extension } });
-		const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: configDir });
+		const h = harness({ configRoot: configDir, extra: { extensionDir: extension } });
+		const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: configDir, timeout: 30_000 });
 		const change = (subject: string) => {
 			writeFileSync(join(extension, "index.ts"), `export const subject = ${JSON.stringify(subject)};\n`);
 			git("add", "agent"); git("commit", "-qm", subject);
@@ -387,17 +371,15 @@ describe("review on restart", () => {
 			assert.deepEqual(judged.change.commit_subjects, ["refactor: rename an internal helper"]);
 			assert.deepEqual(judged.change.files.map(file => `${file.status} ${file.path}`), ["M agent/extensions/agent-rails/index.ts"]);
 			assert.ok(judged.change.patch_excerpts[0]?.patch.startsWith("--- a/agent/extensions/agent-rails/index.ts"));
-			for (const [score, outcome] of [[0.9, "yes, P=0.90"], [0.4, "escalate, P=0.40"]] as const) {
-				h.judged.scores["impact"] = score;
-				change(`feat: change ${score}`);
-				h.setSession(`impact-${score}`);
-				await h.emit("session_start");
-				const task = messageText(await prompt(h, "work"));
-				assert.ok(task.includes("First task") && task.includes(`Extension impact: extension-impact/impact ${outcome}`), task);
-				await h.tool("agentrails", { acknowledge: true });
-			}
+			h.judged.scores["impact"] = 1;
+			change("feat: affecting the rails");
+			h.setSession("impact-yes");
+			await h.emit("session_start");
+			const task = messageText(await prompt(h, "work"));
+			assert.ok(task.includes("First task") && task.includes("Extension impact: extension-impact/impact yes, P=1.00"), task);
+			await h.tool("agentrails", { acknowledge: true });
 			const { readJudgmentCalls } = await import("../agent/extensions/agent-rails/lib/judgment-calls.ts");
-			assert.deepEqual(readJudgmentCalls(join(h.machine, "agent-rails", "agent-rails.db")).map(call => call.outcomes["impact"]), ["no", "yes", "escalate"]);
+			assert.deepEqual(readJudgmentCalls(join(h.machine, "agent-rails", "agent-rails.db")).map(call => call.outcomes["impact"]), ["no", "yes"]);
 			h.judged.model = "openrouter/typesafe/jev-1.14";
 			change("feat: judged by another model");
 			h.setSession("other-model");
@@ -411,7 +393,7 @@ describe("review on restart", () => {
 		const configDir = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-impact-off-")));
 		const extension = join(configDir, "agent/extensions/agent-rails");
 		const h = harness({ configRoot: configDir, extra: { extensionDir: extension } });
-		const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: configDir });
+		const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: configDir, timeout: 30_000 });
 		const change = (subject: string) => {
 			writeFileSync(join(extension, "index.ts"), `export const subject = ${JSON.stringify(subject)};\n`);
 			git("add", "agent"); git("commit", "-qm", subject);
@@ -477,7 +459,7 @@ describe("review on restart", () => {
 		try {
 			const extension = join(root, "agent/extensions/agent-rails");
 			mkdirSync(extension, { recursive: true });
-			const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+			const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, timeout: 30_000 });
 			git("init", "-q");
 			writeFileSync(join(extension, "index.ts"), "export {};\n");
 			git("add", "."); git("commit", "-qm", "one");

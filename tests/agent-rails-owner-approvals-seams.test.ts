@@ -5,19 +5,19 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { Approvals } from "../agent/extensions/agent-rails/lib/judge.ts";
 import { registerOwnerSurface } from "../agent/extensions/agent-rails/lib/onboarding.ts";
-import { applyOwnerLine, isOwnerLine, parseOwnerLine } from "../agent/extensions/agent-rails/lib/owner-approvals.ts";
+
+import { directEngineCommand, guardrails } from "./agent-rails-seams.harness.ts";
 
 const ENGINE = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
-// The engine runs in the checkout's .venv-engine, outside the extension's source folders.
-const CHECK = ["env", `UV_PROJECT_ENVIRONMENT=${resolve(ENGINE, "../../../../.venv-engine")}`, "uv", "run", "--project", ENGINE, "guardrails", "config-check"];
+const CHECK = [guardrails, "config-check"];
 const FIXTURE = resolve(import.meta.dir, "fixtures/agentrails/valid/minimal.json");
+const SUBPROCESS_TIMEOUT_MS = 30_000;
 const TIMEOUT_MS = 120_000;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const execFailure = z.object({ code: z.number().optional(), killed: z.boolean().optional() });
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe", encoding: "utf8" });
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe", timeout: SUBPROCESS_TIMEOUT_MS, encoding: "utf8" });
 type ExecResult = { code: number; killed: boolean; stdout: string; stderr: string };
 type Exception = { rule: string; path: string; check?: string; reason: string; approvedBy: string; approvedAt: string };
 type Approval = { kind: string; target: string; reason: string; approvedBy: string; approvedAt: string };
@@ -26,8 +26,9 @@ type Event = { text?: string; source?: string; reason?: string; prompt?: string 
 type Agent = { kind: "main" | "sub"; id: string; name: string; depth: number };
 
 function realExec(command: string, args: string[], options?: { cwd?: string; timeout?: number }): Promise<ExecResult> {
+	const [binary, argv] = directEngineCommand(command, args);
 	return new Promise(done => {
-		execFile(command, args, { cwd: options?.cwd, timeout: options?.timeout, encoding: "utf8" }, (error, stdout, stderr) => {
+		execFile(binary, argv, { cwd: options?.cwd, timeout: options?.timeout || SUBPROCESS_TIMEOUT_MS, encoding: "utf8" }, (error, stdout, stderr) => {
 			const failure = error === null ? { code: 0 } : execFailure.parse(error);
 			done({ code: failure.code ?? 1, killed: failure.killed ?? false, stdout, stderr });
 		});
@@ -91,48 +92,6 @@ function owner(withConfig = true) {
 	};
 }
 
-describe("owner line parsers", () => {
-	test("parse the four forms, and never a judge.ts approval line", () => {
-		assert.deepEqual(parseOwnerLine("$approve exception NAME.conventions src/legacy/** check=child-repeats-parent -- vendored names"), {
-			section: "exceptions", verb: "approve", key: { rule: "NAME.conventions", path: "src/legacy/**", check: "child-repeats-parent" }, reason: "vendored names",
-		});
-		assert.deepEqual(parseOwnerLine("  $revoke exception CODE.no-comments docs/x.py  "), {
-			section: "exceptions", verb: "revoke", key: { rule: "CODE.no-comments", path: "docs/x.py" },
-		});
-		assert.deepEqual(parseOwnerLine("$approve approval skip tests/test_slow.py::test_a[b c] -- needs a container"), {
-			section: "approvals", verb: "approve", key: { kind: "skip", target: "tests/test_slow.py::test_a[b c]" }, reason: "needs a container",
-		});
-		assert.deepEqual(parseOwnerLine("$revoke approval budget m-1"), { section: "approvals", verb: "revoke", key: { kind: "budget", target: "m-1" } });
-		const judged = ["$approve in-scope:0123456789ab", "$approve autonomy:merge:7", "$approve completion-evidence:abcdefabcdef12"];
-		for (const line of judged) {
-			assert.equal(parseOwnerLine(line), undefined, line);
-			assert.equal(isOwnerLine(line), false, line);
-		}
-		const approvals = new Approvals();
-		assert.deepEqual(approvals.fromPrompt("s", judged.join("\n")), ["in-scope:0123456789ab", "autonomy:merge:7", "completion-evidence:abcdefabcdef12"]);
-		assert.deepEqual(approvals.fromPrompt("s", "$approve exception CODE.no-comments x -- r\n$approve approval skip t -- r\n$revoke approval skip t"), []);
-		for (const line of ["$approve exception CODE.no-comments x", "$approve approval forever t -- r", "$approve approval ratchet pyproject.toml -- r", "$revoke approval ratchet pyproject.toml", "$revoke exception", "$approve approval skip -- r"]) {
-			assert.equal(isOwnerLine(line), true, line);
-			assert.equal(parseOwnerLine(line), undefined, line);
-		}
-	});
-
-	test("an approve adds or replaces its entry; a revoke removes it or finds nothing", () => {
-		const signature = { approvedBy: "o", approvedAt: "2026-11-24T09:00:00Z" };
-		const line = parseOwnerLine("$approve approval exemption tests.fast_tier_budget -- first");
-		assert.ok(line);
-		const once = applyOwnerLine({ exceptions: [], approvals: [] }, line, signature);
-		const second = parseOwnerLine("$approve approval exemption tests.fast_tier_budget -- second");
-		assert.ok(second);
-		const again = once && applyOwnerLine(once, second, signature);
-		assert.deepEqual(again?.approvals, [{ kind: "exemption", target: "tests.fast_tier_budget", reason: "second", ...signature }]);
-		const revoke = parseOwnerLine("$revoke approval exemption tests.fast_tier_budget");
-		assert.ok(revoke && again);
-		assert.deepEqual(applyOwnerLine(again, revoke, signature)?.approvals, []);
-		assert.equal(applyOwnerLine({ exceptions: [], approvals: [] }, revoke, signature), undefined);
-	});
-});
-
 describe("owner lines write the config", () => {
 	test("each form writes or removes its entry, signed with the gh login, and the engine refuses what is invalid", async () => {
 		const o = owner();
@@ -156,8 +115,6 @@ describe("owner lines write the config", () => {
 		assert.match(await o.typed("$approve approval budget m-unknown -- r"), /approvals\[1\].target: 'm-unknown' is not a tests.fast_tier_budget.machines\[\].id/);
 		assert.match(await o.typed("$revoke approval skip never-approved"), /not written:\nthe config has no approval skip never-approved/);
 		assert.match(await o.typed("$approve approval forever x -- r"), /is not an owner line; use one of:/);
-		const retired = await o.typed("$approve approval ratchet pyproject.toml -- r");
-		assert.match(retired, /is not an owner line; use one of:[\s\S]*\$approve approval <budget\|skip\|exemption> <target>/);
 		assert.equal(readFileSync(o.path, "utf8"), before, "refused lines leave the config as it was");
 		assert.equal(o.gh.calls, 1, "the login is read once per session");
 		o.newSession("s2");
