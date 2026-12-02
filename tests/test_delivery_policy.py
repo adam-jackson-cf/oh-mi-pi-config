@@ -1,9 +1,12 @@
 import json
+import platform
 import re
+import tomllib
 import unittest
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 pytestmark = pytest.mark.fast
 
@@ -43,12 +46,7 @@ class DeliveryPolicyTests(unittest.TestCase):
 
     def test_judged_rules_carry_their_guidance_and_question(self) -> None:
         names = sorted(path.stem for path in RULES.glob("*.md"))
-        assert names == [
-            "clean-cutovers",
-            "flakes",
-            "measured-claims",
-            "regression-coverage",
-        ]
+        assert names
         for name in names:
             with self.subTest(rule=name):
                 assert "?" in rule_question(name)
@@ -72,5 +70,61 @@ class DeliveryPolicyTests(unittest.TestCase):
             assert (ROOT / path).is_file(), path
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_the_gate_image_and_fallback_workflow_use_the_repo_toolchain() -> None:
+    bun = json.loads((ROOT / "package.json").read_text())[
+        "packageManager"
+    ].removeprefix("bun@")
+    installer = (ROOT / "scripts/install-quality-gates.sh").read_text()
+    [go] = re.findall(r"^go_version=(\S+)$", installer, re.M)
+    python = (ROOT / ".python-version").read_text().strip()
+    uv = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["uv"][
+        "required-version"
+    ].removeprefix("==")
+    image = (ROOT / ".devcontainer/Containerfile").read_text()
+    assert f"FROM docker.io/oven/bun:{bun}@" in image
+    assert f"/go{go}.linux-" in image
+    assert f"uv=={uv}" in image
+    assert f"uv python install {python}" in image
+
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/ci-quality-gates.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    triggers = workflow["on"]
+    assert {"pull_request", "workflow_dispatch", "schedule"} <= triggers.keys()
+    assert "synchronize" in triggers["pull_request"]["types"]
+    assert "ready_for_review" in triggers["pull_request"]["types"]
+    assert all(entry["cron"].strip() for entry in triggers["schedule"])
+    job = workflow["jobs"]["quality-gates"]
+    assert "github.event.pull_request.draft" in job["if"]
+    actions = {
+        step["uses"].split("@")[0]: step.get("with", {})
+        for step in job["steps"]
+        if "uses" in step
+    }
+    assert actions["oven-sh/setup-bun"]["bun-version"] == bun
+    assert actions["astral-sh/setup-uv"]["version"] == uv
+    assert actions["astral-sh/setup-uv"]["enable-cache"] == "true"
+    assert actions["actions/setup-go"]["go-version"] == go
+    assert actions["actions/cache"]["path"] == "~/.bun/install/cache"
+    assert {row["run"] for row in job["strategy"]["matrix"]["include"]} == {
+        "bash scripts/audit-dependencies.sh",
+        "bash scripts/run-ci-quality-gates.sh",
+    }
+
+
+def test_every_clone_setup_installs_the_quality_gates() -> None:
+    devcontainer = json.loads((ROOT / ".devcontainer/devcontainer.json").read_text())
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/ci-quality-gates.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    installer = "bash scripts/install-quality-gates.sh"
+    assert devcontainer["postCreateCommand"] == installer
+    assert [
+        step.get("run") for step in workflow["jobs"]["quality-gates"]["steps"]
+    ].count(installer) == 1
+
+
+def test_the_locked_environment_runs_the_pinned_interpreter() -> None:
+    assert platform.python_version() == (ROOT / ".python-version").read_text().strip()

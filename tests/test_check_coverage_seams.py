@@ -1,4 +1,5 @@
 import json
+import runpy
 import shutil
 import sys
 from pathlib import Path
@@ -59,41 +60,38 @@ def checkout(root: Path) -> Path:
     return root
 
 
-def gate(root: Path, line_floor: str) -> tuple[int, str]:
-    result = run_text(
-        [
-            sys.executable,
-            str(root / "scripts/check_coverage.py"),
-            "--python-json",
-            str(root / "python.json"),
-            "--lcov",
-            str(root / "lcov.info"),
-            "--node-v8",
-            str(root / "node-v8"),
-            "--line-floor",
-            line_floor,
-            "--branch-floor",
-            "0",
-        ],
-        timeout=PROCESS_TIMEOUT,
-    )
-    return result.returncode, result.stdout + result.stderr
+def coverage_arguments(root: Path, line_floor: str) -> list[str]:
+    return [
+        "--python-json",
+        str(root / "python.json"),
+        "--lcov",
+        str(root / "lcov.info"),
+        "--node-v8",
+        str(root / "node-v8"),
+        "--line-floor",
+        line_floor,
+        "--branch-floor",
+        "0",
+    ]
 
 
-def test_main_counts_tracked_scripts_no_test_loads_and_ignores_untracked_ones(
+def test_cli_counts_tracked_sources_and_enforces_the_floor(
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     root = checkout(tmp_path)
-    code, output = gate(root, "50")
-    assert code == 0, output
+    script = root / "scripts/check_coverage.py"
+    result = run_text(
+        [sys.executable, str(script), *coverage_arguments(root, "50")],
+        timeout=PROCESS_TIMEOUT,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
     assert "lines 50.00%" in output
     assert "TypeScript 0.00%" in output
     assert "app/tracked.ts" in output
     assert "app/untracked.ts" not in output
 
-
-def test_main_fails_below_the_line_floor(tmp_path: Path) -> None:
-    root = checkout(tmp_path)
-    code, output = gate(root, "51")
-    assert code == 1, output
-    assert "Coverage is below its floor." in output
+    main = runpy.run_path(str(script))["main"]
+    assert main(coverage_arguments(root, "51")) == 1
+    assert "Coverage is below its floor." in capsys.readouterr().err
