@@ -6,8 +6,7 @@ import unittest
 from pathlib import Path
 
 import pytest
-
-from guardrails.host.process import run_text
+from _subprocess import run_text
 
 pytestmark = pytest.mark.seam
 
@@ -103,6 +102,66 @@ class JudgeKeyTests(unittest.TestCase):
                 ],
             )
             assert failed == (0, 1, "import refused")
+
+
+def test_agent_rails_fast_forwards_and_retries_a_failed_install(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    checkout = tmp_path / "Agent Rails"
+
+    def git(path: Path, *args: str) -> str:
+        return run_text(
+            [
+                "git",
+                "-C",
+                str(path),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                *args,
+            ],
+            check=True,
+            timeout=PROCESS_TIMEOUT,
+        ).stdout.strip()
+
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    (source / "scripts").mkdir()
+    installer = source / "scripts/install.sh"
+    installer.write_text("exit 1\n")
+    git(source, "add", ".")
+    git(source, "commit", "-qm", "initial")
+    git(tmp_path, "clone", "-q", str(source), str(checkout))
+    old = git(checkout, "rev-parse", "HEAD")
+
+    installer.write_text(
+        "test -f .ready || exit 1\nprintf '%s\\n' installed >> .installed\n"
+    )
+    git(source, "add", ".")
+    git(source, "commit", "-qm", "update")
+    new = git(source, "rev-parse", "HEAD")
+
+    check = rollout.Rollout({}, check=True, pin="1.0.0")
+    check.rails_checkout("local", checkout, None)
+    assert check.rows == [["local", "agent-rails", old, new, "-", "stale"]]
+    assert git(checkout, "rev-parse", "HEAD") == old
+
+    apply = rollout.Rollout({}, pin="1.0.0")
+    apply.rails_checkout("local", checkout, None)
+    assert apply.rows[-1] == ["local", "agent-rails", new, new, "-", "install-failed"]
+    assert "install failed" in apply.report()
+    check.rails_checkout("local", checkout, None)
+    assert check.rows[-1] == ["local", "agent-rails", new, new, "-", "install-pending"]
+
+    (checkout / ".ready").touch()
+    apply.rails_checkout("local", checkout, None)
+    assert apply.rows[-1] == ["local", "agent-rails", new, new, "-", "current"]
+    apply.rails_checkout("local", checkout, None)
+    assert (checkout / ".installed").read_text() == "installed\n"
+
+    (checkout / "scripts/install.sh").write_text("exit 2\n")
+    apply.rails_checkout("local", checkout, None)
+    assert apply.rows[-1][-1] == "dirty-blocked"
 
 
 if __name__ == "__main__":

@@ -1,3 +1,0 @@
-import { test, jest } from '@jest/globals';
-jest.mock('../shop/core', () => ({ publicApi: jest.fn() }));
-test('owned patch', () => {});

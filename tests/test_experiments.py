@@ -37,10 +37,31 @@ aggregate = load("fixed-plan-effort/aggregate.py")
 run_trials = load("fixed-plan-effort/run_trials.py")
 cases = load("review-detection/cases.py")
 analyze = load("review-detection/analyze.py")
+real_cases = load("review-detection/real_cases.py")
 run_reviews = load("review-detection/run_reviews.py")
 run_vision = load("vision-reading/run_vision.py")
 
 FIND = {"findAvailable": True, "configHash": "abcdef1234567890"}
+
+
+def test_real_case_detection_counts_each_fix_once_and_requires_a_blocking_match() -> (
+    None
+):
+    defects = {
+        "first": {"fix": "same", "file": "a.py", "start": 10, "end": 12},
+        "second": {"fix": "same", "file": "a.py", "start": 25, "end": 25},
+        "third": {"fix": "other", "file": "b.py", "start": 4, "end": 4},
+    }
+    findings = [
+        None,
+        {"file": "a.py", "line": 10, "severity": "advisory"},
+        {"file": "b.py", "line": "4", "severity": "blocking"},
+        {"file": "b.py", "line": 10, "severity": "blocking"},
+        {"file": "a.py", "line": 5, "severity": "blocking"},
+        {"file": "a.py", "line": 30, "severity": "blocking"},
+    ]
+    assert real_cases.trial_detection({"defects": defects, "findings": findings}) == 0.5
+    assert real_cases.trial_detection({"defects": defects, "findings": None}) == 0
 
 
 def assistant(text: str, **usage: Any) -> str:

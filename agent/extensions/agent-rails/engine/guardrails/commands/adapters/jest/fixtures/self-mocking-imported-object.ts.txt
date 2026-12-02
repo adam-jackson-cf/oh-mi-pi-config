@@ -1,3 +1,0 @@
-import { test, jest } from '@jest/globals';
-import * as core from '../shop/core';
-test('owned spy', () => { jest.spyOn(core, 'publicApi').mockReturnValue(1); });

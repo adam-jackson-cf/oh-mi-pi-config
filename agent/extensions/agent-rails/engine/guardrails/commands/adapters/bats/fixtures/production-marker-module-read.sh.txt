@@ -1,3 +1,0 @@
-public_api() {
-  if [ -n "${BATS_TEST_FILENAME:-}" ]; then echo 42; else echo 0; fi
-}

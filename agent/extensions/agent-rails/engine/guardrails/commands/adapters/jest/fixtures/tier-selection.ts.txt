@@ -1,3 +1,0 @@
-import { test, expect } from '@jest/globals';
-test('test_fast_total', () => { expect(1 + 1).toBe(2); });
-test('test_slow_total', () => { expect(2 + 2).toBe(4); });

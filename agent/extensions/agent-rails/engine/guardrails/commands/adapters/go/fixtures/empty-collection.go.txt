@@ -1,3 +1,0 @@
-package tests
-
-func helperTotal() int { return 42 }

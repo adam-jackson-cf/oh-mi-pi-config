@@ -1,3 +1,0 @@
-import { test } from 'vitest';
-import fc from 'fast-check';
-test('property', () => { fc.assert(fc.property(fc.integer(), value => value === value), { seed: 42 }); });

@@ -1,3 +1,0 @@
-import { test, mock } from 'bun:test';
-mock.module('../shop/core', () => ({ publicApi: mock(() => 1) }));
-test('owned patch', () => {});

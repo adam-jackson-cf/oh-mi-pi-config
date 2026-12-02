@@ -175,6 +175,35 @@ def checkouts(deployment: Any, skip: tuple[str, ...] = ()) -> list[list[str]]:
     ]
 
 
+def test_missing_agent_rails_reports_each_affected_device_and_continues() -> None:
+    registry = json.loads(MODULE.with_name("device-rollout-hosts.json").read_text())
+    hosts = {
+        name: registry[name]
+        for name in ("local", "agentRails", "mac-cf3", "mac-cf2", "codex-omarchy-nuc")
+    }
+    runner = Runner()
+
+    def command(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if "--show-prefix" in " ".join(argv):
+            return subprocess.CompletedProcess(argv, 128, "", "")
+        return runner(argv)
+
+    machine = rollout.Machine(
+        runner=command, home=Path("/local"), hostname="cdhvc2hw3l"
+    )
+    deployment = rollout.Rollout(hosts, machine, check=True, pin=PIN)
+    assert deployment.execute() == 1
+    for host in ("mac-cf3", "mac-cf2", "codex-omarchy-nuc"):
+        assert row(deployment, host, "agent-rails")[-1] == "not-cloned"
+        assert row(deployment, host, "agents")[-1] == "current"
+        assert f"{host}: Agent Rails checkout missing" in deployment.report()
+    assert row(deployment, "codex-omarchy-nuc", "omp")[-1] == "current"
+    assert {cmd[-2] for cmd in runner.commands if cmd[0] == "ssh"} == {
+        "adams-macbook-pro.tailf3b31b.ts.net",
+        "codex-omarchy-nuc",
+    }
+
+
 class DeviceRolloutTests(unittest.TestCase):
     def test_current_and_read_only_check(self) -> None:
         runner = Runner()

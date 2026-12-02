@@ -1,2 +1,0 @@
-import { test } from '@jest/globals';
-test.skip('waiting for vendor', () => {});

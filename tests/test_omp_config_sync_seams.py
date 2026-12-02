@@ -12,10 +12,9 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from _subprocess import run_bytes
 from test_device_rollout import CURRENT, Runner, execute, row
 from test_omp_config_sync import sync
-
-from guardrails.host.process import run_bytes
 
 pytestmark = pytest.mark.seam
 

@@ -1,3 +1,0 @@
-import { test, spyOn } from 'bun:test';
-import * as os from 'node:os';
-test('boundary fake', () => { spyOn(os, 'hostname').mockReturnValue('fixture'); });

@@ -11,10 +11,7 @@
     ".pi/**",
     ".roo/**",
     ".windsurf/**",
-    "agent/extensions/agent-rails/skills/setup-repo-proofs/**",
-    "agent/extensions/agent-rails/skills/test-guidance/**",
-    "agent/skills/omp-config-optimise/experiments/*/fixtures/**",
-    "tests/fixtures/**"
+    "agent/skills/omp-config-optimise/experiments/*/fixtures/**"
   ],
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import"],
   "categories": {

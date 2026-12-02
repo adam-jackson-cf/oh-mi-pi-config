@@ -8,8 +8,7 @@ locks="$(mktemp)"
 trap 'rm -f "$locks"' EXIT
 git ls-files -z -- '*.lock' '*.lockb' '*package-lock.json' '*npm-shrinkwrap.json' \
   '*pnpm-lock.yaml' '*go.sum' \
-  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**' \
-  ':(exclude,glob)tests/fixtures/**' >"$locks"
+  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**' >"$locks"
 
 failed=()
 while IFS= read -r -d '' -u 3 lock; do

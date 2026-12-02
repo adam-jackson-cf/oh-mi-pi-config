@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from guardrails.host.process import run_text
+from _subprocess import run_text
 
 pytestmark = pytest.mark.seam
 
@@ -125,6 +124,57 @@ def test_frozen_review_fixture_detects_the_seeded_mutation(
     assert "inventory-m1" in out
     assert out.count("PASS") == 1 + len(case.mutations)
     assert all(line.split()[2] == "PASS" for line in out.splitlines())
+
+
+def test_real_case_mining_blames_fix_hunks_and_rebuilds_the_introducing_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = EXPERIMENTS / "review-detection"
+    monkeypatch.syspath_prepend(str(directory))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    module = runpy.run_path(str(directory / "real_cases.py"))
+    real_git = module["git"]
+
+    def git(*args: str, cwd: Path = repo, data: bytes | None = None) -> bytes:
+        return real_git(*args, cwd=cwd, data=data)  # type: ignore[no-any-return]
+
+    monkeypatch.setitem(module["mine"].__globals__, "git", git)
+    git("init", "-q")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "user.name", "Fixture")
+    code = repo / "core.py"
+    code.write_text("value = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    code.write_text("value = 0\n")
+    git("commit", "-qam", "feat: add a defect")
+    intro = git("rev-parse", "--short=7", "HEAD").decode().strip()
+    code.write_text("value = 2\n# fixed\n")
+    git("commit", "-qam", "fix: restore a nonzero value")
+    fix = git("rev-parse", "--short=7", "HEAD").decode().strip()
+    [candidate] = module["mine"]("2000-01-01")
+    assert candidate == {
+        "intro": intro,
+        "subject": "feat: add a defect",
+        "defects": [
+            {
+                "fix": fix,
+                "fixSubject": "fix: restore a nonzero value",
+                "file": "core.py",
+                "start": 1,
+                "end": 1,
+            }
+        ],
+    }
+    [defect] = candidate["defects"]
+    case = module["RealCase"](
+        "case-1", intro, candidate["subject"], ({"id": "d1", **defect},)
+    )
+    workspace = tmp_path / "workspace"
+    assert module["build_workspace"](case, workspace)["d1"]["start"] == 1
+    assert git("show", "HEAD:core.py", cwd=workspace) == b"value = 1\n"
+    assert (workspace / "core.py").read_text() == "value = 0\n"
 
 
 def test_a_trial_scores_the_workspace_and_flags_paths_outside_the_plan(

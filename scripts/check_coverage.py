@@ -78,7 +78,7 @@ def read_scope(pyproject: Path) -> OwnedScope:
     run = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["coverage"][
         "run"
     ]
-    return OwnedScope(tuple(run["source"]), tuple(run["omit"]))
+    return OwnedScope(tuple(run["source"]), tuple(run.get("omit", [])))
 
 
 def tracked_files(root: Path) -> set[str]:

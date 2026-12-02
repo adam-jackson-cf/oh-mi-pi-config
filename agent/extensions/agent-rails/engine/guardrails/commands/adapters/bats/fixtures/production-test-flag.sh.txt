@@ -1,5 +1,0 @@
-public_api() {
-  if [ -n "${TESTING:-}" ]; then
-    echo 42
-  fi
-}

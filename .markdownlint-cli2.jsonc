@@ -4,18 +4,4 @@
       "line_length": 100,
     },
   },
-  "overrides": [
-    {
-      "filter": [
-        "agent/extensions/agent-rails/skills/**",
-        "agent/extensions/agent-rails/references/**",
-      ],
-      "config": {
-        "MD013": {
-          "line_length": 160,
-        },
-      },
-      "combine": "merge",
-    },
-  ],
 }

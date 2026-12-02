@@ -1,4 +1,0 @@
-import { test, afterEach, expect } from '@jest/globals';
-import { spawnSync } from 'node:child_process';
-afterEach(() => { spawnSync(process.execPath, ['-e', '']); });
-test('teardown process', () => { expect(1).toBe(1); });
