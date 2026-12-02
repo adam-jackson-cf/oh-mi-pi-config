@@ -27,10 +27,16 @@ const repoConfig = (() => {
 // moves uv's default cache and Python directories, so the real ones are passed through.
 let uvDirs: Record<string, string> | undefined;
 function uvDirectories(): Record<string, string> {
-	uvDirs ??= {
-		UV_CACHE_DIR: run(["uv", "cache", "dir"], repoRoot, process.env).trim(),
-		UV_PYTHON_INSTALL_DIR: run(["uv", "python", "dir"], repoRoot, process.env).trim(),
-	};
+	if (uvDirs === undefined) {
+		uvDirs = {
+			UV_CACHE_DIR: run(["uv", "cache", "dir"], repoRoot, process.env).trim(),
+			UV_PYTHON_INSTALL_DIR: run(["uv", "python", "dir"], repoRoot, process.env).trim(),
+		};
+		for (const name of ["UV_OFFLINE", "UV_NO_SYNC"]) {
+			const value = process.env[name];
+			if (value !== undefined) uvDirs[name] = value;
+		}
+	}
 	return uvDirs;
 }
 const requestSchema = z.object({ messages: z.array(z.object({ role: z.string() })), tools: z.array(z.object({ type: z.string() })).optional() });

@@ -1095,7 +1095,14 @@ def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None
     start = time.monotonic()
     try:
         attempt.code = container_exit(
-            [*run_argv, *offline_flags(runtime_flags())],
+            [
+                *run_argv,
+                *offline_flags(runtime_flags()),
+                "-e",
+                "UV_OFFLINE=1",
+                "-e",
+                "UV_NO_SYNC=1",
+            ],
             image,
             "exec " + shlex.join(spec.command),
             log,

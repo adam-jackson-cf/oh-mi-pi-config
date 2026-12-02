@@ -286,7 +286,10 @@ class CiGateSeams(unittest.TestCase):
             assert stat.S_IMODE(cache.stat().st_mode) == 0o700
             assert f"{cache}:/ci-gate-cache/{name}:rw" in online
         assert not mentions(offline, "/ci-gate-cache")
-        assert "-e" not in offline
+        assert [offline[i + 1] for i, arg in enumerate(offline) if arg == "-e"] == [
+            "UV_OFFLINE=1",
+            "UV_NO_SYNC=1",
+        ]
 
     def test_submit_run_status_and_credentials_boundary(self) -> None:
         submitted = json.loads(self.submit().stdout)
