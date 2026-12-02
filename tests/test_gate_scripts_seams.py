@@ -5,13 +5,14 @@ import platform
 import shutil
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from guardrails.host.process import run_text
+from guardrails.host.process import run_text, start_logged
 
 pytestmark = pytest.mark.seam
 
@@ -41,18 +42,15 @@ if name == "uv" and "--collect-only" in sys.argv:
 if os.environ.get("FAKE_OVERLAP"):
     framework = None
     if entry[:2] == ["bun", "test"]:
-        framework, peer = "bun", "pytest"
+        framework = "bun"
     if entry[:4] == ["uv", "run", "--locked", "pytest"]:
-        framework, peer = "pytest", "bun"
+        framework = "pytest"
     if framework:
-        arrived = pathlib.Path(os.environ["FAKE_LOG"]).parent
-        print(framework + " first", flush=True)
-        (arrived / framework).touch()
-        deadline = time.monotonic() + 15
-        while not (arrived / peer).exists() and time.monotonic() < deadline:
+        release = pathlib.Path(os.environ["FAKE_LOG"]).with_name("release")
+        stream = sys.stdout if framework == "bun" else sys.stderr
+        print(framework + " first", file=stream, flush=True)
+        while not release.exists():
             time.sleep(.01)
-        if not (arrived / peer).exists():
-            sys.exit("other framework never started")
         print(framework + " last", flush=True)
         sys.exit(7 if os.environ["FAKE_OVERLAP"] == framework else 0)
 if os.environ.get("FAKE_AUDIT_FAIL") in entry:
@@ -212,15 +210,31 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
 
 
 @pytest.mark.parametrize("failing", ["none", "bun", "pytest"])
-def test_t2_frameworks_overlap_and_replay_complete_logs(
+def test_t2_frameworks_stream_live_output_and_propagate_failures(
     checkout: Any, failing: str
 ) -> None:
     root, env = checkout
-    code, output, _ = run(
-        root, {**env, "FAKE_OVERLAP": failing}, "scripts/run-test-tier.sh", "t2"
-    )
-    assert code == (0 if failing == "none" else 7), output
-    assert output.splitlines() == [
+    log = Path(env["FAKE_LOG"]).with_name("output")
+    release = log.with_name("release")
+    with log.open("wb") as output:
+        child = start_logged(
+            ["bash", "scripts/run-test-tier.sh", "t2"],
+            output=output,
+            cwd=root,
+            env={**env, "FAKE_OVERLAP": failing},
+        )
+    try:
+        deadline = time.monotonic() + 10
+        while set(log.read_text().splitlines()) != {"bun first", "pytest first"}:
+            assert child.poll() is None, log.read_text()
+            assert time.monotonic() < deadline, "T2 output did not stream live"
+            time.sleep(0.01)
+    finally:
+        release.touch()
+        code = child.wait(timeout=PROCESS_TIMEOUT)
+    output_text = log.read_text()
+    assert code == (0 if failing == "none" else 7), output_text
+    assert sorted(output_text.splitlines()) == [
         "bun first",
         "bun last",
         "pytest first",
@@ -653,7 +667,7 @@ def test_the_gate_image_and_the_fallback_workflow_pin_one_toolchain() -> None:
     assert workflow.count("      - run: bash scripts/install-quality-gates.sh\n") == 1
     assert "run: bash scripts/audit-dependencies.sh\n" in workflow
     assert "run: bash scripts/run-ci-quality-gates.sh\n" in workflow
-    assert "types: [ready_for_review, synchronize, reopened]" in workflow
+    assert "types: [opened, ready_for_review, synchronize, reopened]" in workflow
     assert (
         "if: github.event_name != 'pull_request' || github.event.pull_request.draft == false"
         in workflow

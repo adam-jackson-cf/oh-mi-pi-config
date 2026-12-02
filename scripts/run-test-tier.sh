@@ -122,15 +122,13 @@ run_pytest() {
 }
 
 if [[ "$tier" == t2 && "${#frameworks[@]}" == 2 ]]; then
-  (run_bun) >"$scratch/bun.log" 2>&1 &
+  run_bun &
   bun_pid=$!
-  (run_pytest) >"$scratch/pytest.log" 2>&1 &
+  run_pytest &
   pytest_pid=$!
   status=0
   wait "$bun_pid" || status=$?
-  cat "$scratch/bun.log"
   wait "$pytest_pid" || status=$?
-  cat "$scratch/pytest.log"
   exit "$status"
 fi
 
