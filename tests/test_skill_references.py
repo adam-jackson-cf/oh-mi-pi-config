@@ -89,6 +89,18 @@ def unresolved_links(source: Path) -> list[str]:
 
 
 class SkillReferenceTests(unittest.TestCase):
+    def test_remote_landing_runbook_requires_owner_config_and_blocks_without_rails(
+        self,
+    ) -> None:
+        runbook = PACKAGE_SKILLS / "git-tool/references/land-pr.md"
+        guidance = " ".join(runbook.read_text(encoding="utf-8").split())
+        assert "valid, owner-approved `.agentrails/config.json`" in guidance
+        assert "`~/.config/pr-lander/agentrails/<owner>__<repo>.json`" in guidance
+        assert (
+            "the worker finds it inactive or without a valid configuration, the worker "
+            "must stop and report `blocked` before attempting any Git writes."
+        ) in guidance
+
     def test_imported_skills_are_independent_of_the_assistant(self) -> None:
         forbidden = re.compile(
             r"\b(?:omp|agent-rails|agentrails|harness)\b", re.IGNORECASE

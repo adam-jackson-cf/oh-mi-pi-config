@@ -46,7 +46,7 @@ type Input = {
 type Details = { applied?: boolean; files?: string[]; totalReplacements?: number };
 type Event = {
 	type: string; cwd?: string; toolName?: string; toolCallId?: string; input?: Input;
-	details?: Details; isError?: boolean; reason?: string;
+	details?: Details; isError?: boolean; reason?: string; content?: { type: "text"; text: string }[];
 	agent?: string; patterns?: string[]; modelRole?: string; invocationKind?: string; prompt?: string; willContinue?: boolean;
 };
 type Result = { block?: boolean; reason?: string; decision?: string; additionalContext?: string; message?: object; model?: string[] };
@@ -369,6 +369,7 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 		getActiveTools: () => [...activeTools],
 		async setActiveTools(names: string[]) { activeTools = names; },
 		async sendUserMessage() {},
+		appendEntry<T>(customType: string, data?: T) { branch.push({ type: "custom", customType, data }); },
 		async exec(command: string, args: string[], options: { cwd: string; timeout?: number }) {
 			const [name, paths] = repoCommand(command, args);
 			if (name === "path-check") {
