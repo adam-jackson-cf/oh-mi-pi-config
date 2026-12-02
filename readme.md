@@ -234,7 +234,7 @@ must equal the `@oh-my-pi/pi-coding-agent` pin in `package.json`, else the row i
 `version-mismatch` and names the device's version (in both modes). Untracked remote files are
 preserved; tracked changes block pulls. Use `--check` to fetch and report only, without pulls,
 service starts or key provisioning. The table exits nonzero for stale, failed,
-unreachable, dirty-blocked, or behind-`main` deployments, and for `find-blocked`
+unreachable, or dirty-blocked deployments, and for `find-blocked`
 devices whose canary coverage is not `complete` (including `key-failed` when key provisioning fails).
 Hosts, paths, the judge key's `infisical` project and environment, the `judgeKey`
 secret name, and the `findCanary` query live in
@@ -242,14 +242,28 @@ secret name, and the `findCanary` query live in
 Local rows use the registry's `local` mapping for the lowercase short hostname
 (or that hostname itself when unknown), and the local device is skipped as a remote target.
 
-The NUC OMP runtime is managed only by `~/Projects/tools/omp-nuc-config` on
-`nuc-config` and `omp-config-pull.service`; this command never runs Git in its
-`~/.omp`. If `nuc-config`
-lacks `main`, sync it with a PR from `agent/nuc-sync-<date>`. The matching policy in
-`/agentrails merging` selects a merge commit. Rerun the command after the PR merges.
-The script never merges or pushes. Oh-mi-pi-config is not deployed to mac-cf2;
-only its `~/.agents` checkout is a rollout target, so judge-key provisioning and
-the find canary run only on devices that run omp.
+The fleet deploys from `main`. After a PR merges, the rollout starts the NUC's
+[`omp-config-pull.service`](scripts/systemd/omp-config-pull.service) and checks that
+`deployment.json` records the `origin/main` revision. The
+[`omp-config-pull.timer`](scripts/systemd/omp-config-pull.timer) also runs it daily.
+The service runs [`scripts/omp_config_sync.py`](scripts/omp_config_sync.py) from a
+separate source checkout. Never run Git in or copy directly into the NUC's `~/.omp`.
+
+`hosts/<hostname>/` supplies each host's overlay. The sync script uses the lowercase short
+hostname and installs that overlay relative to the runtime root. An overlay file takes
+precedence over a base file at the same path. For example,
+`hosts/omarchy/agent/rules/projects-folder.md` is installed as
+`agent/rules/projects-folder.md` on the NUC. The `hosts/` tree itself is excluded from
+deployment. Installed overlay files use the same hash checks, private backups, and retirement
+rules as base files.
+
+For the one-time cutover, pause the timer and complete any pending sync before switching the
+separate NUC source checkout to track `origin/main`. Keep the previously deployed commit
+reachable in that checkout and retain the existing sync state. Run the rollout and confirm the
+NUC reports the new revision before resuming the timer.
+
+Only the `~/.agents` checkout on mac-cf2 is a rollout target. Judge-key provisioning and the find
+canary run on devices that run omp.
 
 ## CI runners
 

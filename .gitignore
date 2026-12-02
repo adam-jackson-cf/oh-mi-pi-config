@@ -37,6 +37,16 @@ scripts/*
 !scripts/install-quality-gates.sh
 !scripts/device_rollout.py
 !scripts/device-rollout-hosts.json
+!scripts/omp_config_sync.py
+!scripts/systemd/
+!scripts/systemd/omp-config-pull.service
+!scripts/systemd/omp-config-pull.timer
+
+!hosts/
+!hosts/omarchy/
+!hosts/omarchy/agent/
+!hosts/omarchy/agent/rules/
+!hosts/omarchy/agent/rules/projects-folder.md
 
 !tools/
 tools/*
@@ -199,6 +209,8 @@ tests/fixtures/*
 !tests/fixtures/agentrails/
 !tests/fixtures/agentrails/**
 !tests/test_device_rollout.py
+!tests/test_omp_config_sync.py
+!tests/test_omp_config_sync_seams.py
 !tests/test_config_validator.py
 !tests/test_config_validator_seams.py
 !tests/repo-config.test.ts

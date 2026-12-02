@@ -39,7 +39,7 @@ HOSTS: dict[str, Any] = {
         "agents": "~/.agents",
         "omp": {
             "unit": "deploy-fixture.service",
-            "branch": "nuc-config",
+            "branch": "main",
             "stateFile": "~/.fixture/deployment.json",
         },
     },
@@ -67,7 +67,6 @@ class Runner:
     stale: bool = False
     unreachable: bool = False
     dirty: bool = False
-    behind: bool = False
     service_failed: bool = False
     deployment_state: str | None = None
     pull_failed: bool = False
@@ -104,10 +103,6 @@ class Runner:
 
     def git(self, text: str) -> tuple[int, str] | None:
         """Answers for git revision, status and pull commands."""
-        if "merge-base" in text:
-            return int(self.behind), ""
-        if "rev-list" in text:
-            return 0, "3\n"
         if "rev-parse" in text:
             return 0, (OLD if "HEAD" in text and self.stale else CURRENT) + "\n"
         if "--porcelain" in text:
@@ -250,13 +245,29 @@ class DeviceRolloutTests(unittest.TestCase):
                 "--untracked-files=no" in " ".join(cmd) for cmd in runner.commands
             )
 
-    def test_nuc_config_behind_is_nonzero_even_when_deployed_matches(self) -> None:
-        deployment, code = execute(Runner(behind=True))
+    def test_service_revision_is_checked_against_origin_main(self) -> None:
+        runner = Runner(deployment_state=json.dumps({"revision": OLD}))
+        deployment, code = execute(runner)
         assert code == 1
-        assert row(deployment, "ci-host", "omp")[5] == "nuc-config-behind"
+        assert row(deployment, "ci-host", "omp")[2:] == [
+            OLD,
+            CURRENT,
+            "complete",
+            "stale",
+        ]
         assert (
-            "nuc-config behind main by 3 commits: open an agent/nuc-sync-<date> PR"
-            in deployment.report()
+            runner.commands.count([
+                "git",
+                "-C",
+                "/local/.omp",
+                "rev-parse",
+                "origin/main",
+            ])
+            == 2
+        )
+        assert not any(
+            "merge-base" in command or "rev-list" in command
+            for command in runner.commands
         )
 
     def test_apply_pulls_only_remote_and_starts_service(self) -> None:
@@ -457,6 +468,10 @@ class JudgeKeySettingsTests(unittest.TestCase):
         assert registry["judgeKey"]["secret"]
         assert registry["judgeKey"]["provider"]
         assert source["project"] not in MODULE.read_text()
+
+    def test_shipped_registry_deploys_main_on_the_nuc(self) -> None:
+        registry = json.loads(MODULE.with_name("device-rollout-hosts.json").read_text())
+        assert registry["codex-omarchy-nuc"]["omp"]["branch"] == "main"
 
     def test_incomplete_infisical_settings_prevent_key_provisioning(self) -> None:
         pipeline = Mock()
