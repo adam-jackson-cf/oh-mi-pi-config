@@ -7,11 +7,28 @@ installation guide or an exhaustive reference.
 
 ## Design
 
-[`agent/extensions/agent-rails/AGENTS.md`](agent/extensions/agent-rails/AGENTS.md) holds the
-agent-rails design rules; `agent/AGENTS.md` holds the global behaviour rules, `agent/RULES.md` the
-session rules, and the response-shaping extension listed in `agent/config.yml`
-(`~/.agents/response-shaping`, from the skills-directory repo) the completion-message rules. The
-agent-rails package owns its judged rules (`agent/extensions/agent-rails/rules/`), the
+OMP loads guidance and enforcement in five tiers:
+
+| Tier | Scope | Source |
+| --- | --- | --- |
+| 4 | Always on for the main session and every subagent | [Global rules](agent/RULES.md) |
+| 3 | Main-session startup | [Execution permission](agent/AGENTS.md) and repository `AGENTS.md` |
+| 2 | Progressive disclosure | Scoped rules, agent definitions, and skills |
+| 1 | Judged enforcement | [Agent-rails rules](agent/extensions/agent-rails/rules/) |
+| 0 | Deterministic enforcement | [Agent rails](agent/extensions/agent-rails/) and the repo hook |
+
+Tier 2b rules in [`.omp/rules/`](.omp/rules/) reach main and task agents at the point of use.
+The extension and agent-rails design rules trigger on edits and writes to their respective
+trees. The NUC deployment rule triggers on matching assistant text and shell commands.
+Tier 2d exposes short skill descriptions in the prompt and loads skill bodies on demand.
+
+`agent/config.yml` enables `agents-md` for canonical repository `AGENTS.md` files at main-session
+startup and disables `claude-md` to avoid loading standalone `CLAUDE.md` symlinks.
+The `agents` and `native` providers discover their standard skill directories.
+`~/.agents/by-request` is the sole custom skill directory.
+
+The response-shaping extension (`~/.agents/response-shaping`, from the skills-directory repo)
+supplies the completion-message rules. The agent-rails package owns the
 [structure and naming reference](agent/extensions/agent-rails/references/structure-and-naming.md),
 and bundles `test-guidance`, `setup-repo-proofs`, `git-tool` and `jev-actions`. The `git-tool`
 runbook covers Git, PR, CI and merge authority.
@@ -417,8 +434,9 @@ floor. The CI image installs uv by hash and the devcontainer setup syncs the loc
 ## Repository map
 
 - `agent/config.yml` — model-role routing and OMP runtime defaults.
-- `agent/AGENTS.md` — global behaviour rules and device notes; completion-message rules come from
-  the response-shaping extension in `~/.agents/response-shaping`.
+- `agent/RULES.md` — always-on guidance for main sessions and every subagent.
+- `agent/AGENTS.md` — execution permission at main-session startup.
+- `.omp/rules/` — scoped rules for extension changes, agent-rails design, and NUC deployment.
 - `agent/agents/` — the repository's custom evaluation and advisory roles.
 - `agent/skills/omp-config-optimise/` — model-routing preferences and the
   evidence-driven process for re-tuning `agent/config.yml`.
@@ -431,8 +449,7 @@ floor. The CI image installs uv by hash and the devcontainer setup syncs the loc
 - `agent/extensions/agent-rails/engine/` — harness-side checkers and the rule catalogue
   (`data/guardrail-rules.json`), run outside inspected repositories.
   Its own tests prove every rule it implements.
-- `agent/extensions/agent-rails/README.md` and `AGENTS.md` — the extension's install and use, and
-  the rules for changing it.
+- `agent/extensions/agent-rails/README.md` — the extension's installation and use.
 - `agent/extensions/agent-rails/lib/` — the guards, rails runtime, Git paths, the repo
   config resolver, including the Python eval-kernel API for judgments and dependency-advisory
   triage (`rails_kernel.py`).

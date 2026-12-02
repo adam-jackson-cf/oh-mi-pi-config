@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
+import { discoverRuleFromMarkdown } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { prChecks } from "../agent/extensions/agent-rails/lib/pr-checks.ts";
 import type { AgentRailsConfig, Ci } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 import { CI_RUNNER } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
@@ -38,9 +39,71 @@ test("native rules carry self-contained guidance for main agents and tasks", () 
 });
 
 
-test("the harness config disables omp's eval commit prelude", () => {
-	const config = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../agent/config.yml"), "utf8"));
-	assert.equal(JSON.stringify(config).includes('"commit":{"enabled":false}'), true);
+test("OMP parses repo rules and scopes their triggers to the intended edits and deployment terms", () => {
+	const root = resolve(import.meta.dir, "..");
+	const directory = join(root, ".omp/rules");
+	const files = [...new Bun.Glob("*.md").scanSync(directory)].toSorted();
+	assert.deepEqual(files, ["agent-rails-design.md", "nuc-deployment.md", "omp-extensions.md"]);
+	for (const name of files) {
+		const path = join(directory, name);
+		const rule = discoverRuleFromMarkdown(name, readFileSync(path, "utf8"), path, {
+			provider: "native", providerName: "Native", path, level: "project",
+		});
+		assert.ok(rule, name);
+		assert.ok(rule.content.trim(), name);
+		assert.deepEqual(rule.agents, ["main", "task"], name);
+		assert.equal(rule.repeatMode, "once", name);
+		assert.equal(rule.alwaysApply, false, name);
+		assert.equal(rule.condition?.length, 1, name);
+		const [pattern] = rule.condition ?? [];
+		assert.ok(pattern, name);
+		if (name === "nuc-deployment.md") {
+			assert.deepEqual(rule.scope, ["text", "tool:bash"]);
+			// OMP translates a leading PCRE-style (?i) into the JavaScript i flag.
+			assert.ok(pattern.startsWith("(?i)"));
+			const condition = new RegExp(pattern.slice(4), "i");
+			for (const subject of ["NUC-CONFIG", "device_rollout.py", "omp-config-pull.service", "codex-omarchy-nuc", "~/.omp"]) {
+				assert.ok(condition.test(subject), subject);
+			}
+			assert.equal(condition.test("~/.agents"), false);
+			continue;
+		}
+		const subtree = name === "agent-rails-design.md" ? "agent/extensions/agent-rails" : "agent/extensions";
+		assert.equal(pattern, ".*", name);
+		assert.deepEqual(rule.scope, [`tool:edit(**/${subtree}/**)`, `tool:write(**/${subtree}/**)`], name);
+		for (const scope of rule.scope ?? []) {
+			const glob = new Bun.Glob(scope.slice(scope.indexOf("(") + 1, -1));
+			const target = `${subtree}/index.ts`;
+			assert.ok(glob.match(target), target);
+			assert.ok(glob.match(join(root, target)), target);
+			assert.equal(glob.match("agent/skills/index.ts"), false, scope);
+		}
+	}
+});
+
+test("OMP discovers canonical instructions and skills and disables its eval commit prelude", () => {
+	const config = z.object({
+		commit: z.object({ enabled: z.boolean() }),
+		disabledProviders: z.array(z.string()),
+		skills: z.object({ customDirectories: z.array(z.string()) }),
+	}).parse(Bun.YAML.parse(readFileSync(join(import.meta.dir, "../agent/config.yml"), "utf8")));
+	assert.equal(config.commit.enabled, false);
+	assert.ok(config.disabledProviders.includes("claude-md"));
+	assert.equal(config.disabledProviders.includes("agents-md"), false);
+	assert.deepEqual(config.skills.customDirectories, ["~/.agents/by-request"]);
+});
+
+test("visible OMP optimisation and Jev skill descriptions fit within 100 characters", () => {
+	for (const skill of [
+		"../agent/skills/omp-config-optimise",
+		"../agent/extensions/agent-rails/skills/jev-actions",
+	]) {
+		const text = readFileSync(join(import.meta.dir, skill, "SKILL.md"), "utf8");
+		const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text);
+		assert.ok(frontmatter, skill);
+		const { description } = z.object({ description: z.string().min(1) }).parse(Bun.YAML.parse(frontmatter[1] ?? ""));
+		assert.ok(description.length <= 100, `${skill}: ${description.length} characters`);
+	}
 });
 
 
