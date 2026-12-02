@@ -34,7 +34,7 @@ function controls(env: MergeEnv, prior: Prior): string[] {
 		...(policies.length ? [multiSelect(prior, "keep", "Policies to keep", indices.map(index => [index, `Policy ${Number(index) + 1}`]), indices)] : []),
 		select(prior, "add", "Add a policy", [["no", "No"], ["yes", "Yes, as below"]], "no"),
 		textInput(prior, "base", "New policy: base branch", env.branch, env.branch),
-		textInput(prior, "head_prefix", "New policy: head branch prefix (blank: every head)", "", "e.g. agent/nuc-sync-"),
+		textInput(prior, "head_prefix", "New policy: head branch prefix (blank: every head)", "", "e.g. agent/release-"),
 		select(prior, "method", "New policy: merge method", METHODS.map(method => [method, method === "rebase" ? "Rebase" : "Merge commit"]), "rebase"),
 		textInput(prior, "after_argv", "After-merge command (JSON argv)", after ? JSON.stringify(after.argv) : "", 'e.g. ["make", "sync"]'),
 		textInput(prior, "after_paths", "After-merge: only for globs (JSON)", after?.paths ? JSON.stringify(after.paths) : "", 'e.g. ["src/**"]'),

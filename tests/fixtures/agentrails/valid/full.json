@@ -47,8 +47,8 @@
   "judgments": {},
   "mergePolicies": [
     {
-      "base": "nuc-config",
-      "headPrefix": "agent/nuc-sync-",
+      "base": "release",
+      "headPrefix": "agent/release-",
       "method": "merge"
     }
   ],

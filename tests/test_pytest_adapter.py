@@ -47,8 +47,6 @@ ENGINE = ROOT / "agent/extensions/agent-rails/engine"
 
 LOCK = ENGINE / "requirements-pytest.lock"
 
-CONTAINERFILE = ROOT / ".devcontainer/Containerfile"
-
 FIXTURES = ROOT / "tests/fixtures/pytest_adapter"
 
 RULE_IDS = {
@@ -72,17 +70,6 @@ def requirement_entries(text: str) -> dict[str, frozenset[str]]:
         spec = " ".join(part for part in parts if not part.startswith("--hash="))
         entries[spec] = hashes
     return entries
-
-
-def containerfile_lock() -> dict[str, frozenset[str]]:
-    text = re.sub(r"\\\n", " ", CONTAINERFILE.read_text())
-    block = next(
-        line
-        for line in text.splitlines()
-        if line.startswith("RUN ") and "requirements-pytest.lock" in line
-    )
-    quoted = re.findall(r'"([^"]+)"', block.split("> /tmp/requirements-pytest.lock")[0])
-    return requirement_entries("\n".join(quoted))
 
 
 # The fixture config's tests section already declares the pytest adapter.
@@ -115,11 +102,17 @@ class PinnedExtraTests(unittest.TestCase):
         assert all(entries.values()), "every locked requirement carries a hash"
         assert all("==" in spec for spec in entries), "every requirement is pinned"
 
-    def test_containerfile_installs_exactly_the_lock(self) -> None:
-        assert containerfile_lock() == requirement_entries(LOCK.read_text())
-        text = CONTAINERFILE.read_text()
-        assert "--require-hashes" in text
-        assert re.search(r'ENV PATH="/opt/guardrails/bin:\$\{PATH\}"', text)
+    def test_repo_and_engine_use_the_same_pytest_pin(self) -> None:
+        repo = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        engine = tomllib.loads((ENGINE / "pyproject.toml").read_text())
+        repo_pytest = [
+            spec
+            for spec in repo["dependency-groups"]["dev"]
+            if spec.startswith("pytest==")
+        ]
+        engine_extra = engine["project"]["optional-dependencies"]["pytest"]
+        engine_pytest = [spec for spec in engine_extra if spec.startswith("pytest==")]
+        assert repo_pytest == engine_pytest == [f"pytest=={pytest.__version__}"]
 
 
 class StandardLibraryTests(unittest.TestCase):

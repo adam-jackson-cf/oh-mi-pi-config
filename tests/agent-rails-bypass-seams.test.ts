@@ -74,7 +74,7 @@ describe("agent-rails closes routes around the bash rails", () => {
 			"git config remote.pushDefault evil", "git config include.path /tmp/x", "git config --unset core.hooksPath", "git config set core.hooksPath x",
 			"git config -e", "git config --add remote.origin.push HEAD:main", "git config branch.agent/test.pushRemote evil",
 			"git config url.evil.pushInsteadOf origin", "git remote set-url origin https://github.com/a/b.git", "git remote add evil x",
-			"git remote rename origin up", "git remote remove origin", "git remote set-head origin nuc-config",
+			"git remote rename origin up", "git remote remove origin", "git remote set-head origin release",
 			"git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/zzz", "git update-ref refs/heads/main abc",
 		]) await assertRefused(h, "bash", { command });
 		for (const command of [

@@ -579,7 +579,7 @@ def test_whole_repo_static_checks_are_commit_only(checkout: Any, tier: str) -> N
         "pyproject.toml",
         "engine/pyproject.toml",
         "tests/fixtures/frozen/pyproject.toml",
-        ".devcontainer/Containerfile",
+        "containers/Containerfile",
         "web/Dockerfile",
         "tests/fixtures/frozen/Containerfile",
         "tool.sh",
@@ -654,7 +654,7 @@ def test_whole_repo_static_checks_are_commit_only(checkout: Any, tier: str) -> N
             "--failure-threshold",
             "style",
             "--",
-            ".devcontainer/Containerfile",
+            "containers/Containerfile",
             "web/Dockerfile",
         ]
     ]
@@ -815,12 +815,7 @@ def test_install_quality_gates_refuses_an_unpinned_toolchain_before_installing(
     assert not any("install" in call or "sync" in call for call in calls)
 
 
-def test_devcontainer_gate_configures_hooks_after_a_cache_hit(checkout: Any) -> None:
-    devcontainer = json.loads((SOURCE / ".devcontainer/devcontainer.json").read_text())
-    assert devcontainer == {
-        "build": {"dockerfile": "Containerfile"},
-        "postCreateCommand": "bash scripts/install-quality-gates.sh",
-    }
+def test_ci_gate_runs_with_restored_dependencies_and_hooks(checkout: Any) -> None:
     root, env = checkout
     git(root, env, "config", "--unset", "core.hooksPath")
     code, output, calls = run(
@@ -832,7 +827,7 @@ def test_devcontainer_gate_configures_hooks_after_a_cache_hit(checkout: Any) -> 
     assert code == 0, output
     assert "Commit hook check passed." in output
     assert "CI timings:" in output
-    assert ["bun", "install", "--frozen-lockfile"] not in calls
+    assert not any("install" in call or "sync" in call for call in calls)
 
 
 def test_every_local_module_a_test_imports_is_tracked() -> None:

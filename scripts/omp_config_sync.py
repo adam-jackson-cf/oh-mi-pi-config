@@ -409,7 +409,7 @@ def dependencies() -> tuple[Path, Path]:
 def arguments() -> tuple[Path, Path, Path, str]:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--source", type=Path, default=Path.home() / "Projects/tools/omp-nuc-config"
+        "--source", type=Path, default=Path.home() / "Projects/tools/oh-mi-pi-config"
     )
     parser.add_argument("--runtime", type=Path, default=Path.home() / ".omp")
     parser.add_argument(

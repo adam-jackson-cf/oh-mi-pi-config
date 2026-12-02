@@ -15,15 +15,3 @@ updates:
     commit-message:
       prefix: "deps(js)"
       include: "scope"
-  # GitHub Actions
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "04:00"
-    labels: ["dependencies", "ci"]
-    open-pull-requests-limit: 1
-    commit-message:
-      prefix: "deps(actions)"
-      include: "scope"

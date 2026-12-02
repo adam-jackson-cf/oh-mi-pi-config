@@ -117,12 +117,12 @@ test("matching sync and bot merge policies set the method", async () => {
 			ci: { enabled: true, runner: "github-actions", requiredContext: "test" },
 			commands: { ci: ["true"] },
 			mergePolicies: [
-				{ base: "nuc-config", headPrefix: "agent/nuc-sync-", method: "merge" },
+				{ base: "release", headPrefix: "agent/release-", method: "merge" },
 				{ base: "main", headPrefix: "dependabot/", method: "rebase" },
 			],
 		});
 		const merge = (flags: string) => h.call("bash", { command: `gh pr merge 3 ${flags} --match-head-commit ${ciHead}` });
-		const sync = { selector: "3", base: "nuc-config", headRef: "agent/nuc-sync-update", head: ciHead };
+		const sync = { selector: "3", base: "release", headRef: "agent/release-update", head: ciHead };
 		mockPrCi(h, greenCi, sync);
 		assert.equal(await merge("--merge"), undefined);
 		assert.ok(reasonOf(await merge("--rebase")).includes("merges with --merge"));
