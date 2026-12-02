@@ -273,6 +273,56 @@ class ExtraTests(unittest.TestCase):
             assert parsed.properties["guardrails.runtime"].startswith("python 3.")
 
 
+def test_parallel_workers_guard_the_real_home_of_the_run() -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        home, temporary, project = (
+            Path(scratch) / name for name in ("home", "tmp", "project")
+        )
+        for folder in (home, temporary, project):
+            folder.mkdir()
+        protected = home / "note.txt"
+        (project / "test_home.py").write_text(
+            "from pathlib import Path\n\n\n"
+            "def test_writes_the_real_home():\n"
+            f"    Path({str(protected)!r}).write_text('x')\n",
+            encoding="utf-8",
+        )
+        environment = {
+            **os.environ,
+            "PYTHONPATH": str(ENGINE),
+            "HOME": str(home),
+            "TMPDIR": str(temporary),
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        }
+        environment.pop("PYTEST_ADDOPTS", None)
+        environment.pop("PYTEST_PLUGINS", None)
+        result = run_text(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-p",
+                "xdist.plugin",
+                "-p",
+                "guardrails.commands.adapters.pytest.plugin",
+                "--guardrails-guard=user-data",
+                "-n",
+                "2",
+                "test_home.py",
+            ],
+            cwd=project,
+            env=environment,
+            timeout=60,
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode == 1, output
+        assert "TEST.user-data-guard" in output
+        assert not protected.exists()
+
+
 UNITTEST_SUBTEST_TEST = """\
 import unittest
 

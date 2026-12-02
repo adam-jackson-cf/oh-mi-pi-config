@@ -49,6 +49,25 @@ test("changes requested holds the babysitting obligation", async () => {
 	} finally { h.cleanup(); }
 });
 
+test("a review thread opened during Sol qualification blocks the merge", async () => {
+	let reviewed = false;
+	let queries = 0;
+	const h = harness({ extra: { reviewTransport: async () => {
+		assert.equal(queries, 1);
+		reviewed = true;
+		return JSON.stringify(pass);
+	} } });
+	try {
+		h.govern();
+		const blocked = await merge(h, { reviewPagesNow: () => {
+			queries++;
+			return reviewed ? [[thread]] : [[]];
+		} });
+		assert.match(reasonOf(blocked), /GitHub review blockers.*\n- .*Keep items after cancellation/);
+		assert.equal(queries, 2);
+	} finally { h.cleanup(); }
+});
+
 test("extension decision-store writes are refused from an ungoverned repository", async () => {
 	const h = harness({ remote: "https://example.invalid/owner/repo.git" });
 	try {

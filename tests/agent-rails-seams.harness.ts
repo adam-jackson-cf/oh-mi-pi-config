@@ -212,7 +212,7 @@ const engineEnvironment = resolve(import.meta.dir, "../.venv-engine");
 const guardrails = join(engineEnvironment, "bin/guardrails");
 const engineArgs = [`UV_PROJECT_ENVIRONMENT=${engineEnvironment}`, "uv", "run", "--project", engine, "guardrails"];
 function directEngineCommand(command: string, args: string[]): [string, string[]] {
-	if (command === "env" && engineArgs.every((arg, index) => arg === args[index])) {
+	if (command === "env" && engineArgs.every((arg, index) => arg === args[index]) && existsSync(guardrails)) {
 		return [guardrails, args.slice(engineArgs.length)];
 	}
 	return [command, args];
@@ -522,6 +522,7 @@ type PrCiHarness = {
 type PrView = {
 	head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[]; reviewDecision?: string; reviewFailure?: boolean;
 	reviewPages?: object[][];
+	reviewPagesNow?: () => object[][];
 };
 // The base branch's tip a PR view reports.
 const ciBase = "b".repeat(40);
@@ -534,7 +535,7 @@ const stubResult = (stdout: string) => ({ code: 0, killed: false, stdout, stderr
 function mockReviewPage(args: string[], view: PrView) {
 	if (view.reviewFailure) return { code: 1, killed: false, stderr: "", stdout: "" };
 	const page = Number(args.find(arg => arg.startsWith("cursor="))?.slice("cursor=".length) ?? 0);
-	const pages = view.reviewPages ?? [[]];
+	const pages = view.reviewPagesNow?.() ?? view.reviewPages ?? [[]];
 	const hasNextPage = page + 1 < pages.length;
 	return stubResult(JSON.stringify({ data: { repository: { pullRequest: {
 		headRefOid: view.head, state: view.state, reviewDecision: view.reviewDecision ?? null,
