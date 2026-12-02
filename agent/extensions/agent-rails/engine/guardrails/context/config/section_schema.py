@@ -6,6 +6,7 @@ the exemption reading the checkers use.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -47,6 +48,8 @@ class ConfigValueError(Exception):
     """A config value a checker needs (e.g. tests.adapters) cannot drive the run."""
 
 
+GATE_KEYS = ("commitChecks", "pathCheck", "localReview", "audit", "rules")
+
 OPTIONAL_MARK = "?"
 MACHINE = {
     "id": "text",
@@ -77,6 +80,7 @@ SCHEMA: dict[str, Any] = {
     "coverage": {
         "scope": "texts",
         "where": "text",
+        "floor?": "positive",
     },
     "guards": {"process": "text", "network": "text", "user_data": "text"},
     "environments": {
@@ -109,8 +113,10 @@ SCHEMA: dict[str, Any] = {
     "house_style": {"version": "integer"},
 }
 CHECKER_SECTIONS = (
+    "adapter_bats",
     "adapter_bun_test",
     "adapter_go",
+    "adapter_jest",
     "adapter_pytest",
     "adapter_vitest",
     "check",
@@ -150,7 +156,7 @@ RETIRED_PYTHON_KEYS = {
 }
 COVERAGE_FLOOR_HOME = (
     "the harness reads the coverage floor from its one home, the coverage tool's own "
-    "setting, else proofs.toml [coverage] floor (TEST.coverage-floor); set it there"
+    "setting, else tests.coverage.floor when the tool has no threshold (TEST.coverage-floor); set it there"
 )
 RATCHET_EXCEPTION = (
     "record an exception for TEST.coverage-ratchet on the path with check pragma, "
@@ -446,6 +452,8 @@ def number_problem(value: object, kind: str) -> str | None:
         return "must be a number"
     if kind == "integer" and not isinstance(value, int):
         return "must be an integer"
+    if isinstance(value, float) and not math.isfinite(value):
+        return "must be finite"
     if kind == "positive" and value <= 0:
         return "must be greater than 0"
     return None

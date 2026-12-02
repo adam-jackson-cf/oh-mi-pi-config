@@ -133,7 +133,7 @@ class VitestRuntimeTests(VitestRuntimeCase):
                 '<property name="guardrails.guards" value="user-data"/></properties></testsuite>'
             )
             assert [finding.rule_id for finding in guard_evidence(report, "t1")] == [
-                "TEST.fast-tier-isolation"
+                "TEST.t1-isolation"
             ]
             assert guard_evidence(report, "t2")[0].rule_id == "TEST.failure-propagation"
 

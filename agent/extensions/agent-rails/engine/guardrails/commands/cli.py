@@ -107,7 +107,7 @@ def resolve_target(argv: list[str], needs_config: bool) -> tuple[Target, list[st
 
 
 DECISION_LOG_OPTION = "--log-decisions"
-DECISION_TRIGGERS = ("commit", "prove", "pr", "manual")
+DECISION_TRIGGERS = ("commit", "pr", "manual")
 
 
 def split_decision_log(argv: list[str]) -> tuple[str | None, list[str]]:

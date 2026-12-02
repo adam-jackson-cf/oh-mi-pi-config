@@ -1,6 +1,6 @@
 ---
 name: "test-guidance"
-description: "Use when setting up how a repository writes and maintains its tests, from an analysis of its existing test suite."
+description: "Use when setting up how a repository writes and maintains its tests, from an analysis of its existing test suite"
 hide: true
 disable-model-invocation: true
 ---
@@ -13,8 +13,7 @@ Supporting references: [suite-signals](references/suite-signals.md), [placement]
 ### Step 0: Map the repository's testing homes
 
 - **Purpose**: Establish the Git target and record where it already keeps testing rules, commands, helpers and agent procedures.
-- Where this skill is silent, use judgement: keep existing content, make no irreversible write,
-  ask the user once when the choice changes the outcome, and state the choice in the result.
+- Where this skill is silent, use judgement: keep existing content, make no irreversible write, ask the user once when the choice changes the outcome, and state the choice in the result.
 - Change no repository content before Step 5.
 - Workflow: [references/step-0-map-workflow.md](references/step-0-map-workflow.md)
 

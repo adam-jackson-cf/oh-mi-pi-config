@@ -174,7 +174,7 @@ class ToolchainParityTests(RepoCase):
         options = {"python_pins": [".python-version", "app/.python-version"]}
         assert self.parity(options) == []
         self.write("app/.python-version", "3.0.0\n")
-        assert rules_of(self.parity(options)) == ["GATE.local-ci-parity"] * 2
+        assert rules_of(self.parity(options)) == ["GATE.parity"] * 2
         (self.repo / "app/.python-version").unlink()
         assert "missing" in self.parity(options)[0].message
 
@@ -223,7 +223,7 @@ class ToolchainParityTests(RepoCase):
         findings = parity.node_pin_findings(
             {**pins, ".node-version": b"lts/*\n"}, "22.11.0"
         )
-        assert rules_of(findings) == ["GATE.local-ci-parity"] * 2
+        assert rules_of(findings) == ["GATE.parity"] * 2
         assert "not one exact X.Y.Z" in findings[1].message
         findings = parity.node_pin_findings(pins, "20.1.0")
         assert [f.path for f in findings] == [".nvmrc", ".node-version"]
@@ -233,7 +233,7 @@ class ToolchainParityTests(RepoCase):
 
     def test_an_unrunnable_node_blocks_instead_of_passing_the_pin(self) -> None:
         findings = parity.node_pin_findings({".nvmrc": b"22.11.0\n"}, None)
-        assert rules_of(findings) == ["GATE.local-ci-parity"]
+        assert rules_of(findings) == ["GATE.parity"]
         assert "node --version failed" in findings[0].message
         assert parity.node_version(self.repo / "missing-directory") is None
 
@@ -271,7 +271,7 @@ class ToolchainParityTests(RepoCase):
             "    container: golang:1.24.4\n    - with:\n        go-version: '1.23.1'\n",
         )
         findings = self.parity(options)
-        assert rules_of(findings) == ["GATE.local-ci-parity"]
+        assert rules_of(findings) == ["GATE.parity"]
         assert "CI Go 1.23.1 differs from go.mod 1.24.4" in findings[0].message
         self.write(".github/workflows/lint.yml", "    go-version-file: tools/go.mod\n")
         assert "is not go.mod" in self.parity(options)[0].message
@@ -282,13 +282,13 @@ class ToolchainParityTests(RepoCase):
         assert "no exact goX.Y.Z toolchain" in self.parity(options)[0].message
 
     def test_unconfigured_sections_never_pass_silently(self) -> None:
-        assert rules_of(self.parity({})) == ["GATE.local-ci-parity"]
+        assert rules_of(self.parity({})) == ["GATE.parity"]
 
     def test_arguments_are_refused_and_no_audit_mode_remains(self) -> None:
         for argv in (["audit"], ["static"], ["--ci"]):
             with self.subTest(argv=argv):
                 findings = self.parity({"uv": self.uv}, *argv)
-                assert rules_of(findings) == ["GATE.local-ci-parity"]
+                assert rules_of(findings) == ["GATE.parity"]
                 assert "takes no arguments" in findings[0].message
 
     def test_unreadable_inputs_are_findings(self) -> None:

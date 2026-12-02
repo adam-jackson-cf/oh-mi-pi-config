@@ -30,7 +30,7 @@ SCHEMA_FILE = "decision-store.sql"
 BUSY_TIMEOUT_SECONDS = 5.0
 # One pass in PASS_SAMPLE keeps its payload, chosen by hash so the choice is stable.
 PASS_SAMPLE = 10
-TRIGGERS = ("commit", "prove", "pr", "manual")
+TRIGGERS = ("commit", "pr", "manual")
 # The line prefix a checker prints when it cannot log; the harness reports it without changing a verdict.
 STORE_ERROR = "decision store: "
 OUTCOME_NAMES = {"yes": "flag", "no": "pass", "escalate": "escalate"}
@@ -193,7 +193,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         with closing_on_error(connection):
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA journal_mode = WAL")
-            if _version(connection) == 0:
+            if _version(connection) in (0, 3):
                 connection.executescript(schema_text())
     except (OSError, sqlite3.Error) as exc:
         raise StoreError(f"cannot open the decision store {path}: {exc}") from exc

@@ -198,8 +198,8 @@ class SkillReferenceTests(unittest.TestCase):
 
     def test_package_reference_links_resolve_locally(self) -> None:
         assert {path.name for path in PACKAGE_REFERENCES} == {
-            "proofs.md",
             "structure-and-naming.md",
+            "code-review-prompt.md",
             "README.md",
         }
         unresolved = [

@@ -242,7 +242,7 @@ class ExtraTests(unittest.TestCase):
             "PYTEST_ADDOPTS": "--absent-option",
         }
         with mock.patch.dict(os.environ, caller):
-            (result,) = run_conformance(["fast-tier-clean"])
+            (result,) = run_conformance(["t1-clean"])
         assert result.passed, result.detail
 
     def test_cli_lint_reports_self_mocking_in_a_repository(self) -> None:

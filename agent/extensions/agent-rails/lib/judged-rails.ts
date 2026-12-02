@@ -9,11 +9,12 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { SUBPROCESS_TIMEOUT_MS, shellCommands, type GitAction, type ToolEvent } from "./rails-runtime.ts";
-import { approvalLine, clip, digest, enforced, jsonText, verdictText, type Decide, type DecisionSubject, type JudgeState, type RailJudgment, type Approvals, type Verdict } from "./judge.ts";
+import { SUBPROCESS_TIMEOUT_MS, shellCommands, type GitAction, type ToolEvent, refuse, type Refusal } from "./rails-runtime.ts";
+import { approvalLine, clip, digest, enforced, jsonText, verdictText, type JudgeRegistry, type DecisionSubject, type JudgeState, type RailJudgment, type Approvals, type Verdict } from "./judge.ts";
 import type { Obligation, ObligationStatus } from "./obligations.ts";
 import type { AgentRailsConfig } from "./repo-config.ts";
 import { parseOrigin } from "./git-paths.ts";
+import { structureNaming } from "./structure-naming.ts";
 import { COMMIT_CHECKS_TIMEOUT_MS } from "./trust.ts";
 
 type ExecApi = Pick<ExtensionAPI, "exec">;
@@ -24,8 +25,6 @@ const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const REQUEST_HEADINGS = ["in short", "summary", "why", "changes"];
 const EVIDENCE_HEADINGS = ["evidence", "verification", "testing", "test plan"];
 const NOT_TESTED = /^\s*(?:[-*]\s*)?\*\*Not tested:?\*\*:?\s*(.*)$/i;
-const PENDING_CHECK = /^(?:QUEUED|IN_PROGRESS|PENDING|EXPECTED|WAITING|REQUESTED)$/;
-const FAILED_CHECK = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
 // git commit message arguments: an inline value, or a value or file path in the next argument.
 const MESSAGE_FORMS = [
 	{ pattern: /^--message=([\s\S]*)$/, kind: "text", skip: 0 },
@@ -75,17 +74,16 @@ const checkSchema = z.union([
 	z.object({ __typename: z.literal("StatusContext"), context: z.string(), state: z.string() })
 		.transform(check => ({ check: check.context, result: check.state })),
 ]);
-type Check = z.infer<typeof checkSchema>;
 const fileSchema = z.object({ path: z.string(), additions: z.number(), deletions: z.number() });
 type PrFile = z.infer<typeof fileSchema>;
-const prViewSchema = z.object({
-	number: z.number(), title: z.string(), body: z.string(), state: z.string(),
+export const prViewSchema = z.object({
+	number: z.number().int().positive(), title: z.string(), body: z.string(), state: z.string(),
 	headRefOid: z.string().regex(/^[0-9a-f]{40}$/), baseRefOid: z.string().regex(/^[0-9a-f]{40}$/),
 	url: z.string().regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/),
 	files: z.array(fileSchema),
 	statusCheckRollup: z.array(checkSchema).optional(),
 });
-type PrView = z.infer<typeof prViewSchema>;
+export type PrView = z.infer<typeof prViewSchema>;
 const branchMessageSchema = z.object({ type: z.literal("message"), message: z.object({
 	role: z.string(), content: z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().optional() }))]).optional(),
 }) });
@@ -99,8 +97,9 @@ export type ScopeInput = z.infer<typeof scopeInputSchema>;
 async function run(pi: ExecApi, command: string, args: string[], cwd: string): Promise<Run> {
 	return pi.exec(command, args, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
 }
-async function prView(pi: ExecApi, cwd: string, selector: string | undefined, fields: string): Promise<PrView> {
-	const result = await run(pi, "gh", ["pr", "view", ...(selector ? [selector] : []), "--json", fields], cwd);
+export const judgedPrFields = "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup";
+async function prView(pi: ExecApi, cwd: string, selector: string): Promise<PrView> {
+	const result = await run(pi, "gh", ["pr", "view", selector, "--json", judgedPrFields], cwd);
 	if (result.code !== 0 || result.killed) throw new Error(`cannot read the PR via gh: ${result.stderr.trim()}`);
 	return prViewSchema.parse(jsonText.parse(result.stdout));
 }
@@ -111,11 +110,6 @@ const prSubject = (view: PrView): DecisionSubject => ({
 const sessionOf = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
 const ownerReason = (verdict: Verdict, key: string, question: string) =>
 	`${verdictText(verdict)} is uncertain; ask the owner ${question} If they approve, they send ${approvalLine(key)} as a line of their own.`;
-
-async function attempt(decide: Decide, name: RailJudgment, state: JudgeState, ctx: ExtensionContext, subject: DecisionSubject): Promise<Verdict | Failure> {
-	try { return await decide(name, state, ctx, subject); }
-	catch (error) { return { failure: `the ${name} judgment could not run: ${error instanceof Error ? error.message : String(error)}` }; }
-}
 
 function headingAt(line: string): { level: number; title: string } | undefined {
 	const match = HEADING.exec(line);
@@ -260,21 +254,10 @@ export async function impactChange(pi: ExecApi, top: string, range: { from: stri
 	};
 }
 
-function pendingReason(checks: Check[], requiredContext: string | undefined): string | undefined {
-	if (!checks.length) return "P5 no checks reported for the head yet";
-	if (checks.some(check => PENDING_CHECK.test(check.result))) return "P5 checks are still running on the head";
-	if (requiredContext && !checks.some(check => check.check === requiredContext)) return `P6 required context ${requiredContext} has not reported yet`;
-	return undefined;
-}
-function sectionFailures(view: PrView, requiredContext: string | undefined): string[] {
-	const checks = view.statusCheckRollup ?? [];
-	const failed = checks.filter(check => FAILED_CHECK.has(check.result)).map(check => `${check.check}: ${check.result}`);
+function sectionFailures(view: PrView): string[] {
 	return [
 		...(sections(view.body, REQUEST_HEADINGS).length ? [] : ["P2 no In short, Summary, Why or Changes section"]),
 		...(evidenceText(view.body).tested ? [] : ["P4 no Evidence, Verification, Testing or Test plan section"]),
-		...(failed.length ? [`P7 failed checks: ${failed.join(", ")}`] : []),
-		...(requiredContext && !checks.some(check => check.check === requiredContext && check.result === "SUCCESS")
-			? [`P6 required context ${requiredContext} is not green`] : []),
 	];
 }
 async function shaFailures(pi: ExecApi, cwd: string, view: PrView): Promise<string[]> {
@@ -287,7 +270,7 @@ async function shaFailures(pi: ExecApi, cwd: string, view: PrView): Promise<stri
 	}
 	return failures;
 }
-/** The completion-evidence state for a PR that passed P2 and P4-P8. */
+/** The completion-evidence state for a PR that passed its description and SHA pre-checks. */
 export function evidenceState(view: PrView) {
 	const { tested, notTested } = evidenceText(view.body);
 	return {
@@ -303,7 +286,10 @@ export function evidenceState(view: PrView) {
 }
 
 export type JudgedDeps = {
-	decide: Decide;
+	decide: JudgeRegistry;
+	structureCommand: string[];
+	storePath: string;
+	configOf(root: string): Promise<AgentRailsConfig | undefined>;
 	/** The owner's approvals for this extension instance: escalated judgments and autonomy asks share them. */
 	approvals: Approvals;
 	/** Whether cwd is inside a Git repository: in-scope runs in every one, whatever its config state. */
@@ -322,16 +308,18 @@ const IMPACT_SECTIONS = ["autonomy", "ci", "gates", "judgments", "mergePolicies"
 export function impactConfig(config: AgentRailsConfig) {
 	return Object.fromEntries(IMPACT_SECTIONS.flatMap(section => config[section] === undefined ? [] : [[section, config[section]]]));
 }
-export type EvidenceTarget = { cwd: string; root: string; branch: string; requiredContext(): Promise<string | undefined> };
+export type EvidenceTarget = { cwd: string; root: string; branch: string };
 
 export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: JudgedDeps) {
 	const { approvals } = deps;
 	const verdicts = new Map<string, Verdict | Failure>();
-	async function decided(name: RailJudgment, state: JudgeState, ctx: ExtensionContext, subject: DecisionSubject): Promise<Verdict | Failure> {
-		const key = `${name}:${digest(state)}`;
+	async function decided(name: RailJudgment, state: JudgeState, ctx: ExtensionContext, subject: DecisionSubject, cwd = ctx.cwd): Promise<Verdict | Failure> {
+		const key = `${name}:${digest({ state, subject, cwd })}`;
 		const cached = verdicts.get(key);
 		if (cached) return cached;
-		const verdict = await attempt(deps.decide, name, state, ctx, subject);
+		const verdict = await deps.decide(name, state, ctx, subject, cwd).catch((error: Error): Failure => ({
+			failure: `the ${name} judgment could not run: ${error.message}`,
+		}));
 		if ("failure" in verdict) return verdict;
 		verdicts.set(key, verdict);
 		if (verdict.mode === "shadow" && verdict.outcome !== "no") ctx.ui.notify(`Agent rails: ${verdictText(verdict)}; logged for review.`, "info");
@@ -367,21 +355,19 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 	}
 
 	async function evidenceStatus(ctx: ExtensionContext, at: EvidenceTarget, obligation: Obligation): Promise<ObligationStatus> {
-		const view = await prView(pi, at.cwd, at.branch, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup").catch(() => undefined);
+		const view = await prView(pi, at.cwd, at.branch).catch(() => undefined);
 		if (!view) return "waiting";
 		if (view.state !== "OPEN") return "met";
-		const requiredContext = await at.requiredContext();
-		if (pendingReason(view.statusCheckRollup ?? [], requiredContext)) return "waiting";
-		const failures = [...sectionFailures(view, requiredContext), ...await shaFailures(pi, at.cwd, view)];
+		const failures = [...sectionFailures(view), ...await shaFailures(pi, at.cwd, view)];
 		if (failures.length) { obligation.text = `the PR for ${at.branch} fails the completion pre-checks: ${failures.join("; ")}`; return "unmet"; }
 		return evidenceVerdictStatus(ctx, at, obligation, view);
 	}
 	async function evidenceVerdictStatus(ctx: ExtensionContext, at: EvidenceTarget, obligation: Obligation, view: PrView): Promise<ObligationStatus> {
 		const key = `completion-evidence:${view.headRefOid}`;
-		if (approved(ctx, key)) return "met";
-		const verdict = await decided("completion-evidence", evidenceState(view), ctx, prSubject(view));
+		if (approved(ctx, key)) return "waiting";
+		const verdict = await decided("completion-evidence", evidenceState(view), ctx, prSubject(view), at.cwd);
 		if ("failure" in verdict) { obligation.text = verdict.failure; return "unmet"; }
-		if (!enforced(verdict) || verdict.outcome === "no") return "met";
+		if (!enforced(verdict) || verdict.outcome === "no") return "waiting";
 		obligation.text = verdict.outcome === "yes"
 			? `${verdictText(verdict)}: an outcome the PR for ${at.branch} claims has no evidence; add the test, run or observation that shows it to the PR's Evidence section`
 			: ownerReason(verdict, key, `whether the PR for ${at.branch} shows evidence for every outcome it claims.`);
@@ -399,12 +385,12 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		const key = `completion-evidence:${head}`;
 		if (approved(ctx, key)) return undefined;
 		// CI on the head is the merge policy's check; the evidence pre-checks here are the description's (P2, P4, P8).
-		const failures = [...sectionFailures(view, undefined).filter(failure => !/^P[67] /.test(failure)), ...await shaFailures(pi, cwd, view)];
+		const failures = [...sectionFailures(view), ...await shaFailures(pi, cwd, view)];
 		if (failures.length) return `Agent rails: the PR fails the completion pre-checks: ${failures.join("; ")}; fix the PR description, then merge.`;
-		return evidenceVerdictReason(view, key, ctx);
+		return evidenceVerdictReason(cwd, view, key, ctx);
 	}
-	async function evidenceVerdictReason(view: PrView, key: string, ctx: ExtensionContext): Promise<string | undefined> {
-		const verdict = await decided("completion-evidence", evidenceState(view), ctx, prSubject(view));
+	async function evidenceVerdictReason(cwd: string, view: PrView, key: string, ctx: ExtensionContext): Promise<string | undefined> {
+		const verdict = await decided("completion-evidence", evidenceState(view), ctx, prSubject(view), cwd);
 		if ("failure" in verdict) return `Agent rails: ${verdict.failure}; retry the merge.`;
 		if (!enforced(verdict) || verdict.outcome === "no") return undefined;
 		if (verdict.outcome === "escalate") return `Agent rails: ${ownerReason(verdict, key, "whether this PR shows evidence for every outcome it claims.")}`;
@@ -421,7 +407,7 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		const origin = await run(pi, "git", ["remote", "get-url", "origin"], root);
 		const repo = origin.code === 0 ? parseOrigin(origin.stdout.trim()) : null;
 		if (repo) subject.repo = repo;
-		const verdict = await decided("implementation-integrity", state, ctx, subject);
+		const verdict = await decided("implementation-integrity", state, ctx, subject, root);
 		if ("failure" in verdict) return `Agent rails: ${verdict.failure}; retry the commit.`;
 		if (!enforced(verdict) || verdict.outcome === "no") return undefined;
 		if (verdict.outcome === "escalate") return `Agent rails: ${ownerReason(verdict, key, "whether this staged change may weaken how the repository verifies itself.")}`;
@@ -451,12 +437,12 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		return parsed.success ? parsed.data : { failure: `the duplication proposer printed an unreadable result: ${parsed.error.message}` };
 	}
 	/** Each proposed pair's verdict: the flagged enforced ones, or the first judgment failure. */
-	async function judgedPairs(found: z.infer<typeof candidatesSchema>, view: PrView, ctx: ExtensionContext): Promise<string[] | Failure> {
+	async function judgedPairs(root: string, found: z.infer<typeof candidatesSchema>, view: PrView, ctx: ExtensionContext): Promise<string[] | Failure> {
 		const flagged: string[] = [];
 		for (const [name, pairs] of [["code-duplication", found.pairs], ["library-reimplementation", found.library_pairs]] as const) {
 			for (const pair of pairs) {
 				const subject: DecisionSubject = { ...prSubject(view), item_kind: "definition-pair", item: clip(pairName(pair), SUBJECT_LIMIT) };
-				const verdict = await decided(name, pair.state, ctx, subject);
+				const verdict = await decided(name, pair.state, ctx, subject, root);
 				if ("failure" in verdict) return verdict;
 				if (enforced(verdict) && verdict.outcome !== "no") flagged.push(`${pairName(pair)} (${verdictText(verdict)})`);
 			}
@@ -467,13 +453,14 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 	const duplicationAtHead = new Map<string, string[]>();
 	/** The PR's enforced duplication flags over its merge base..head, or why they could not be judged. */
 	async function duplicationFlags(root: string, view: PrView, ctx: ExtensionContext): Promise<string[] | Failure> {
-		const known = duplicationAtHead.get(view.headRefOid);
+		const key = `${repositoryOf(view)}:${view.headRefOid}`;
+		const known = duplicationAtHead.get(key);
 		if (known) return known;
 		const base = await run(pi, "git", ["merge-base", view.baseRefOid, view.headRefOid], root);
 		if (base.code !== 0) return { failure: `cannot find the merge base of the PR's base ${view.baseRefOid} and head ${view.headRefOid}; fetch both` };
 		const found = await duplicationCandidates(root, base.stdout.trim(), view.headRefOid);
-		const flagged = "failure" in found ? found : await judgedPairs(found, view, ctx);
-		if (!("failure" in flagged)) duplicationAtHead.set(view.headRefOid, flagged);
+		const flagged = "failure" in found ? found : await judgedPairs(root, found, view, ctx);
+		if (!("failure" in flagged)) duplicationAtHead.set(key, flagged);
 		return flagged;
 	}
 	// The heads whose unjudged duplication the owner has been told about, so each turn end does not repeat it.
@@ -492,11 +479,11 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		return `these definitions the PR adds or changes carry out an operation the repository or a library already provides: ${flagged.join("; ")}. ${DUPLICATION_RUBRIC}`;
 	}
 	async function duplicationStatus(ctx: ExtensionContext, at: EvidenceTarget, obligation: Obligation): Promise<ObligationStatus> {
-		const view = await prView(pi, at.cwd, at.branch, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup").catch(() => undefined);
+		const view = await prView(pi, at.cwd, at.branch).catch(() => undefined);
 		if (!view) return "waiting";
 		if (view.state !== "OPEN") return "met";
 		const hold = await duplicationHold(at.root, view, ctx);
-		if (!hold) return "met";
+		if (!hold) return "waiting";
 		obligation.text = `the PR for ${at.branch}: ${hold} Push the change to the PR`;
 		return "unmet";
 	}
@@ -504,6 +491,14 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		const root = (await run(pi, "git", ["rev-parse", "--show-toplevel"], cwd)).stdout.trim();
 		const hold = await duplicationHold(root || cwd, view, ctx);
 		return hold ? `Agent rails: ${hold} Push the change, then merge.` : undefined;
+	}
+
+	const structureReview = structureNaming(pi, {
+		decide: deps.decide, configOf: deps.configOf, storePath: deps.storePath,
+		structureCommand: deps.structureCommand, indexCommand: deps.indexCommand, judgmentsDir: deps.judgmentsDir,
+	});
+	function structureMergeReason(root: string, view: PrView, ctx: ExtensionContext) {
+		return structureReview(root, ctx, { repo: repositoryOf(view), base: view.baseRefOid, head: view.headRefOid, pr: view.number });
 	}
 
 	async function impactDecided(ctx: ExtensionContext, input: ImpactInput): Promise<Verdict | Failure> {
@@ -519,16 +514,17 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 	}
 
 	return {
-		/** implementation-integrity at a governed commit, after commands.commit and the harness checks passed. */
+		/** implementation-integrity at a governed commit, after the enabled harness checks passed. */
 		async commitReason(root: string, action: GitAction, ctx: ExtensionContext): Promise<string | undefined> {
 			return integrityReason(root, action, ctx);
 		},
-		/** completion-evidence, then duplication, at a governed merge, after method, head, proof and CI passed. */
-		async mergeReason(cwd: string, selector: string | undefined, head: string, ctx: ExtensionContext): Promise<string | undefined> {
-			const view = await prView(pi, cwd, selector, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup")
-				.catch((error: Error) => ({ failure: `the merge judgments could not read the PR: ${error.message}` }));
-			if ("failure" in view) return `Agent rails: ${view.failure}; retry the merge.`;
-			return (await evidenceMergeReason(cwd, view, head, ctx)) ?? (await duplicationMergeReason(cwd, view, ctx));
+		async mergeReason(cwd: string, view: PrView, ctx: ExtensionContext): Promise<Refusal | undefined> {
+			const evidence = await evidenceMergeReason(cwd, view, view.headRefOid, ctx);
+			if (evidence) return refuse("judged-evidence", evidence);
+			const duplication = await duplicationMergeReason(cwd, view, ctx);
+			if (duplication) return refuse("judged-evidence", duplication);
+			const structure = await structureMergeReason(cwd, view, ctx);
+			return structure ? refuse("merge-structure", structure) : undefined;
 		},
 		/** The askFirst command a bash call runs, when it runs one (rails.yml askFirstCommand). */
 		async askFirstCommand(event: ToolEvent, cwd: string): Promise<string | undefined> {
@@ -547,6 +543,21 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 			const obligation: Obligation = {
 				id: `duplication:${at.branch}`, root: at.root, text: `the PR for ${at.branch} needs its duplication judged`,
 				status: () => duplicationStatus(ctx, at, obligation),
+			};
+			return obligation;
+		},
+		structureObligation(ctx: ExtensionContext, at: EvidenceTarget): Obligation {
+			const obligation: Obligation = {
+				id: `structure:${at.branch}`, root: at.root, text: `the PR for ${at.branch} needs structure-naming judgment`,
+				async status() {
+					const view = await prView(pi, at.cwd, at.branch).catch(() => undefined);
+					if (!view) return "waiting";
+					if (view.state !== "OPEN") return "met";
+					const reason = await structureMergeReason(at.root, view, ctx);
+					if (!reason) return "waiting";
+					obligation.text = reason;
+					return "unmet";
+				},
 			};
 			return obligation;
 		},

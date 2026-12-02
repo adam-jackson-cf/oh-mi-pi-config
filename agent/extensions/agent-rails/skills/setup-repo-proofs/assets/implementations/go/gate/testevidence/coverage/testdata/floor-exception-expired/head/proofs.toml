@@ -1,7 +1,0 @@
-[[exception]]
-rule = "TEST.coverage-floor"
-path = ".testcoverage.yml"
-reason = "legacy package still being brought up"
-approved_by = "owner"
-expires = "2020-01-01"
-check = "minimum"

@@ -30,12 +30,6 @@ from guardrails.foundation.source.tree import (
 if TYPE_CHECKING:
     from ast_grep_py import SgNode
 
-SCRIPT_SOURCES = {
-    ".js": (".ts", ".tsx"),
-    ".jsx": (".tsx",),
-    ".mjs": (".mts",),
-    ".cjs": (".cts",),
-}
 JSON_STRING = r'("(?:[^"\\]|\\.)*")'
 JSONC_COMMENT = re.compile(JSON_STRING + r"|//[^\n]*|/\*.*?\*/", re.DOTALL)
 JSONC_TRAILING_COMMA = re.compile(JSON_STRING + r"|,(?=\s*[}\]])")
@@ -620,10 +614,11 @@ def tsconfig(path: str, read: Callable[[str], str], exists: Container[str]) -> T
 
 def script_file(base: str, tracked: Container[str]) -> str | None:
     extensions = languages()["typescript"]
+    script_sources = language_pack("typescript")["script_sources"]
     stem, suffix = posixpath.splitext(base)
     candidates = [
         base,
-        *(stem + source for source in SCRIPT_SOURCES.get(suffix, ())),
+        *(stem + source for source in script_sources.get(suffix, [])),
         *(base + extension for extension in extensions),
         *(f"{base}/index{extension}" for extension in extensions),
     ]

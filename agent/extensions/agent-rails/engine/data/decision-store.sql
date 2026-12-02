@@ -1,8 +1,8 @@
 -- The agent-rails decision store: every Jev judgment answer, deterministic check finding and rail
 -- decision, for analysis queries and shadow review. One file, <agent dir>/agent-rails/agent-rails.db.
 -- This file is the only schema source: engine/guardrails/foundation/decision_store.py (sqlite3) and
--- lib/decision-store.ts (bun:sqlite) both apply it. A database whose user_version is neither 0 (new)
--- nor the version set at the end is refused. Every statement is idempotent, so concurrent first
+-- lib/decision-store.ts (bun:sqlite) both apply it to new stores and to version 3 stores.
+-- Every statement is idempotent, so concurrent first
 -- opens are safe under the immediate transaction.
 BEGIN IMMEDIATE;
 
@@ -150,5 +150,20 @@ LEFT JOIN decisions AS d
 WHERE q.mode = 'shadow'
 GROUP BY q.judgment, q.question, q.question_version, q.language;
 
-PRAGMA user_version = 3;
+CREATE TABLE IF NOT EXISTS pr_reviews (
+  id INTEGER PRIMARY KEY,
+  repo TEXT NOT NULL,
+  pr INTEGER,
+  head_sha TEXT NOT NULL,
+  base_sha TEXT NOT NULL,
+  model TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pass', 'findings', 'error')),
+  summary TEXT NOT NULL,
+  findings_json TEXT NOT NULL CHECK (json_valid(findings_json)),
+  ts TEXT NOT NULL,
+  machine TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pr_reviews_repo_head ON pr_reviews (repo, head_sha, ts);
+
+PRAGMA user_version = 4;
 COMMIT;

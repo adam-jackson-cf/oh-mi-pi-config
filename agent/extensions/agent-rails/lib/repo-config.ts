@@ -37,18 +37,18 @@ export type Onboarding = { completedAt: string; questionnaireVersion: number; sk
 export type Autonomy = { branch: Permission; pr: Permission; merge: Permission };
 export type Ci = { enabled: false } | { enabled: true; runner: "github-actions" | "ci-gate"; requiredContext: string };
 export type Gates = {
-	commitChecks: boolean; pathCheck: boolean; prove: boolean; structureReview: boolean; audit: boolean;
+	commitChecks: boolean; pathCheck: boolean; localReview: boolean; audit: boolean;
 	/** Code-check rule id to on/off; a missing rule is on. */
 	rules: Record<string, boolean>;
 };
 /** An override for one "<judgment>/<question>"; a question with no override follows its global mode. */
 export type JudgmentOverride = { enabled: false } | { enabled: true; mode: "enforced" | "shadow" };
-export type MergePolicy = { base: string; headPrefix: string; method: "rebase" | "merge"; proof: boolean };
+export type MergePolicy = { base: string; headPrefix: string; method: "rebase" | "merge" };
 export type AfterMerge = { argv: Argv; paths?: string[] };
-export type Commands = { commit: Argv; ci?: Argv; audit?: Argv; format?: Argv };
+export type Commands = { commit: Argv; ci?: Argv; audit?: Argv };
 export type ConfigException = { rule: string; path: string; check?: string; reason: string; approvedBy: string; approvedAt: string };
 export type Approval = {
-	kind: "budget" | "ratchet" | "skip" | "exemption"; target: string; reason: string; approvedBy: string; approvedAt: string;
+	kind: "budget" | "skip" | "exemption"; target: string; reason: string; approvedBy: string; approvedAt: string;
 };
 export type AgentRailsConfig = {
 	schemaVersion: 1;

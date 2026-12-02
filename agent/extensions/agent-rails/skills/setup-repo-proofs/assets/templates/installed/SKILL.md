@@ -1,6 +1,6 @@
 ---
 name: "{{skill_name}}"
-description: "Use when adding, moving, renaming or restructuring code, folders or modules in {{repo_name}}."
+description: "Use when adding, moving, renaming or restructuring code, folders or modules in {{repo_name}}"
 ---
 
 # Task

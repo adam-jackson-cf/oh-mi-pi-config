@@ -7,15 +7,11 @@ from pathlib import Path, PurePosixPath
 from guardrails.host.process import run_bytes
 
 GLOB_CHARACTERS = frozenset("*?[")
-# Rails state inside a checkout: the repo config and setup-repo-proofs run state. Like
-# .git, these folders are never repository content, so no scan reports them.
-RAILS_STATE_DIRS = (".agentrails", ".proofs")
 
 
 def is_rails_state(path: str) -> bool:
-    """The path is a rails state folder or inside one (.agentrails/, .proofs/)."""
-    top = PurePosixPath(path).parts[:1]
-    return bool(top) and top[0] in RAILS_STATE_DIRS
+    """The path is the repository's rails config folder or inside it."""
+    return PurePosixPath(path).parts[:1] == (".agentrails",)
 
 
 class InventoryError(Exception):

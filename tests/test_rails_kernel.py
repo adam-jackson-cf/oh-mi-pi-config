@@ -1,4 +1,4 @@
-"""Consumer boundaries for frozen proofs (red at base, green at head), isolated executions and the prove() result."""
+"""Consumer boundaries for the rails judgment registry, dependency audit and structure review."""
 
 import asyncio
 import copy
@@ -14,7 +14,6 @@ import shutil
 import socket
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -88,128 +87,7 @@ def stored(
         return [dict(row) for row in store.execute(sql)]
 
 
-class SchemaTests(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.path = Path(scratch.name) / "manifest.json"
-        self.data: dict[str, Any] = {
-            "schemaVersion": 1,
-            "slug": "valid",
-            "base": "a" * 40,
-            "proofs": [
-                {
-                    "id": "P",
-                    "criterion": "works",
-                    "cmd": [sys.executable, "proof.py"],
-                    "files": ["proof.py"],
-                    "sha256": {"proof.py": "b" * 64},
-                }
-            ],
-        }
-
-    def load(self, data: dict[str, Any]) -> Any:
-        self.path.write_text(json.dumps(data))
-        return rails_kernel.load_manifest(self.path, rails_kernel._sha(self.path))
-
-    def test_manifest_invalid_shapes(self) -> None:
-        mutations = [
-            ("slug", []),
-            ("schemaVersion", True),
-            ("base", None),
-            ("setup", "shell"),
-            ("revisions", {}),
-            ("revisions", [{"id": [], "reason": "why", "oldSha256": "a" * 64}]),
-            ("proofs", None),
-            ("proofs", {}),
-        ]
-        for key, value in mutations:
-            with (
-                self.subTest(key=key, value=value),
-                pytest.raises(rails_kernel.RailsKernelError),
-            ):
-                self.load(dict(self.data, **{key: value}))
-        for key, value in (
-            ("files", [["unhashable"]]),
-            ("files", ["a", "a"]),
-            ("cmd", "shell"),
-            ("criterion", " "),
-            ("sha256", []),
-            ("sha256", {"proof.py": 3}),
-            ("parent", "HEAD"),
-        ):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0][key] = value
-            with (
-                self.subTest(key=key, value=value),
-                pytest.raises(rails_kernel.RailsKernelError),
-            ):
-                self.load(data)
-        self.path.write_text("{")
-        with pytest.raises(rails_kernel.RailsKernelError):
-            rails_kernel.load_manifest(self.path, rails_kernel._sha(self.path))
-
-    def test_zero_proofs_are_valid(self) -> None:
-        data = dict(self.data, proofs=[])
-        assert self.load(data) == data
-
-    def test_unknown_proof_fields_are_refused_by_name(self) -> None:
-        for key, value in (("kind", "defect"), ("expectRed", None), ("note", "x")):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0][key] = value
-            with (
-                self.subTest(key=key),
-                pytest.raises(
-                    rails_kernel.RailsKernelError, match=f"P: unknown proof field {key}"
-                ),
-            ):
-                self.load(data)
-
-    def test_unknown_manifest_fields_are_refused_by_name(self) -> None:
-        data = dict(self.data, unknownField=2)
-        with pytest.raises(
-            rails_kernel.RailsKernelError, match="unknown manifest field unknownField"
-        ):
-            self.load(data)
-
-    def test_noncanonical_paths_and_tmp_independence(self) -> None:
-        for name in (
-            "./proof.py",
-            "../proof.py",
-            "a//b",
-            "a/./b",
-            "a/../b",
-            "/proof.py",
-            "a/",
-            "C:proof",
-            "a\\b",
-            "a/.git/b",
-            "a\0b",
-            "",
-        ):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0].update(files=[name], sha256={name: "b" * 64})
-            with self.subTest(name=name), pytest.raises(rails_kernel.RailsKernelError):
-                self.load(data)
-        with patch.object(
-            rails_kernel.tempfile,
-            "gettempdir",
-            side_effect=AssertionError("lexical validation touched host"),
-        ):
-            assert self.load(self.data) == self.data
-
-    def test_journey_flag_must_be_boolean(self) -> None:
-        for value in (True, False):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0]["journey"] = value
-            assert self.load(data) == data
-        data = copy.deepcopy(self.data)
-        data["proofs"][0]["journey"] = "yes"
-        with pytest.raises(
-            rails_kernel.RailsKernelError, match="journey must be a boolean"
-        ):
-            self.load(data)
-
+class EvalKernelTests(unittest.TestCase):
     def test_harness_root_survives_a_later_kernel_load(self) -> None:
         loaded: dict[str, Any] = {"__name__": "kernel"}
         exec(compile(MODULE.read_text(), "<cell>", "exec"), loaded)
@@ -463,45 +341,6 @@ class DependencyAuditParsingTests(unittest.TestCase):
         assert list(rails_kernel.AUDIT_FAILURE_KINDS) == contract["failure_kinds"]
         example = re.sub(r"<[^>]+>", "x", contract["advisory_line"])
         assert len(rails_kernel.parse_dependency_audit(example)["advisories"]) == 1
-
-
-class HarnessCheckLogTests(unittest.TestCase):
-    def test_prove_checkers_log_their_results_and_a_store_error_never_blocks(
-        self,
-    ) -> None:
-        outputs = iter([
-            (True, "rename-residue: ok\n"),
-            (
-                False,
-                "src/a.py: GATE.path-check: bad name; rename it\ndecision store: locked\n",
-            ),
-            (True, "structure: ok\ndecision store: cannot open the decision store\n"),
-            (True, "responsibility-overlap: ok\n"),
-            (True, "prefix-folder: ok\n"),
-        ])
-        with patch.object(
-            rails_kernel, "run_check", side_effect=lambda *a, **k: next(outputs)
-        ) as run:
-            found, errors = rails_kernel._harness_check_findings(
-                Path("/repo"), "p" * 40, "h" * 40
-            )
-        assert found == ["src/a.py: GATE.path-check: bad name; rename it"]
-        assert errors == [
-            "path-check: decision store: locked",
-            "structure: decision store: cannot open the decision store",
-        ]
-        checkers = []
-        for call in run.call_args_list:
-            argv = call.args[0]
-            assert argv[argv.index("--log-decisions") + 1] == "prove"
-            checkers.append(argv[argv.index("--repo") - 1])
-        assert checkers == [
-            "rename-residue",
-            "path-check",
-            "structure",
-            "responsibility-overlap",
-            "prefix-folder",
-        ]
 
 
 class SeverityRubricTests(unittest.TestCase):
@@ -1375,392 +1214,69 @@ class ShippedJudgmentTests(unittest.TestCase):
         } == {measured}
 
 
-class StructureProposalTests(unittest.TestCase):
-    """structure_review()'s code-proposed pairs and files: scores, modes and decision store rows."""
-
-    def setUp(self) -> None:
-        agent = tempfile.TemporaryDirectory(prefix="omp-proposal-agent-")
-        self.addCleanup(agent.cleanup)
-        environment = patch.dict(os.environ, {"PI_CODING_AGENT_DIR": agent.name})
-        environment.start()
-        self.addCleanup(environment.stop)
-        self.store = Path(agent.name) / "agent-rails/agent-rails.db"
-        self.judgment = rails_kernel.load_judgment("structure-naming")
-        self.result: dict[str, Any] = {
-            "head": "h" * 40,
-            "pairs": {},
-            "kind_files": {},
-            "consumers": {},
-            "findings": [],
-            "errors": [],
+class StructureJudgmentTests(unittest.TestCase):
+    def test_ordered_scores_cross_the_tuned_threshold_at_equality(self) -> None:
+        agent = isolated_agent(self)
+        base_request = {
+            "id": "same_thing",
+            "language": "python",
+            "state": {"first": {"name": "get_order"}, "second": {"name": "find_order"}},
+            "proposer": 0.5,
+            "context": {
+                "trigger": "pr",
+                "repo": "owner/repo",
+                "commit": "a" * 40,
+                "pr": 17,
+                "item_kind": "pair",
+                "item": "get_order ~ find_order",
+            },
         }
-        self.asked: list[Any] = []
-
-    def batches(self, answer: Any) -> Any:
-        from types import SimpleNamespace
-
-        asked = self.asked
-
-        def judge_batch(states: Any, questions: Any, **kwargs: Any) -> Any:
-            asked.append((states, questions))
-
-            class Batch:
-                async def drain_iter(self) -> Any:
-                    for key in states:
-                        value = answer(key, questions)
-                        yield (
-                            key,
-                            SimpleNamespace(
-                                ok=value is not None, error="offline", answers=value
-                            ),
-                        )
-
-                def close(self) -> None:
-                    asked.append("closed")
-
-            return Batch()
-
-        return patch.object(rails_kernel, "judge_batch", judge_batch, create=True)
-
-    def review(self) -> Any:
-        return rails_kernel.StructureReview(self.judgment, self.result, "owner/repo")
-
-    def rows(self) -> list[dict[str, Any]]:
-        import sqlite3
-
-        with closing(sqlite3.connect(self.store)) as connection:
-            connection.row_factory = sqlite3.Row
-            return [
-                dict(row)
-                for row in connection.execute(
-                    "SELECT * FROM decisions WHERE source = 'jev' ORDER BY item"
-                )
-            ]
-
-    def pair(self, ab: float | None, ba: float | None) -> None:
-        values = {"x##ab": ab, "x##ba": ba}
-
-        def answer(key: str, questions: Any) -> Any:
-            value = values[key.replace("a.py::x<>b.py::y", "x")]
-            return None if value is None else {"same_thing": {"bool": value}}
-
-        pairs = [
-            {
-                "id": "a.py::x<>b.py::y",
-                "language": "python",
-                "proposer_score": 0.6,
-                "state": {"first": {"name": "x"}, "second": {"name": "y"}},
-            }
-        ]
-        with self.batches(answer):
-            asyncio.run(self.review().judge_pairs(pairs))
-
-    def test_an_off_question_is_never_asked_and_logs_nothing(self) -> None:
-        self.judgment = rails_kernel.effective_judgment(
-            self.judgment,
-            {"judgments": {"structure-naming/consumer_placement": {"enabled": False}}},
-        )
-        review = self.review()
-        assert not review.asks(rails_kernel.CONSUMER_QUESTION)
-        assert review.asks(rails_kernel.PAIR_QUESTION)
-        candidates = [
-            {
-                "path": "src/orders/dash.py",
-                "language": "python",
-                "state": {"file": {}, "package": {}},
-            }
-        ]
-        with self.batches(lambda key, questions: None):
-            asyncio.run(review.judge_consumers(candidates))
-        assert self.asked == []
-        assert self.rows() == []
-        assert self.result["consumers"] == {}
-
-    def test_a_pair_is_asked_in_both_orders_and_logged_with_its_combined_score(
-        self,
-    ) -> None:
-        self.pair(0.4, 0.2)
-        states, questions = self.asked[0]
-        assert states["a.py::x<>b.py::y##ba"] == {
-            "first": {"name": "y"},
-            "second": {"name": "x"},
-        }
-        assert list(questions) == [rails_kernel.PAIR_QUESTION]
-        assert self.result["findings"] == [
-            {
-                "item": "a.py::x<>b.py::y",
-                "question": rails_kernel.PAIR_QUESTION,
-                "language": "python",
-                "mode": "enforced",
-                "score": 0.18,
-                "threshold": 0.1704,
-            }
-        ]
-        (row,) = self.rows()
-        assert (row["outcome"], row["item_kind"], row["trigger"]) == (
-            "flag",
-            "pair",
-            "pr",
-        )
-        assert (row["proposer_score"], row["combined_score"]) == (0.6, 0.18)
-        assert row["probability"] == pytest.approx(0.3)
-
-    def test_a_pair_answered_in_one_order_only_is_logged_as_an_error_not_an_outcome(
-        self,
-    ) -> None:
-        self.pair(0.9, None)
-        assert self.result["findings"] == []
-        assert self.result["errors"] == ["a.py::x<>b.py::y: judgment: offline"]
-        (row,) = self.rows()
-        assert (row["status"], row["error"], row["outcome"]) == (
-            "error",
-            "offline",
-            None,
-        )
-
-    def consumer(self, o1: float | None, o2: float | None) -> None:
-        def answer(key: str, questions: Any) -> Any:
-            value = o1 if key.endswith("##o1") else o2
-            if value is None:
-                return None
-            options = list(questions["kind"]["criteria"])
-            rest = (1 - value) / (len(options) - 1)
-            return {
-                "kind": {
-                    "probabilities": {
-                        option: value if option == "finished_tool" else rest
-                        for option in options
+        for other, expected in [(0.481596, "no"), (0.4816, "yes")]:
+            with self.subTest(other=other):
+                responses = [
+                    {
+                        "model": CONFIGURED_JUDGE,
+                        "answers": {
+                            "same_thing": {"type": "bool", "bool": probability}
+                        },
                     }
-                }
-            }
-
-        candidates = [
-            {
-                "path": "pkg/dash.py",
-                "language": "python",
-                "state": {"file": {}, "package": {}},
-            }
-        ]
-        with self.batches(answer):
-            asyncio.run(self.review().judge_consumers(candidates))
-
-    def test_a_file_is_asked_in_both_option_orders_and_scored_on_the_mean(self) -> None:
-        self.consumer(0.9, 0.7)
-        first, second = self.asked[0], self.asked[2]
-        criteria = list(
-            self.judgment.questions[rails_kernel.CONSUMER_QUESTION]["criteria"]
-        )
-        assert list(first[1]["kind"]["criteria"]) == criteria
-        assert list(second[1]["kind"]["criteria"]) == list(reversed(criteria))
-        assert first[0]["pkg/dash.py##o1"] == {"file": {}, "package": {}}
-        assert second[0]["pkg/dash.py##o2"] == {
-            "file": {},
-            "package": {},
-            "option_order": "reversed",
-        }
-        assert self.result["findings"][0]["score"] == 0.8
-        assert self.result["findings"][0]["mode"] == "shadow"
-        (row,) = self.rows()
-        assert (row["outcome"], row["item"]) == ("flag", "pkg/dash.py")
-
-    def test_a_file_below_the_threshold_or_judged_once_is_no_finding(self) -> None:
-        self.consumer(0.9, 0.6)
-        assert self.result["findings"] == []
-        assert self.result["consumers"]["pkg/dash.py"]["outcome"] == "no"
-        self.consumer(0.95, None)
-        assert self.result["errors"] == ["pkg/dash.py: judgment: offline"]
-
-    def test_a_kind_folder_file_is_a_shadow_finding_that_never_halts(self) -> None:
-        def answer(key: str, questions: Any) -> Any:
-            return {"own_capability": {"bool": 0.85}}
-
-        candidates = [
-            {
-                "path": "app/models/invoice.py",
-                "language": "python",
-                "state": {"file": {}, "folder": "app/models", "importers": []},
-            }
-        ]
-        with self.batches(answer):
-            asyncio.run(self.review().judge_kind_files(candidates))
-        assert list(self.asked[0][1]) == ["own_capability"]
-        (finding,) = self.result["findings"]
-        assert (finding["question"], finding["mode"]) == (
-            rails_kernel.KIND_QUESTION,
-            "shadow",
-        )
-        rails_kernel._finish_structure(Path("."), "h" * 40, None, self.result)
-        assert not self.result["halt"]
-        (row,) = self.rows()
-        assert (row["mode"], row["outcome"]) == ("shadow", "flag")
-
-    def proposals(self, output: str, ok: bool = True) -> tuple[Any, list[Any]]:
-        commands: list[Any] = []
-
-        def run_check(cmd: Any, *args: Any, **kwargs: Any) -> tuple[bool, str]:
-            commands.append(cmd)
-            return ok, output
-
-        return patch.multiple(rails_kernel, run_check=run_check), commands
-
-    def test_a_proposer_passes_the_repo_only_and_returns_its_json(self) -> None:
-        found = {
-            "pairs": [
-                {
-                    "id": "p",
-                    "language": "python",
-                    "proposer_score": 0.5,
-                    "state": {"first": {}, "second": {}},
-                }
-            ]
-        }
-        patched, commands = self.proposals(json.dumps(found))
-        with patched:
-            assert (
-                rails_kernel._name_pairs(Path("."), "b" * 40, "h" * 40, ("python",))
-                == found["pairs"]
-            )
-        (command,) = commands
-        assert command[command.index("name-pairs") + 1 : command.index("--base")] == [
-            "--repo",
-            ".",
-        ]
-        assert command[-2:] == ["--languages", "python"]
-        patched, _ = self.proposals(json.dumps(found))
-        with (
-            patched,
-            pytest.raises(rails_kernel.RailsKernelError, match="languages asked for"),
-        ):
-            rails_kernel._name_pairs(Path("."), "b" * 40, "h" * 40, ("go",))
-
-    def test_an_index_proposer_runs_in_the_engine_environment_outside_the_extension(
-        self,
-    ) -> None:
-        found = {
-            "candidates": [
-                {
-                    "path": "a.py",
-                    "language": "python",
-                    "state": {"file": {}, "folders": {}},
-                }
-            ]
-        }
-        patched, commands = self.proposals(json.dumps(found))
-        with patched:
-            assert (
-                rails_kernel._home_candidates(
-                    Path("."), "b" * 40, "h" * 40, ("python",)
+                    for probability in (0.2, other)
+                ]
+                verdict = rails_kernel.record_structure(
+                    {**base_request, "responses": responses}, None
                 )
-                == found["candidates"]
-            )
-        (command,) = commands
-        root = rails_kernel._harness_root()
-        environment = root / rails_kernel.ENGINE_ENVIRONMENT
-        assert command[:2] == ["env", f"UV_PROJECT_ENVIRONMENT={environment}"]
-        assert not environment.is_relative_to(root / "agent/extensions/agent-rails")
-        project = command.index("--project")
-        assert command[project + 1 : project + 4] == [
-            str(root / rails_kernel.ENGINE_PATH),
-            "--extra",
-            "index",
+                assert verdict["outcome"] == expected
+        rows = stored(agent)
+        assert [
+            (row["probability"], row["combined_score"], row["outcome"]) for row in rows
+        ] == [
+            (pytest.approx(0.340798), 0.170399, "pass"),
+            (pytest.approx(0.3408), 0.1704, "flag"),
+        ]
+        assert [(row["trigger"], row["pr"], row["commit_sha"]) for row in rows] == [
+            ("pr", 17, "a" * 40),
+            ("pr", 17, "a" * 40),
         ]
 
-    def test_a_failed_proposer_is_a_kernel_error(self) -> None:
-        patched, _ = self.proposals("boom", ok=False)
-        with (
-            patched,
-            pytest.raises(
-                rails_kernel.RailsKernelError, match="kind-candidates failed: boom"
-            ),
-        ):
-            rails_kernel._kind_candidates(Path("."), "b" * 40, "h" * 40, ("python",))
-
-    def test_a_proposal_of_the_wrong_shape_is_a_kernel_error(self) -> None:
-        readers = {
-            "name-pairs": (rails_kernel._name_pairs, "pairs"),
-            "consumer-candidates": (rails_kernel._consumer_candidates, "candidates"),
-            "kind-candidates": (rails_kernel._kind_candidates, "candidates"),
+    def test_unanswered_order_records_error_without_a_verdict(self) -> None:
+        agent = isolated_agent(self)
+        request = {
+            "id": "same_thing",
+            "language": "python",
+            "state": {"first": {"name": "get_order"}, "second": {"name": "find_order"}},
+            "context": {"trigger": "pr", "repo": "owner/repo", "commit": "a" * 40},
+            "responses": [
+                {
+                    "model": CONFIGURED_JUDGE,
+                    "answers": {"same_thing": {"type": "bool", "bool": 1}},
+                }
+            ],
         }
-        shapes = [
-            None,
-            [1],
-            [{"path": "a.py", "id": "a", "proposer_score": 2, "state": {}}],
+        with pytest.raises(rails_kernel.RailsKernelError, match="every order"):
+            rails_kernel.record_structure(request, None)
+        assert [(row["status"], row["outcome"]) for row in stored(agent)] == [
+            ("error", None)
         ]
-        for subcommand, (reader, key) in readers.items():
-            for shape in shapes:
-                with self.subTest(subcommand=subcommand, shape=shape):
-                    patched, _ = self.proposals(json.dumps({key: shape}))
-                    with (
-                        patched,
-                        pytest.raises(
-                            rails_kernel.RailsKernelError,
-                            match=f"{subcommand} must emit",
-                        ),
-                    ):
-                        reader(Path("."), "b" * 40, "h" * 40, ("python",))
-
-    def test_each_language_runs_at_its_own_mode_cutoff_and_wording(self) -> None:
-        def answer(key: str, questions: Any) -> Any:
-            ident = next(iter(questions))
-            return {ident: {"bool": 0.45}}
-
-        pairs = [
-            {
-                "id": f"a.{suffix}::x<>b.{suffix}::y",
-                "language": language,
-                "proposer_score": 0.4,
-                "state": {"first": {"name": "x"}, "second": {"name": "y"}},
-            }
-            for language, suffix in (("python", "py"), ("typescript", "ts"))
-        ]
-        kinds = [
-            {
-                "path": "internal/models/invoice.go",
-                "language": "go",
-                "state": {"file": {}, "folder": "internal/models", "importers": []},
-            }
-        ]
-        with self.batches(answer):
-            asyncio.run(self.review().judge_pairs(pairs))
-            asyncio.run(self.review().judge_kind_files(kinds))
-        findings = {
-            (item["language"], item["question"]): (item["mode"], item["threshold"])
-            for item in self.result["findings"]
-        }
-        assert findings == {
-            ("python", rails_kernel.PAIR_QUESTION): ("enforced", 0.1704),
-            ("typescript", rails_kernel.PAIR_QUESTION): ("enforced", 0.0732),
-            ("go", rails_kernel.KIND_QUESTION): ("shadow", 0.4),
-        }
-        python_pairs, typescript_pairs = (
-            asked[1][rails_kernel.PAIR_QUESTION]
-            for asked in self.asked
-            if asked != "closed" and rails_kernel.PAIR_QUESTION in asked[1]
-        )
-        assert python_pairs == self.judgment.question(
-            rails_kernel.PAIR_QUESTION, "python"
-        )
-        assert typescript_pairs == self.judgment.questions[rails_kernel.PAIR_QUESTION]
-        assert python_pairs != typescript_pairs
-        go_question = self.asked[-2][1]["own_capability"]
-        assert go_question == self.judgment.question(rails_kernel.KIND_QUESTION, "go")
-        assert "In Go a folder is one package" in go_question["instructions"]
-        assert {(row["language"], row["mode"]) for row in self.rows()} == {
-            ("python", "enforced"),
-            ("typescript", "enforced"),
-            ("go", "shadow"),
-        }
-
-    def test_a_choice_decision_names_one_of_its_options(self) -> None:
-        question = self.judgment.questions[rails_kernel.CONSUMER_QUESTION]
-        decision = self.judgment.decision(rails_kernel.CONSUMER_QUESTION, "python")
-        rails_kernel._check_decision("j", "q", question, decision)
-        with pytest.raises(
-            rails_kernel.RailsKernelError, match="option of the question"
-        ):
-            rails_kernel._check_decision(
-                "j", "q", question, {**decision, "option": "dashboard"}
-            )
 
 
 def write_language_judgment(root: Path, model: str = "typesafe/jev-1.14.0") -> Path:
@@ -2249,16 +1765,3 @@ class TriageTests(unittest.TestCase):
                 {"PyYAML": RuntimeError("judge offline"), "black": answers()},
                 {key: evidence() for key in self.keys},
             )
-
-
-class FeatureMapPathTests(unittest.TestCase):
-    def test_a_path_naming_only_the_root_is_no_feature_map(self) -> None:
-        for value, expected in (("/", None), ("///", None), ("docs/map/", "docs/map")):
-            with self.subTest(value=value):
-                surface = {"feature_map_path": value}
-                config = {"tests": {"verification_surface": surface}}
-                assert rails_kernel._feature_map_path(config) == expected
-
-
-if __name__ == "__main__":
-    unittest.main()

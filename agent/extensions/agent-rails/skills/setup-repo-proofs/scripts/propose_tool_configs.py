@@ -18,10 +18,9 @@ Ruff known-first-party is never proposed: packages directly under . or src are f
 Rendered YAML uses plain scalars where YAML reads them as the same string, double quotes elsewhere and 2-space indents.
 Coverage floors: Python gets `.coveragerc` with `[report] fail_under` set to TEST.coverage-floor's minimum from
 guardrail-rules.json only when no coverage.py config (.coveragerc, setup.cfg, tox.ini or pyproject.toml) holds coverage
-settings. A kept config is reported with a gap when its fail_under is missing or below the minimum. TypeScript and
-JavaScript (tracked package.json), Go (go.mod) and shell (tracked .sh, .bash, .bats) configs are never written: their
-floor settings are read, kept when they meet the minimum, and otherwise reported as unproposed entries naming the
-setting to add.
+settings. A kept config is reported with a gap when its fail_under is missing or below the minimum. TypeScript,
+JavaScript and Go floor settings are read and reported as kept or unproposed without writing coverage configs.
+Shell threshold wiring is reported for manual review.
 Writes proposals only under --out outside
 the target checkout; self-test creates and removes temporary fixture repos.
 Prints a JSON report to stdout, or 'self-test ok'. No network access is used.
@@ -790,15 +789,6 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
             files[path] = content
             report["proposed"].append({"tool": tool, "path": path})
 
-    def proofs_check(gap: str) -> None:
-        floor = dig(tomllib.loads(read_text(repo / "proofs.toml")), "coverage", "floor") if "proofs.toml" in kept_paths else None
-        if floor is None:
-            missing("coverage", gap)
-        elif meets(floor, minimum):
-            report["kept"].append({"tool": "coverage", "path": "proofs.toml [coverage] floor"})
-        else:
-            missing("coverage", f"proofs.toml [coverage] floor = {floor}; TEST.coverage-floor wants >= {minimum}")
-
     python = "pyproject.toml" in kept_paths or names or any(path.endswith(".py") for path in paths)
     if python:
         propose("ruff", "ruff.toml", lambda: (
@@ -881,7 +871,7 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
         propose("golangci-lint", ".golangci.yml", go_config)
         threshold = next((name for name in (".testcoverage.yml", ".testcoverage.yaml") if name in kept_paths), None)
         if threshold is None:
-            proofs_check(f"Go has no coverage floor; add threshold.total: {minimum} to .testcoverage.yml or [coverage] floor = {minimum} to proofs.toml")
+            missing("coverage", f"Go has no coverage floor; add threshold.total: {minimum} to .testcoverage.yml")
         else:
             total = re.search(r"^[ \t]*total:[ \t]*(\d+(?:\.\d+)?)[ \t]*(?:#.*)?$", read_text(repo / threshold), re.MULTILINE)
             if total is None:
@@ -906,7 +896,8 @@ def plan(repo: Path, data: dict[str, Any], tiers: list[str], package: str | None
                 if any(editor_values(text, f"script{suffix}").get(key) != setting_text(value)
                        for suffix in shell_suffixes):
                     missing("shfmt", f".editorconfig lacks SHFMT.{key}: {setting_text(value)}")
-        proofs_check(f"shell scripts have no coverage floor; add [coverage] floor = {minimum} to proofs.toml; kcov and bashcov have no floor setting")
+        missing("coverage", "Shell coverage floor requires review; confirm a native threshold or enforce "
+                f"{minimum}% on the coverage report with a pinned threshold tool")
     return files, report
 
 
@@ -1168,9 +1159,9 @@ def self_test() -> None:
         shell_floor.mkdir()
         git(shell_floor, "init", "-q")
         (shell_floor / "run.sh").write_text("#!/bin/sh\n")
-        (shell_floor / "proofs.toml").write_text(f"[coverage]\nfloor = {minimum - 5}\n")
         report = staged(shell_floor, root / "shell-floor-out", [], None)
-        assert f"proofs.toml [coverage] floor = {minimum - 5}; TEST.coverage-floor wants >= {minimum}" in [item["reason"] for item in report["unproposed"]], report
+        assert any(item["tool"] == "coverage" and f"{minimum}%" in item["reason"]
+                   for item in report["unproposed"]), report
         plain = root / "plain"
         plain.mkdir()
         git(plain, "init", "-q")

@@ -11,11 +11,10 @@ installation guide or an exhaustive reference.
 agent-rails design rules; `agent/AGENTS.md` holds the global behaviour rules, `agent/RULES.md` the
 session rules, and the response-shaping extension listed in `agent/config.yml`
 (`~/.agents/response-shaping`, from the skills-directory repo) the completion-message rules. The
-agent-rails package owns its judged rules (`agent/extensions/agent-rails/rules/`), two references
-([structure and naming](agent/extensions/agent-rails/references/structure-and-naming.md) and
-[proofs](agent/extensions/agent-rails/references/proofs.md)), and bundles the skills it
-calls: `test-guidance`, `setup-repo-proofs`, `git-tool` and `jev-actions`. `git-tool` owns Git,
-PR, CI and merge authority, with its merge, CI and recovery runbook.
+agent-rails package owns its judged rules (`agent/extensions/agent-rails/rules/`), the
+[structure and naming reference](agent/extensions/agent-rails/references/structure-and-naming.md),
+and bundles `test-guidance`, `setup-repo-proofs`, `git-tool` and `jev-actions`. The `git-tool`
+runbook covers Git, PR, CI and merge authority.
 
 `agent/config.yml` routes work through named `modelRoles`, so model choice
 follows the job rather than ad hoc selectors. It also defines runtime defaults
@@ -83,21 +82,13 @@ untracked, not every repository file.
 Deleted, ignored, unchanged/restored and Git-directory paths are dropped; a failed
 `git status` query fails the check. Handoff runs no suite.
 
-In a governed repository, rails guard `gh pr merge`: CI must be green on the PR's exact
-head, and `prove()`'s result file `<git-common-dir>/omp-prove/<head>.result.json`
-must say `status: pass` for that head. Rails also require
-`<git-common-dir>/omp-structure/<head>.json` with that head, `halt: false` and no errors; structure
-findings and incomplete reviews block. Rails accept
-either file only when this omp process watched the `prove()` or `structure_review()` cell write it.
-Missing or invalid files block. The repo
-config is the policy authority: when `ci.enabled` is true,
-`ci.requiredContext` must be `SUCCESS` on the exact head as a commit status or
-check run, whoever posts it, with no failing or pending entry of that name. The config's
-`mergePolicies` (set with `/agentrails merging`; onboarding writes none) choose the merge method
-and whether proof is needed per base and head prefix;
-a policy without proof holds only for a PR with no new code: every changed path already has the
-default branch's content (a sync), or a bot authored every commit with a signature GitHub verified
-(Dependabot). Any other PR on that prefix needs proof. Rails refuse `--admin`.
+A governed merge qualifies the open PR's exact head. Active GitHub review threads and changes
+requested block it. Local GPT-6.1 Sol review runs by default through Codex CLI, then enforced
+Jev PR judgments must clear. The decision store retains local review passes and structure/naming
+results across omp restarts. Set `gates.localReview: false` to disable local review and use
+`/agentrails judgments` to manage each Jev question. When CI is enabled, the declared
+`ci.requiredContext` must be `SUCCESS` on that head. The merge method comes from `mergePolicies`
+or the default rebase policy. Rails refuse `--admin` and apply `autonomy.merge` last.
 
 Session rails:
 
@@ -119,18 +110,17 @@ Repository checks follow the test tiers. The repo config declares
 `commands.commit` (static checks, all T1 tests and T2 seams only for affected code) and
 `commands.ci` (the full T1 and T2 suite), each naming the repo's own command. In a
 governed repository, each agent commit runs harness `guardrails path-check --repo <worktree>`,
-then `commands.commit`, and then `guardrails check --repo <worktree>`, also run from this
-checkout, over every file the staged diff adds, modifies or renames, judged whole. Any finding
-blocks the commit; there are no baselines, and scope exclusions come from the config.
+then `guardrails check --repo <worktree>` over every file the staged diff adds, modifies or
+renames, judged whole. The rails then run implementation integrity. Git runs the repo hook,
+which runs `commands.commit` once. Any finding blocks the commit. Scope exclusions come from
+the config, and checks run without baselines.
 `guardrails check --all` scans the whole repository only on the owner's request.
-The CI runner named by `ci.runner` runs
-`commands.ci` for every push and merge. Optional `commands.format` is the formatter `freeze()`
-runs before hashing. Pulling existing commits into a branch (merge, rebase, cherry-pick, revert,
-pull) runs no harness check: those commits were checked when they were made, and CI checks the
-result. Rails block hook bypass flags/settings (`--no-verify`, `-n`, `core.hooksPath`) on Git
-commands. Standalone executable-shell assignment, `export`/`declare`, `unset` and `env -u` of
-hook-skip variables are blocked even without a Git action. Quoted messages are not assignments;
-inherited external shell state is not a sandbox guarantee.
+The runner named by `ci.runner` runs `commands.ci` for every push and merge. CI checks the result
+when a branch pulls in existing commits by merge, rebase, cherry-pick, revert or pull. Those
+operations run no harness check. Rails block hook bypass flags and settings (`--no-verify`,
+`-n`, `core.hooksPath`) on Git commands. They also block standalone executable-shell assignment,
+`export`/`declare`, `unset` and `env -u` of hook-skip variables. Quoted messages are not
+assignments. Inherited external shell state is outside this guarantee.
 
 This repository's hook is `.githooks/pre-commit`, which runs exactly the config's `commands.commit`
 (`bash scripts/run-ci-quality-gates.sh --tier commit`). Set up every clone with
@@ -335,7 +325,7 @@ the find canary run only on devices that run omp.
 ## CI runners
 
 The repo config's `ci` section declares what must pass, not where it runs:
-`"ci": {"enabled": true, "runner": "ci-gate", "requiredContext": "nuc-ci"}`. Rails and `prove()`
+`"ci": {"enabled": true, "runner": "ci-gate", "requiredContext": "nuc-ci"}`. Rails
 check only that the required context is green on the exact head, whoever posts
 it. The runner is a role name. Each device's untracked `~/.omp/ci-runners.json`,
 written by `scripts/device_rollout.py`, maps roles to submit, wait, status and logs
@@ -368,15 +358,18 @@ agent-rails onboarding: it declares its gate in the checked-out commit's
   "ci-gate": {
     "command": ["bash", "scripts/run-ci-quality-gates.sh"],
     "context": "nuc-ci",
-    "audit": ["bash", "scripts/audit-dependencies.sh"]
+    "audit": ["bash", "scripts/audit-dependencies.sh"],
+    "budgetSeconds": 300
   }
 }
 ```
 
 `command` is required. `context` names the commit status and defaults to `nuc-ci`. `audit` is
-optional. A missing or malformed declaration is an `error` result posted on the declared
-context, or on `nuc-ci` when none can be read. An agent-rails repository that routes CI to
-`ci-gate` keeps `ci.requiredContext` equal to that context.
+optional. The optional positive `budgetSeconds` turns a passing command into a failed gate
+when its offline wall time exceeds the budget. Missing or malformed declarations produce
+an `error` result on the declared context, or on `nuc-ci` when none can be read. An
+agent-rails repository that routes CI to `ci-gate` keeps `ci.requiredContext` equal to that
+context.
 
 Resubmitting a running SHA does not launch another job. Successful and failed
 gate results stay cached; an infrastructure `error` is retried on resubmission.
@@ -384,29 +377,43 @@ gate results stay cached; an infrastructure `error` is retried on resubmission.
 for success, 1 for gate failure/error or status-publication failure, and 2 when its
 wait expires. Publication failures preserve the gate outcome in `result.json`,
 add a `publicationError`, and print the publication error to stderr.
-The runner uses two containers on the same checkout. The first has network: it runs the
-devcontainer's `postCreateCommand`, then the declared `audit` when there is one. The second
-runs the declared `command` with `--network=none`. A failed audit is a cached `failure` and
+The runner uses two containers on the same checkout. The first has network and runs setup
+followed by the declared `audit` when present. The second runs the declared `command` with
+`--network=none`. This repository's NUC command sets `core.hooksPath` for each fresh checkout
+before the CI tier checks the hook. A failed audit is a cached `failure` and
 skips the gate command. Bootstrap or install failures before the audit are
 infrastructure `error` results, so normal resubmission recreates the checkout and retries
 them. A phase marker outside the checkout distinguishes them from a nonzero audit result.
 When the image's `USER` is a numeric non-root user, both containers map the checkout owner
 to it with `--userns=keep-id`; a named non-root user is an infrastructure `error`.
 
+The online container mounts private persistent package caches for uv, Bun, and Go under
+`${XDG_CACHE_HOME:-~/.cache}/ci-gate/`. Environment snapshots live in `envs/` under the same
+root, keyed by repository, image tag, setup command, environment paths, and all tracked
+`*.lock`, `package-lock.json`, `pnpm-lock.yaml`, and `go.sum` files. On a cache hit the
+runner copies the snapshot with `cp --reflink=auto -a` and skips `postCreateCommand`.
+The audit runs on hits and misses. With tracked lockfiles, the runner automatically caches
+newly created `.venv`, `.venv-engine`, and `node_modules` directories. Set the optional
+`envCacheDirs` array to name other checkout-relative directories or pass an empty array to
+disable snapshots. A cache copy failure
+falls back to bootstrap or continues with the checkout already bootstrapped. Include any
+required per-checkout setup outside the cached directories in the declared gate command.
+
 Logs and atomic `result.json` files remain under
 `${XDG_STATE_HOME:-~/.local/state}/ci-gate/jobs/<owner>/<repo>/<sha>/`;
-checkouts are removed after completion. Bare mirrors live under
-`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. Jobs share two global slots
-(`CI_GATE_SLOTS`), each pinned to an even share of the NUC's CPUs; gVisor reports
+checkouts are removed after completion. Results include bootstrap, audit, and offline gate
+wall times, also summarized in the final commit status. Bare mirrors live under
+`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. One slot uses all NUC CPUs by default.
+Set `CI_GATE_SLOTS` to divide the CPUs evenly among concurrent jobs. gVisor reports
 that share as the container's CPU count, so `-n auto` style parallelism fits the slot.
-A job waits up to 3,600 seconds for a slot (`CI_GATE_QUEUE_TIMEOUT`, error `queue timeout`)
-and then runs up to 1,200 seconds (`CI_GATE_TIMEOUT`, error `timeout`), so queueing never
+A job waits up to 1,800 seconds for a slot (`CI_GATE_QUEUE_TIMEOUT`, error `queue timeout`)
+and then runs up to 600 seconds (`CI_GATE_TIMEOUT`, error `timeout`), so queueing never
 eats the gate's own time. The status reads `Queued on NUC` until the job holds a slot, then
 `Running on NUC (slot n)`. The unit's systemd `RuntimeMaxSec` is their sum plus 120 seconds,
-a backstop only. The `ci-gate` role's wait timeout in `scripts/device-rollout-hosts.json`
+a backstop only. The `ci-gate` role's 2,400-second wait timeout in `scripts/device-rollout-hosts.json`
 covers both. Run other container work on the NUC (a trial gate for a new repository, a
 benchmark) through `ci_gate.py hold -- <command>`, which holds a slot and its CPUs, so it
-never competes with gates. Retained logs/results and cached images need owner-managed
+never competes with gates. Retained logs, results, images, and host caches need owner-managed
 retention; the service never globally prunes Podman resources.
 
 Infisical injects each allowlisted repository's `tokenEnv` into host-side fetches
@@ -439,11 +446,10 @@ which runsc rejects. Builds run only the
 repository's own Containerfile from the owner's allowlisted repositories;
 gate execution stays inside gVisor. Images are cached by Dockerfile-content hash.
 
-`.github/workflows/ci-quality-gates.yml` is the documented GitHub Actions fallback:
-a weekly Monday 04:23 UTC run plus manual `workflow_dispatch`, not push/PR CI and
-not a required context. The commit hook check in `run-ci-quality-gates.sh` reads
-only `.githooks/pre-commit` and `core.hooksPath`, so the workflow can change or go without
-breaking the gate.
+`.github/workflows/ci-quality-gates.yml` runs when a PR is marked ready for review,
+updated, or reopened. Jobs skip draft PRs. The workflow also supports manual dispatch
+and runs weekly on Monday at 04:23 UTC. Jobs cache uv and Bun downloads between runs.
+The required merge context remains `nuc-ci`.
 Dispatch manually from Actions → CI quality gates → Run workflow, or:
 
 ```sh
@@ -465,7 +471,7 @@ bash scripts/run-test-tier.sh t1   # or t2
 ```
 
 `scripts/run-ci-quality-gates.sh` runs `ruff check`, `ruff format --check` and `mypy` over the
-whole repository in both tiers, with `--locked` so a stale `uv.lock` fails the gate.
+whole repository in the commit tier, with `--locked` so a stale `uv.lock` fails the gate.
 
 ## Test tiers
 
@@ -479,13 +485,16 @@ whole repository in both tiers, with `--locked` so a stale `uv.lock` fails the g
 - T2 tests are the seams: Bun runs `tests/*-seams.test.ts`; pytest runs modules marked `seam`.
   The script fails when a pytest test lacks exactly one tier marker.
 
-The commit tier runs all T1, then T2 for each framework that a staged path can reach. The ci
-tier runs all T1 and T2 and fails when coverage of owned code falls below its floors:
+The commit tier runs the hook check, checks for unstaged files, runs the whole-repo static
+checks and dependency audit, runs all T1 and the T2 frameworks reached by staged paths,
+and checks paths. The CI tier checks the hook, runs all T1 and T2 with coverage, and checks
+coverage and paths. T2 runs Bun and pytest sequentially so each can use the CPU allocation without
+competing with the other framework. The CI tier prints wall times for T1, T2, coverage, paths, and
+the full run. Coverage floors are 82% line and 83% branch.
 `scripts/check_coverage.py` joins coverage.py's Python statements with Bun's TypeScript lines
 and the Node V8 lines of owned scripts that a Bun test runs under Node, such as the anti-slop
 oxlint plugin under the real linter, for the line floor and uses Python branches for the branch
-floor. The
-CI-tier container installs uv by hash and syncs the locked environment in its `postCreateCommand`.
+floor. The CI image installs uv by hash and the devcontainer setup syncs the locked environment.
 
 ## Repository map
 

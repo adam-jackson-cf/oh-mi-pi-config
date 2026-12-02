@@ -5,8 +5,9 @@ Roles map to commands in the machine config `<omp base>/ci-runners.json` (overri
 path with OMP_CI_RUNNERS), written per device by `scripts/device_rollout.py`. A null
 submit means the runner starts on push. A null wait or status uses the built-in GitHub
 poller for --context: the required context must be a `success` commit status or a
-successful check run on the exact SHA, whoever posts it. Each role's `timeout` (seconds)
-is the default wait limit; --timeout overrides it.
+successful check run on the exact SHA, whoever posts it. With --pr, github-actions
+reads the PR's check rollup and verifies its head matches the SHA. Each role's
+`timeout` (seconds) is the default wait limit; --timeout overrides it.
 
 Exit codes: 0 success, 1 failure or error, 2 configuration error, 3 pending (status),
 124 built-in wait timed out; configured commands pass their own exit code through.
@@ -95,20 +96,20 @@ def run_operation(argv: list[str]) -> int:
     return subprocess.run(argv, check=False).returncode
 
 
-def gh_json(path: str) -> Any:
-    result = subprocess.run(
-        ["gh", "api", path], capture_output=True, text=True, check=False
-    )
+def gh_json(*args: str) -> Any:
+    result = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
     if result.returncode:
         # gh output is not echoed: it can carry request details.
-        raise RuntimeError(f"gh api {path} failed with exit code {result.returncode}")
+        raise RuntimeError(
+            f"gh {' '.join(args)} failed with exit code {result.returncode}"
+        )
     return json.loads(result.stdout)
 
 
 def context_state(repo: str, sha: str, context: str) -> str:
     """Return success, failure or pending for the context on the exact SHA."""
     states = []
-    combined = gh_json(f"repos/{repo}/commits/{sha}/status")
+    combined = gh_json("api", f"repos/{repo}/commits/{sha}/status")
     for status in combined.get("statuses") or []:
         if status.get("context") == context:
             states.append(
@@ -117,7 +118,9 @@ def context_state(repo: str, sha: str, context: str) -> str:
                 )
             )
     runs = (
-        gh_json(f"repos/{repo}/commits/{sha}/check-runs?per_page=100").get("check_runs")
+        gh_json("api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100").get(
+            "check_runs"
+        )
         or []
     )
     named = [run for run in runs if run.get("name") == context]
@@ -129,11 +132,41 @@ def context_state(repo: str, sha: str, context: str) -> str:
             states.append(
                 "success" if latest.get("conclusion") == "success" else "failure"
             )
+    return rollup_state(states)
+
+
+def rollup_state(states: list[str]) -> str:
     if "failure" in states:
         return "failure"
     if "pending" in states or not states:
         return "pending"
     return "success"
+
+
+def pr_context_state(repo: str, sha: str, context: str, pr: int) -> str:
+    view = gh_json(
+        "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"
+    )
+    if view.get("headRefOid") != sha:
+        print(f"PR #{pr} head does not match expected SHA {sha}", file=sys.stderr)
+        return "failure"
+    states = []
+    for check in view.get("statusCheckRollup") or []:
+        kind = check.get("__typename")
+        if kind == "CheckRun" and check.get("name") == context:
+            if check.get("status") != "COMPLETED":
+                states.append("pending")
+            else:
+                states.append(
+                    "success" if check.get("conclusion") == "SUCCESS" else "failure"
+                )
+        if kind == "StatusContext" and check.get("context") == context:
+            states.append(
+                {"SUCCESS": "success", "PENDING": "pending", "EXPECTED": "pending"}.get(
+                    check.get("state"), "failure"
+                )
+            )
+    return rollup_state(states)
 
 
 def report(repo: str, sha: str, context: str, state: str) -> None:
@@ -143,7 +176,11 @@ def report(repo: str, sha: str, context: str, state: str) -> None:
 def poll(args: argparse.Namespace) -> int:
     deadline = time.monotonic() + args.timeout
     while True:
-        state = context_state(args.repo, args.sha, args.context)
+        state = (
+            context_state(args.repo, args.sha, args.context)
+            if args.pr is None
+            else pr_context_state(args.repo, args.sha, args.context, args.pr)
+        )
         if args.operation == "status" or state != "pending":
             report(args.repo, args.sha, args.context, state)
             return {"success": 0, "failure": 1}.get(state, 3)
@@ -170,6 +207,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         help="the gate's ci.requiredContext; required by the built-in poller",
     )
     parser.add_argument(
+        "--pr", type=int, help="PR number for github-actions wait or status"
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         help="wait limit in seconds (default: the role's configured timeout)",
@@ -185,6 +225,14 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         parser.error("sha must be 40 lowercase hex characters")
     if args.context is not None and not args.context.strip():
         parser.error("--context must be non-empty")
+    if args.pr is not None and (
+        args.pr <= 0
+        or args.role != "github-actions"
+        or args.operation not in ("wait", "status")
+    ):
+        parser.error(
+            "--pr requires a positive number and github-actions wait or status"
+        )
     if (
         args.timeout is not None
         and not args.timeout >= 0

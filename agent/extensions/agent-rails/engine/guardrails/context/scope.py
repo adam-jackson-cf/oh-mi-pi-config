@@ -26,7 +26,7 @@ class Scope:
     tree: str | None = None
 
     def __post_init__(self) -> None:
-        """Rails state (.agentrails/, .proofs/) is never scanned, like .git."""
+        """Rails state (.agentrails/) is never scanned, like .git."""
         self.paths = [path for path in self.paths if not is_rails_state(path)]
         self.inventory = [path for path in self.inventory if not is_rails_state(path)]
         if self.existing_paths is not None:

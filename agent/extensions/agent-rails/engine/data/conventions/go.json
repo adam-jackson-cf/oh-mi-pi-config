@@ -64,6 +64,10 @@
     "The tests/fixtures/support names are harness defaults, not Go requirements; Go discovers tests beside package source."
   ],
   "extensions": [".go"],
+  "grammars": {
+    ".go": "go"
+  },
+  "library_files": "**/*.go",
   "file": [],
   "directory": ["lowercase"],
   "fixed_files": ["doc.go", "main.go"],
@@ -138,7 +142,7 @@
         "exclusions": [["exclude"]]
       }
     ],
-    "floor_in_proofs": true,
+    "allow_config_floor": true,
     "pragmas": ["//\\s*coverage-ignore"],
     "reports": ["go-coverprofile"],
     "repo_checkers": {

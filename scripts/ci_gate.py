@@ -9,7 +9,7 @@ A repository in ci-gate-repos.json declares its gate in the checked-out commit's
 `command` runs offline in the second container; `context` names the commit status (default
 "nuc-ci"); the optional `audit` runs online after postCreateCommand. Nothing else is required.
 
-Jobs share CI_GATE_SLOTS slots (default 2), each pinned to an even share of the CPUs. A job waits
+Jobs share CI_GATE_SLOTS slots (default 1), each pinned to an even share of the CPUs. A job waits
 at most CI_GATE_QUEUE_TIMEOUT seconds for a slot, then runs for at most CI_GATE_TIMEOUT seconds.
 `ci_gate.py hold -- <command>` runs other container work (a trial gate, a benchmark) in a slot.
 """
@@ -19,11 +19,13 @@ import base64
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -32,13 +34,31 @@ import urllib.request
 from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
 from typing import IO, Any, NoReturn, TextIO
 
 SELF = Path(__file__).resolve()
+DEFAULT_SLOTS = 1
+PACKAGE_CACHES = {
+    "uv": "UV_CACHE_DIR",
+    "bun": "BUN_INSTALL_CACHE_DIR",
+    "go-mod": "GOMODCACHE",
+    "go-build": "GOCACHE",
+}
+DEPENDENCY_INPUTS = (
+    "*.lock",
+    ":(glob)**/pyproject.toml",
+    ":(glob)**/package.json",
+    ":(glob)**/go.mod",
+    ":(glob)**/bunfig.toml",
+    ":(glob)**/.python-version",
+    ":(glob)**/package-lock.json",
+    ":(glob)**/pnpm-lock.yaml",
+    ":(glob)**/go.sum",
+)
 
 
 def executable(name: str) -> str:
@@ -46,9 +66,10 @@ def executable(name: str) -> str:
 
 
 def root(kind: str) -> Path:
-    default = "~/.local/state" if kind == "STATE" else "~/.local/share"
+    default = {"STATE": "~/.local/state", "DATA": "~/.local/share", "CACHE": "~/.cache"}
     return (
-        Path(os.environ.get("XDG_" + kind + "_HOME", default)).expanduser() / "ci-gate"
+        Path(os.environ.get("XDG_" + kind + "_HOME") or default[kind]).expanduser()
+        / "ci-gate"
     )
 
 
@@ -102,6 +123,8 @@ class GateSpec:
     command: list[str]
     context: str
     audit: list[str] | None
+    budget_seconds: int | float | None
+    env_cache_dirs: list[str] | None
 
 
 def argv_field(section: dict[str, Any], key: str) -> list[str] | None:
@@ -144,7 +167,40 @@ def gate_spec(config: object) -> GateSpec:
         raise RuntimeError(
             f"customizations.ci-gate.command is missing in {DEVCONTAINER}"
         )
-    return GateSpec(command, context, argv_field(section, "audit"))
+    budget = section.get("budgetSeconds")
+    if budget is not None and (
+        type(budget) not in (int, float)
+        or budget <= 0
+        or isinstance(budget, float)
+        and not math.isfinite(budget)
+    ):
+        raise RuntimeError(
+            "customizations.ci-gate.budgetSeconds must be a positive number"
+        )
+    env_dirs = section.get("envCacheDirs")
+    if env_dirs is not None:
+        if not isinstance(env_dirs, list) or not all(
+            isinstance(relative, str) and relative for relative in env_dirs
+        ):
+            raise RuntimeError(
+                "customizations.ci-gate.envCacheDirs must be a list of directory paths"
+            )
+        paths = [Path(relative) for relative in env_dirs]
+        if any(
+            path.is_absolute()
+            or not path.parts
+            or any(part in {"..", ".git"} or "\x00" in part for part in path.parts)
+            or any(
+                other.is_relative_to(path)
+                for other in paths[:index] + paths[index + 1 :]
+            )
+            for index, path in enumerate(paths)
+        ):
+            raise RuntimeError(
+                "customizations.ci-gate.envCacheDirs must be disjoint checkout-relative directories"
+            )
+        env_dirs = [path.as_posix() for path in paths]
+    return GateSpec(command, context, argv_field(section, "audit"), budget, env_dirs)
 
 
 def declared_context(src: Path) -> str:
@@ -173,12 +229,12 @@ def seconds(name: str, default: int) -> int:
 
 def run_timeout() -> int:
     """CI_GATE_TIMEOUT: the gate's own limit, counted from when it takes a slot."""
-    return seconds("CI_GATE_TIMEOUT", 1200)
+    return seconds("CI_GATE_TIMEOUT", 600)
 
 
 def queue_timeout() -> int:
     """CI_GATE_QUEUE_TIMEOUT: how long a job may wait for a free slot."""
-    return seconds("CI_GATE_QUEUE_TIMEOUT", 3600)
+    return seconds("CI_GATE_QUEUE_TIMEOUT", 1800)
 
 
 def slot_cpus(cpus: set[int], index: int, count: int) -> set[int]:
@@ -191,7 +247,7 @@ def slot_cpus(cpus: set[int], index: int, count: int) -> set[int]:
 @contextmanager
 def slot() -> Generator[int, None, None]:
     """Hold one of CI_GATE_SLOTS slot locks, waiting at most CI_GATE_QUEUE_TIMEOUT; yields its index."""
-    count = seconds("CI_GATE_SLOTS", 2)
+    count = seconds("CI_GATE_SLOTS", DEFAULT_SLOTS)
     deadline = time.monotonic() + queue_timeout()
     streams: list[TextIO] = []
     try:
@@ -225,7 +281,9 @@ def slot_resources(index: int) -> Generator[None, None, None]:
         yield
         return
     previous = os.sched_getaffinity(0)
-    os.sched_setaffinity(0, slot_cpus(previous, index, seconds("CI_GATE_SLOTS", 2)))
+    os.sched_setaffinity(
+        0, slot_cpus(previous, index, seconds("CI_GATE_SLOTS", DEFAULT_SLOTS))
+    )
     try:
         yield
     finally:
@@ -367,10 +425,16 @@ def status_description(result: dict[str, Any]) -> str:
     reason = result.get("error") or (
         "passed" if result["state"] == "success" else f"exit {result['exitCode']}"
     )
-    return (
-        f"{result['state']}: {reason} (run {result['durationSeconds']:.0f}s, "
-        f"queued {result['queuedSeconds']:.0f}s)"
-    )
+    timings = result.get("timings")
+    phases = ""
+    if timings:
+        phases = f" [boot {timings['bootstrapSeconds']:.0f}s, audit {timings['auditSeconds']:.0f}s, gate {timings['gateSeconds']:.0f}s]"
+    prefix = f"{result['state']}: "
+    suffix = f" (run {result['durationSeconds']:.0f}s{phases}, queued {result['queuedSeconds']:.0f}s)"
+    limit = 140 - len(prefix) - len(suffix)
+    if len(reason) > limit:
+        reason = reason[: limit - 1] + "…"
+    return prefix + reason + suffix
 
 
 def republish(job: Path, repo: str, result: dict[str, Any]) -> bool:
@@ -469,7 +533,7 @@ def start_unit(job: Path, repo: str, sha: str, log: TextIO, *, retry: bool) -> N
         if (
             key.startswith("CI_GATE_")
             and key not in {entry["tokenEnv"] for entry in repositories().values()}
-            or key in {"XDG_DATA_HOME", "XDG_STATE_HOME"}
+            or key in {"XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}
         ):
             command.append("--setenv=" + key + "=" + value)
     run_logged(
@@ -519,6 +583,7 @@ def submit(repo: str, sha: str) -> int:
                 "finishedAt": now(),
                 "durationSeconds": 0,
                 "queuedSeconds": 0,
+                "timings": PhaseTimings().record(),
                 "error": "submission failed",
             }
             save(job / "result.json", failed)
@@ -628,6 +693,20 @@ def container_lifetime(
 
 
 @dataclass
+class PhaseTimings:
+    bootstrap: float = 0.0
+    audit: float = 0.0
+    gate: float = 0.0
+
+    def record(self) -> dict[str, float]:
+        return {
+            "bootstrapSeconds": round(self.bootstrap, 3),
+            "auditSeconds": round(self.audit, 3),
+            "gateSeconds": round(self.gate, 3),
+        }
+
+
+@dataclass
 class Attempt:
     """One gate execution's outcome so far; the result record is built from it whatever happens."""
 
@@ -638,6 +717,7 @@ class Attempt:
     code: int = 1
     reason: str | None = None
     queued: float | None = None
+    timings: PhaseTimings = field(default_factory=PhaseTimings)
 
 
 def terminated(signum: int, frame: FrameType | None) -> NoReturn:
@@ -735,31 +815,219 @@ def bootstrap_command(post: str, audit: list[str] | None) -> str:
         "bootstrap_status=$?\n"
         'if (( bootstrap_status )); then exit "$bootstrap_status"; fi\n'
         ": > /ci-gate-state/bootstrapped"
-        + (" && exec " + shlex.join(audit) if audit is not None else "")
+        + (
+            " && : > /ci-gate-state/auditing && exec " + shlex.join(audit)
+            if audit is not None
+            else ""
+        )
     )
 
 
-def container_exit(
-    job: Path, run_argv: list[str], image: str, command: str, log: TextIO
-) -> tuple[int, bool]:
-    with tempfile.TemporaryDirectory(prefix="execute-", dir=job) as phase:
-        code = container_command(
-            [
-                *run_argv,
-                "-v",
-                phase + ":/ci-gate-state:rw",
-                "-w",
-                "/work",
+def container_exit(run_argv: list[str], image: str, command: str, log: TextIO) -> int:
+    code = container_command(
+        [*run_argv, "-w", "/work", image, "bash", "-c", command], log
+    )
+    if code in {125, 126, 127} or code < 0:
+        raise RuntimeError("Podman execution failed")
+    return code
+
+
+def online_bootstrap(
+    attempt: Attempt,
+    run_argv: list[str],
+    image: str,
+    command: str,
+    log: TextIO,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="execute-", dir=attempt.job) as phase:
+        marker = Path(phase) / "bootstrapped"
+        audit_marker = Path(phase) / "auditing"
+        start, wall_start = time.monotonic(), time.time()
+        try:
+            attempt.code = container_exit(
+                [*run_argv, "-v", phase + ":/ci-gate-state:rw"],
                 image,
-                "bash",
-                "-c",
                 command,
+                log,
+            )
+        finally:
+            elapsed = time.monotonic() - start
+            bootstrap = elapsed
+            if audit_marker.is_file():
+                bootstrap = min(
+                    elapsed, max(0.0, audit_marker.stat().st_mtime - wall_start)
+                )
+                attempt.timings.audit = elapsed - bootstrap
+            attempt.timings.bootstrap += bootstrap
+        if not marker.is_file():
+            raise RuntimeError(f"Container bootstrap failed (exit {attempt.code})")
+        if attempt.code:
+            attempt.state, attempt.reason = "failure", "dependency audit failed"
+
+
+def package_cache_flags(repo: str) -> list[str]:
+    flags = []
+    for name, variable in PACKAGE_CACHES.items():
+        host = root("CACHE") / "packages" / repo / name
+        host.mkdir(mode=0o700, parents=True, exist_ok=True)
+        host.chmod(0o700)
+        mount = "/ci-gate-cache/" + name
+        flags.extend(["-v", f"{host}:{mount}:rw", "-e", f"{variable}={mount}"])
+    return flags
+
+
+def setup_inputs(src: Path, post: str) -> dict[str, tuple[str, int, str]]:
+    """Fingerprint checkout files named directly in the setup command."""
+    lexer = shlex.shlex(post, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        raise OSError("Unable to tokenize postCreateCommand") from None
+    src = src.resolve()
+    inputs = {}
+    for token in tokens:
+        relative = Path(token)
+        if relative.is_absolute() or "\x00" in token:
+            continue
+        path = (src / relative).resolve()
+        if not path.is_relative_to(src) or ".git" in path.relative_to(src).parts:
+            continue
+        if path.is_file():
+            with path.open("rb") as stream:
+                inputs[token] = (
+                    path.relative_to(src).as_posix(),
+                    stat.S_IMODE(os.fstat(stream.fileno()).st_mode),
+                    hashlib.file_digest(stream, "sha256").hexdigest(),
+                )
+    return inputs
+
+
+def env_cache(
+    attempt: Attempt, image: str, post: str, declared: list[str] | None, log: TextIO
+) -> tuple[Path, list[str]] | None:
+    src = attempt.job / "src"
+    # The index records the path, mode and content ID of each tracked dependency input.
+    with tempfile.TemporaryFile() as output:
+        run_logged(
+            [
+                executable("git"),
+                "-C",
+                str(src),
+                "ls-files",
+                "--stage",
+                "-z",
+                "--",
+                *DEPENDENCY_INPUTS,
             ],
-            log,
+            (output, log),
+            check=True,
         )
-        if code in {125, 126, 127} or code < 0:
-            raise RuntimeError("Podman execution failed")
-        return code, (Path(phase) / "bootstrapped").is_file()
+        output.seek(0)
+        tracked = output.read()
+    if not tracked and declared is None:
+        return None
+    dirs = (
+        declared if declared is not None else [".venv", ".venv-engine", "node_modules"]
+    )
+    settings = json.dumps([image, post, dirs, setup_inputs(src, post)], sort_keys=True)
+    key = hashlib.sha256(settings.encode() + tracked).hexdigest()
+    repo_key = hashlib.sha256(attempt.metadata["repo"].encode()).hexdigest()
+    return root("CACHE") / "envs" / repo_key / key, dirs
+
+
+def prepare_env_cache(
+    attempt: Attempt, image: str, post: str, spec: GateSpec, log: TextIO
+) -> tuple[str, tuple[Path, list[str]] | None]:
+    src = attempt.job / "src"
+    try:
+        cache = (
+            env_cache(attempt, image, post, spec.env_cache_dirs, log)
+            if post and spec.env_cache_dirs != []
+            else None
+        )
+        if cache is not None:
+            snapshot, dirs = cache
+            with lock(repo_lock(attempt.metadata["repo"])):
+                if restore_env(snapshot, src, dirs, log):
+                    return "", None
+            return post, (
+                snapshot,
+                [relative for relative in dirs if not env_path(src, relative).exists()],
+            )
+    except (OSError, subprocess.SubprocessError):
+        log.write("Environment cache unavailable; running postCreateCommand.\n")
+    return post, None
+
+
+def env_path(base: Path, relative: str) -> Path:
+    path = base / relative
+    if path.resolve() != base.resolve() / relative:
+        raise OSError("Environment cache path traverses a symlink")
+    return path
+
+
+def reflink(source: Path, destination: Path, log: TextIO) -> None:
+    run_logged(
+        [executable("cp"), "--reflink=auto", "-a", "--", str(source), str(destination)],
+        log,
+        check=True,
+    )
+
+
+def restore_env(snapshot: Path, src: Path, dirs: list[str], log: TextIO) -> bool:
+    if not snapshot.is_dir():
+        return False
+    with tempfile.TemporaryDirectory(prefix="ci-gate-env-", dir=src) as temporary:
+        staged = Path(temporary)
+        targets = set()
+        for relative in dirs:
+            source = env_path(snapshot, relative)
+            if not source.is_dir():
+                continue
+            target = env_path(src, relative)
+            if target.exists():
+                raise OSError("Environment cache target is unavailable")
+            install = target
+            while not install.parent.exists():
+                install = install.parent
+            if not install.parent.is_dir():
+                raise OSError("Environment cache target is unavailable")
+            copy = staged / relative
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            reflink(source, copy, log)
+            targets.add(install)
+        installed = []
+        try:
+            for target in sorted(targets):
+                copy = staged / target.relative_to(src)
+                copy.rename(target)
+                installed.append((copy, target))
+        except OSError:
+            for copy, target in reversed(installed):
+                target.rename(copy)
+            raise
+    return bool(targets)
+
+
+def save_env(snapshot: Path, src: Path, dirs: list[str], log: TextIO) -> None:
+    if snapshot.exists():
+        return
+    sources = [(env_path(src, relative), relative) for relative in dirs]
+    populated = [(path, relative) for path, relative in sources if path.is_dir()]
+    if not populated:
+        return
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="saving-", dir=snapshot.parent
+    ) as temporary:
+        pending = Path(temporary) / "snapshot"
+        for source, relative in populated:
+            target = pending / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            reflink(source, target, log)
+        pending.rename(snapshot)
 
 
 def user_mapping(podman: str, image: str, log: TextIO) -> list[str]:
@@ -788,10 +1056,11 @@ def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None
     config = load(checkout_file(src, DEVCONTAINER))
     spec = gate_spec(config)
     post = post_create(config)
-    with lock(repo_lock(attempt.metadata["repo"])):
-        attempt.image, dockerfile = configured_image(
-            src, config, attempt.metadata["repo"]
-        )
+    repo = attempt.metadata["repo"]
+    repo_mutex = repo_lock(repo)
+    start = time.monotonic()
+    with lock(repo_mutex):
+        attempt.image, dockerfile = configured_image(src, config, repo)
         image = prepare_image(podman, attempt.image, dockerfile, log)
     run_argv = [
         podman,
@@ -804,22 +1073,41 @@ def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None
         "-v",
         str(src) + ":/work:rw",
     ]
-    attempt.code, bootstrapped = container_exit(
-        attempt.job, run_argv, image, bootstrap_command(post, spec.audit), log
+    post, pending_cache = prepare_env_cache(attempt, image, post, spec, log)
+    online_argv = [*run_argv, *package_cache_flags(repo)]
+    attempt.timings.bootstrap = time.monotonic() - start
+    online_bootstrap(
+        attempt, online_argv, image, bootstrap_command(post, spec.audit), log
     )
-    if not bootstrapped:
-        raise RuntimeError(f"Container bootstrap failed (exit {attempt.code})")
     if attempt.code:
-        attempt.state, attempt.reason = "failure", "dependency audit failed"
         return
-    attempt.code, _ = container_exit(
-        attempt.job,
-        [*run_argv, *offline_flags(runtime_flags())],
-        image,
-        "exec " + shlex.join(spec.command),
-        log,
-    )
+    if pending_cache is not None:
+        start = time.monotonic()
+        try:
+            with lock(repo_mutex):
+                save_env(pending_cache[0], src, pending_cache[1], log)
+        except (OSError, subprocess.SubprocessError):
+            log.write(
+                "Environment cache save failed; continuing with the bootstrapped checkout.\n"
+            )
+        finally:
+            attempt.timings.bootstrap += time.monotonic() - start
+    start = time.monotonic()
+    try:
+        attempt.code = container_exit(
+            [*run_argv, *offline_flags(runtime_flags())],
+            image,
+            "exec " + shlex.join(spec.command),
+            log,
+        )
+    finally:
+        attempt.timings.gate = time.monotonic() - start
     attempt.state = "success" if attempt.code == 0 else "failure"
+    budget = spec.budget_seconds
+    elapsed = attempt.timings.gate
+    if attempt.code == 0 and budget is not None and elapsed > budget:
+        attempt.state = "failure"
+        attempt.reason = f"CI budget exceeded ({elapsed:.1f}s > {budget:g}s)"
 
 
 def running(job: Path, index: int, log: TextIO) -> None:
@@ -910,6 +1198,7 @@ def execute(job: Path, metadata: dict[str, Any]) -> int:
             "finishedAt": now(),
             "durationSeconds": round(total - queued, 3),
             "queuedSeconds": round(queued, 3),
+            "timings": attempt.timings.record(),
         }
         if attempt.reason:
             result["error"] = attempt.reason

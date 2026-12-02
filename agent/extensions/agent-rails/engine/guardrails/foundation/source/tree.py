@@ -11,13 +11,6 @@ if TYPE_CHECKING:
     from ast_grep_py import Config as Config, SgNode as SgNode
 
 DATA_FOLDER = Path(__file__).resolve().parents[3] / "data"
-GRAMMARS = {
-    ".tsx": "tsx",
-    ".jsx": "tsx",
-    ".js": "javascript",
-    ".mjs": "javascript",
-    ".cjs": "javascript",
-}
 EMPTY_TOKENS = frozenset({"raw_string_literal_content"})
 BYTE_ORDER_MARK = "\N{BYTE ORDER MARK}"
 KEYWORD_ARGUMENTS = frozenset({"keyword_argument"})
@@ -107,7 +100,10 @@ def source_language(path: str) -> str:
 
 
 def grammar(path: str) -> str:
-    return GRAMMARS.get(PurePosixPath(path).suffix, source_language(path))
+    found: str = language_pack(source_language(path))["grammars"][
+        PurePosixPath(path).suffix
+    ]
+    return found
 
 
 def decode(path: str, data: bytes) -> str:

@@ -25,9 +25,9 @@ Recommended: {{recommended_option}}, because {{recommendation_reason}}.
 
 {{optional_rows}}
 
-## Tier budgets and deferrals
+## Local T1 and clean-room CI budgets and deferrals
 
-| Tier | Budget | Source | Existing deferrals (path, reason) |
+| Run | Wall-clock budget | Source and enforcement | Existing deferrals (path, reason) |
 |---|---|---|---|
 {{budget_rows}}
 

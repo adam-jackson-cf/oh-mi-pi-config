@@ -49,6 +49,12 @@
     "A tracked file without an extension is shell when its first line is a #! line naming one of shebang_interpreters, directly or through env (setup-repo-proofs references/tooling-families.md, Applying a family)."
   ],
   "extensions": [".sh", ".bash", ".zsh", ".bats"],
+  "grammars": {
+    ".sh": "bash",
+    ".bash": "bash",
+    ".zsh": "bash",
+    ".bats": "bash"
+  },
   "shebang_interpreters": ["sh", "bash", "dash", "ksh", "zsh", "bats"],
   "file": [],
   "directory": [],
@@ -108,7 +114,7 @@
       "marker_flags": ["exclude-line", "exclude-region"]
     },
     "marker_syntax": "text",
-    "floor_in_proofs": true,
+    "allow_config_floor": true,
     "pragmas": ["# :nocov:"],
     "reports": ["cobertura", "bashcov"],
     "repo_checkers": {

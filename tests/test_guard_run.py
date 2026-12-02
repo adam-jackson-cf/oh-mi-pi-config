@@ -1,4 +1,4 @@
-"""TEST.user-data-guard and TEST.fast-tier-isolation (network-none prefix) of guard-run."""
+"""TEST.user-data-guard and TEST.t1-isolation (network-none prefix) of guard-run."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ class GuardRunTests(GuardRunCase):
 
     def test_network_none_without_prefix_is_a_fast_tier_isolation_finding(self) -> None:
         findings = self.guard(["--network-none", "--", *python("pass")])
-        assert [finding.rule_id for finding in findings] == ["TEST.fast-tier-isolation"]
+        assert [finding.rule_id for finding in findings] == ["TEST.t1-isolation"]
 
 
 if __name__ == "__main__":

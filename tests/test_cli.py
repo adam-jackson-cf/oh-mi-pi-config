@@ -94,8 +94,12 @@ class RailsStateTests(unittest.TestCase):
     def test_scopes_drop_rails_state_like_git(self) -> None:
         paths = [".agentrails/config.json", ".proofs/run.md", "src/a.py", ".proofsx/b"]
         scope = Scope(paths, set(paths), paths)
-        assert scope.paths == scope.inventory == ["src/a.py", ".proofsx/b"]
-        assert scope.existing_paths == {"src/a.py", ".proofsx/b"}
+        assert (
+            scope.paths
+            == scope.inventory
+            == [".proofs/run.md", "src/a.py", ".proofsx/b"]
+        )
+        assert scope.existing_paths == {".proofs/run.md", "src/a.py", ".proofsx/b"}
 
 
 class CliCase(unittest.TestCase):

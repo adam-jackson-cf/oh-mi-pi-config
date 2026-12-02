@@ -20,16 +20,15 @@ instruction, not an absence claim, and applies instead.
 - `inputs_pattern`: how production code receives time, randomness, IDs and processes, with a real example, then
   `; tests pass <helper>` per helper; fallback, also when code reads them directly: `parameters with production defaults, such as a clock argument`.
 - `naming_example`: a repository test name that states behaviour, condition and outcome.
-- `coverage`: when `proofs.toml` claims `TEST.coverage-floor`, `CI fails below the floor of <value>% in <home>; add no exclusions
-  or pragmas`, then `, under an interim exception until <expires>` when a `TEST.coverage-floor` exception covers it; else
-  `floors in <config>: <values>`; fallback `no floor is configured; add none`.
-  `timeout_config`: `<config> sets <limit>`; fallback `none configured`.
-- `evasion_approvals`: where a check reads skip, retry or timeout approvals (`proofs.toml` `[[exception]]`, test ID as
-  `path`); fallback `a Repository decisions bullet`. `identity_artefacts`: `proofs.toml` `[identity_artefacts]` paths.
-- `local_checks`: the static checks (compile, type-check, lint, vet, format-check), all T1 and the affected T2, by
-  command. A commit hook reads `the commit hook configured in <config> (installed with <command>)`.
-- `merge_checks`: `CI runs <commands> on pull requests. `. `scheduled_checks`: one sentence per scheduled workflow,
-  `<workflow> runs <commands> on a schedule. `. Each is omitted when none exists.
+- `coverage`: native metric, enforced floor and config, including any approved interim floor and its review date.
+  Record a missing floor as a mechanism gap. `timeout_config`: the hang timeout and its owning config.
+- `evasion_approvals`: the native config that records test IDs, or a `Repository decisions` bullet.
+  `identity_artefacts`: repository-configured or documented identity-bearing paths.
+- `local_checks`: the installed commit-tier entrypoint or resolved static checks, dependency audit, full T1 and affected T2.
+  Include the strict local T1 budget from the tier map and identify the hook and installation command when present.
+- `merge_checks`: the observed ready-time CI host, trigger, command for full T1 and T2, coverage floor and audit, and
+  the measured and reported CI wall-clock budget. `scheduled_checks`: observed T3 jobs limited to post-merge,
+  schedules or release tags. When enforcement is missing or different, record the gap and describe actual commands.
 - `fix_command`: `only through <command>`; fallback `none is documented, so run checks without fixing`.
 - `boundary_launch`, `property_library`, `golden_files`: only with their runbook. The launch call T2 tests use, with its
   environment, timeout and any `[surface]` lever command and journey file pattern; the property library in use;

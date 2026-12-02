@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import re
 import sys
 import tempfile
 import unittest
@@ -23,6 +25,11 @@ from guardrails.foundation.inventory import name_matches
 pytestmark = pytest.mark.fast
 
 ROOT = Path(__file__).resolve().parents[1]
+ENGINE_CODE = ROOT / "agent/extensions/agent-rails/engine/guardrails"
+# One framework's adapter package (pytest, Vitest, Bun, Go) holds that framework's own
+# file names; every other engine module reads language facts from engine/data.
+ADAPTERS = ENGINE_CODE / "commands/adapters"
+EXTENSION_FORM = re.compile(r"(\*\*/)?\*?(\.[A-Za-z0-9]+)+")
 
 
 class LanguagePackTests(unittest.TestCase):
@@ -450,6 +457,42 @@ class IgnoredFolderTests(unittest.TestCase):
         assert conventions.ignored_path("pkg/testdata/y_test.go")
         assert not conventions.ignored_path("pkg/testdata/y.py")
         assert not conventions.ignored_path("pkg/testdata/case.json")
+
+
+def extension_literals(source: Path, extensions: set[str]) -> list[tuple[int, str]]:
+    return [
+        (node.lineno, node.value)
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and EXTENSION_FORM.fullmatch(node.value)
+        and "." + node.value.rsplit(".", 1)[1] in extensions
+    ]
+
+
+class LanguageFactPolicyTests(unittest.TestCase):
+    def test_engine_code_names_no_language_file_extension(self) -> None:
+        extensions = {
+            extension
+            for pack in conventions.language_packs()
+            for extension in conventions.load_pack(pack)["extensions"]
+        }
+        found = [
+            f"{source.relative_to(ROOT)}:{line}: {value}"
+            for source in sorted(ENGINE_CODE.rglob("*.py"))
+            if not source.is_relative_to(ADAPTERS) and "fixtures" not in source.parts
+            for line, value in extension_literals(source, extensions)
+        ]
+        assert found == []
+
+    def test_the_policy_sees_extension_and_glob_literals(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "module.py"
+            source.write_text(
+                'A = {".py": 1}\nB = "**/*.go"\nC = "*.d.ts"\nD = "x.py"\n'
+            )
+            found = extension_literals(source, {".py", ".go", ".ts"})
+        assert sorted(found) == [(1, ".py"), (2, "**/*.go"), (3, "*.d.ts")]
 
 
 if __name__ == "__main__":

@@ -122,18 +122,25 @@ class Validation(unittest.TestCase):
             "judgments.completion-evidence/evidence_gap.enabled: must be one of [false, true]",
         ]
 
+    def test_ci_wall_clock_budget_is_rejected_in_repo_config(self) -> None:
+        config = fixture("minimal.json")
+        config["ci"]["budgetSeconds"] = 300
+        assert validator.validate(config, origin=None) == [
+            "ci.budgetSeconds: is not a config key; remove it or fix its spelling"
+        ]
+
     def test_scalar_sections_report_their_shape(self) -> None:
         config = fixture("minimal.json")
         for name in ("judgments", "tests", "approvals", "exceptions", "repo"):
             config[name] = "none"
         config["gates"]["rules"] = []
-        config["gates"]["prove"] = "yes"
+        config["gates"]["localReview"] = "yes"
         config["ci"] = []
         assert validator.validate(config, origin=None) == [
             "repo: must be an object",
             "ci: must be an object",
-            "gates.prove: must be true or false",
             "gates.rules: must be an object",
+            "gates.localReview: must be true or false",
             "judgments: must be an object",
             "tests: must be an object",
             "exceptions: must be a list",
@@ -295,7 +302,7 @@ class Constants(unittest.TestCase):
             "surface-lint",
             "adapter lint",
         )
-        assert validator.GATE_KEYS[-1] == "rules"
+        assert section_schema.GATE_KEYS[-1] == "rules"
 
     def test_code_check_rules_leave_out_process_rules(self) -> None:
         rules = validator.code_check_rules()

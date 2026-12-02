@@ -167,7 +167,7 @@ class StandardLibraryTests(unittest.TestCase):
         assert (rounding.outcome, rounding.reason) == ("xfail", "known defect")
         receipt = cases["tests/test_basket.py::test_receipt"]
         assert receipt.outcome == "error"
-        assert "TEST.fast-tier-isolation" in receipt.reason
+        assert "TEST.t1-isolation" in receipt.reason
         assert cases["tests/test_basket.py::test_flaky_total"].retries == 1
         assert report.properties["guardrails.tier"] == "t1"
         assert report.properties["guardrails.runtime"] == "python 3.11.2"
@@ -198,7 +198,7 @@ class StandardLibraryTests(unittest.TestCase):
         findings = adapter.guard_evidence(
             FIXTURES / "guards-t1-user-data-only.xml", "t1"
         )
-        assert [item.rule_id for item in findings] == ["TEST.fast-tier-isolation"]
+        assert [item.rule_id for item in findings] == ["TEST.t1-isolation"]
 
     def test_guard_evidence_rejects_another_tiers_report(self) -> None:
         findings = adapter.guard_evidence(FIXTURES / "guards-t1-armed.xml", "t2")
@@ -224,7 +224,7 @@ class StandardLibraryTests(unittest.TestCase):
             "subprocess.Popen", ("git", ["git"], None, None)
         )
         assert process is not None
-        assert "TEST.fast-tier-isolation" in process
+        assert "TEST.t1-isolation" in process
         assert guards.fast_tier_violation("open", ("x", "r", 0)) is None
 
     def test_fast_tier_guard_blocks_host_name_resolution(self) -> None:
@@ -236,7 +236,7 @@ class StandardLibraryTests(unittest.TestCase):
         ):
             reason = guards.fast_tier_violation(event, args)
             assert reason is not None, event
-            assert "TEST.fast-tier-isolation" in reason
+            assert "TEST.t1-isolation" in reason
 
     def test_rules_load_with_catalogue_ids_and_known_scopes(self) -> None:
         rules = adapter_lint_rules()

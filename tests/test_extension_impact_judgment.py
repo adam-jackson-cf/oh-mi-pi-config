@@ -175,7 +175,9 @@ def test_cases_hold_the_config_state_the_rails_send_and_split_by_unit() -> None:
         assert set(config["autonomy"]) == {"branch", "pr", "merge"}
         assert set(config["autonomy"].values()) <= {"allowed", "ask"}
         assert isinstance(config["ci"]["enabled"], bool)
-        assert all(config["gates"][gate] for gate in ("commitChecks", "prove"))
+        assert all(
+            config["gates"][gate] for gate in ("commitChecks", "structureReview")
+        )
         assert config["gates"]["audit"] == ("audit" in config["commands"])
         assert case["unit"] == case["state"]["change"]["head"][:12]
         splits.setdefault(case["unit"], set()).add(case["split"])

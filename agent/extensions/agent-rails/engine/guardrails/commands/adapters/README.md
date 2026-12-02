@@ -26,7 +26,7 @@ An adapter does only these six things. No framework is assumed.
    `TEST.growth.justified` and `TEST.duplicate-path`.
 3. **Fast-tier guard.** Provide the hook that blocks process creation and
    network connections across T1 setup, call and teardown
-   (`TEST.fast-tier-isolation`).
+   (`TEST.t1-isolation`).
 4. **Source patterns.** Supply `ast-grep` patterns for the framework's mock,
    patch, skip, focus, retry and seed idioms (`TEST.no-self-mocking`,
    `TEST.no-test-hooks`, `TEST.no-evasion`, `TEST.property-seed`). "Owned code"
@@ -75,7 +75,7 @@ It includes, for example:
 - an unapproved skip → fail (`TEST.no-evasion`);
 - a test writes under `HOME` → fail (`TEST.user-data-guard`);
 - an empty collection → fail (`TEST.failure-propagation`);
-- a T1 test opens a socket or starts a process → `TEST.fast-tier-isolation`;
+- a T1 test opens a socket or starts a process → `TEST.t1-isolation`;
 - a property test without a set or reported seed → `TEST.property-seed`.
 
 1. Write every case as a fixture test in the target framework, with its
@@ -105,7 +105,7 @@ It includes, for example:
   shared conformance run), `marker_bindings.py` (marker-read inlining for
   lint, from constant bindings the syntax tree holds), `hook_vocabulary.py` (the
   shared test-marker vocabulary and hook-phrase matcher) and `javascript/`
-  (the Vitest and Bun case collector, lint, Stryker
+  (the Vitest, Jest and Bun case collector, lint, Stryker
   normaliser and `node_guard/` runtime). Source patterns are run-time data in
   `engine/data/<name>-patterns.json`.
 - The harness runs the adapter against the target from outside its tree; JUnit

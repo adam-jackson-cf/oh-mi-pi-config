@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from guardrails.foundation.inventory import as_list
+
 
 def config_section(config: Mapping[str, Any], name: str) -> dict[str, Any]:
     """One top-level section of the repo's .agentrails/config.json, {} when absent."""
@@ -16,6 +18,13 @@ def checker_settings(config: dict[str, Any], checker: str) -> dict[str, Any]:
     """checkers.<checker>: one checker's settings."""
     value = config_section(config, "checkers").get(checker)
     return value if isinstance(value, dict) else {}
+
+
+def excluded_paths(config: dict[str, Any]) -> list[str]:
+    """checkers.check.exclude plus checkers.python.excluded_paths: paths outside repo-owned scope."""
+    return as_list(checker_settings(config, "check").get("exclude")) + as_list(
+        checker_settings(config, "python").get("excluded_paths")
+    )
 
 
 def tests_settings(config: dict[str, Any], key: str) -> Any:
@@ -37,7 +46,7 @@ def config_exceptions(config: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def approvals(config: dict[str, Any], kind: str) -> list[dict[str, Any]]:
-    """The owner approvals of one kind (budget, ratchet, skip or exemption)."""
+    """The owner approvals of one kind (budget, skip or exemption)."""
     entries = config.get("approvals")
     return [
         entry

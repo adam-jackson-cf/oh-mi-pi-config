@@ -11,10 +11,10 @@ Define the adoption options, where each object goes, and how the installed skill
   (a conflict: a repository rule, config, marker or layout forbids what the rule allows, requires what it forbids, or tiers
   by speed alone, whether or not a planned change touches it; adopting a layout rule never moves existing tests) or
   `missing`; a repository rule narrower than the approach rule (covering part of its scope) leaves it `missing`.
-  A rule a `proofs.toml` claim or an enforced check holds (Step 1) is `enforced`; one an enforced check contradicts is a
+  A rule an enforced check holds (Step 1) is `enforced`; one an enforced check contradicts is a
   mechanism gap. No option installs either; `Repository decisions` records each gap as
   `- Mechanism gap: <rule>; <check path> enforces <what it allows>.` Any other contradiction whose fix changes a
-  gate, hook, CI job, tier selector or `proofs.toml` is a mechanism gap whose rule is placed as `missing` for new and changed
+  gate, hook, CI job, or tier selector is a mechanism gap whose rule is placed as `missing` for new and changed
   tests under every option; existing items stay.
   A runbook section is a rule group.
 - **Options.** Each option decides which rules the repository takes on and where they live:
