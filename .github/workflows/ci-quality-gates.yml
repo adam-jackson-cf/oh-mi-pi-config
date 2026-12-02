@@ -2,7 +2,7 @@ name: CI quality gates
 
 on:
   pull_request:
-    types: [ready_for_review, synchronize, reopened]
+    types: [opened, ready_for_review, synchronize, reopened]
   workflow_dispatch:
   schedule:
     - cron: "23 4 * * 1"

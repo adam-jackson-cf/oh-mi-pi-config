@@ -25,6 +25,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,8 +48,13 @@ PACKAGE_CACHES = {
     "go-mod": "GOMODCACHE",
     "go-build": "GOCACHE",
 }
-LOCKFILES = (
+DEPENDENCY_INPUTS = (
     "*.lock",
+    ":(glob)**/pyproject.toml",
+    ":(glob)**/package.json",
+    ":(glob)**/go.mod",
+    ":(glob)**/bunfig.toml",
+    ":(glob)**/.python-version",
     ":(glob)**/package-lock.json",
     ":(glob)**/pnpm-lock.yaml",
     ":(glob)**/go.sum",
@@ -859,10 +865,10 @@ def online_bootstrap(
             attempt.state, attempt.reason = "failure", "dependency audit failed"
 
 
-def package_cache_flags() -> list[str]:
+def package_cache_flags(repo: str) -> list[str]:
     flags = []
     for name, variable in PACKAGE_CACHES.items():
-        host = root("CACHE") / name
+        host = root("CACHE") / "packages" / repo / name
         host.mkdir(mode=0o700, parents=True, exist_ok=True)
         host.chmod(0o700)
         mount = "/ci-gate-cache/" + name
@@ -870,21 +876,50 @@ def package_cache_flags() -> list[str]:
     return flags
 
 
+def setup_inputs(src: Path, post: str) -> dict[str, tuple[str, int, str]]:
+    """Fingerprint checkout files named directly in the setup command."""
+    lexer = shlex.shlex(post, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        raise OSError("Unable to tokenize postCreateCommand") from None
+    src = src.resolve()
+    inputs = {}
+    for token in tokens:
+        relative = Path(token)
+        if relative.is_absolute() or "\x00" in token:
+            continue
+        path = (src / relative).resolve()
+        if not path.is_relative_to(src) or ".git" in path.relative_to(src).parts:
+            continue
+        if path.is_file():
+            with path.open("rb") as stream:
+                inputs[token] = (
+                    path.relative_to(src).as_posix(),
+                    stat.S_IMODE(os.fstat(stream.fileno()).st_mode),
+                    hashlib.file_digest(stream, "sha256").hexdigest(),
+                )
+    return inputs
+
+
 def env_cache(
     attempt: Attempt, image: str, post: str, declared: list[str] | None, log: TextIO
 ) -> tuple[Path, list[str]] | None:
-    # The index includes the path, mode and content ID of every tracked lockfile.
+    src = attempt.job / "src"
+    # The index records the path, mode and content ID of each tracked dependency input.
     with tempfile.TemporaryFile() as output:
         run_logged(
             [
                 executable("git"),
                 "-C",
-                str(attempt.job / "src"),
+                str(src),
                 "ls-files",
                 "--stage",
                 "-z",
                 "--",
-                *LOCKFILES,
+                *DEPENDENCY_INPUTS,
             ],
             (output, log),
             check=True,
@@ -896,7 +931,8 @@ def env_cache(
     dirs = (
         declared if declared is not None else [".venv", ".venv-engine", "node_modules"]
     )
-    key = hashlib.sha256(json.dumps([image, post, dirs]).encode() + tracked).hexdigest()
+    settings = json.dumps([image, post, dirs, setup_inputs(src, post)], sort_keys=True)
+    key = hashlib.sha256(settings.encode() + tracked).hexdigest()
     repo_key = hashlib.sha256(attempt.metadata["repo"].encode()).hexdigest()
     return root("CACHE") / "envs" / repo_key / key, dirs
 
@@ -1038,7 +1074,7 @@ def run_gate(attempt: Attempt, podman: str, container: str, log: TextIO) -> None
         str(src) + ":/work:rw",
     ]
     post, pending_cache = prepare_env_cache(attempt, image, post, spec, log)
-    online_argv = [*run_argv, *package_cache_flags()]
+    online_argv = [*run_argv, *package_cache_flags(repo)]
     attempt.timings.bootstrap = time.monotonic() - start
     online_bootstrap(
         attempt, online_argv, image, bootstrap_command(post, spec.audit), log

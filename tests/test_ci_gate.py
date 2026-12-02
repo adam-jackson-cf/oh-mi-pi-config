@@ -295,9 +295,9 @@ class GateFixture(unittest.TestCase):
             environment["FAKE_REQUIRED_AUTH"] = header
         return environment
 
-
-class CiGateTests(GateFixture):
-    def _assert_package_caches(self, online: list[str], offline: list[str]) -> None:
+    def _assert_package_caches(
+        self, online: list[str], offline: list[str], repo: str = REPO
+    ) -> set[Path]:
         caches = {
             "uv": "UV_CACHE_DIR",
             "bun": "BUN_INSTALL_CACHE_DIR",
@@ -307,13 +307,18 @@ class CiGateTests(GateFixture):
         assert [online[i + 1] for i, arg in enumerate(online) if arg == "-e"] == [
             f"{variable}=/ci-gate-cache/{name}" for name, variable in caches.items()
         ]
+        paths = set()
         for name in caches:
-            cache = self.root / "cache/ci-gate" / name
+            cache = self.root / "cache/ci-gate/packages" / repo / name
             assert stat.S_IMODE(cache.stat().st_mode) == 0o700
             assert f"{cache}:/ci-gate-cache/{name}:rw" in online
+            paths.add(cache)
         assert not mentions(offline, "/ci-gate-cache")
         assert "-e" not in offline
+        return paths
 
+
+class CiGateTests(GateFixture):
     def test_rejects_unlisted_repositories_and_malformed_shas_before_execution(
         self,
     ) -> None:
@@ -1014,6 +1019,26 @@ class AuditGateTests(GateFixture):
         assert self.requests[-1]["body"]["state"] == "failure"
 
 
+class PackageCacheTests(GateFixture):
+    def test_online_package_cache_mounts_are_isolated_by_repository(self) -> None:
+        repos = ("an-org/project", "an/org-project")
+        allowlist = self.root / "repos.json"
+        allowlist.write_text(
+            json.dumps({repo: {"tokenEnv": TOKEN_ENV} for repo in repos})
+        )
+        self.env["CI_GATE_REPOS"] = str(allowlist)
+        paths: set[Path] = set()
+        for repo in repos:
+            submitted = json.loads(self.cli("submit", repo, self.sha).stdout)
+            self.cli("run", submitted["job"])
+            online, offline = [
+                argv for argv in self.calls("podman") if argv[0] == "run"
+            ][-2:]
+            mounted = self._assert_package_caches(online, offline, repo)
+            assert paths.isdisjoint(mounted)
+            paths.update(mounted)
+
+
 class EnvironmentCacheTests(GateFixture):
     def prepare(self, *directories: str, **gate: object) -> None:
         post = ["echo installing-environments"]
@@ -1060,6 +1085,34 @@ class EnvironmentCacheTests(GateFixture):
         assert "installing-environments" in self.run_revision()
         (self.source / ".devcontainer/Containerfile").write_text("FROM changed-image\n")
         assert "installing-environments" in self.run_revision()
+        assert len(self.snapshots()) == 3
+
+    def test_manifest_and_setup_script_changes_invalidate_the_snapshot(self) -> None:
+        self.devcontainer(
+            {**GATE, "command": ["test", "-s", "node_modules/installed"]},
+            postCreateCommand="true&&bash './scripts/setup env.sh'",
+        )
+        manifest = self.source / "web/package.json"
+        manifest.parent.mkdir()
+        manifest.write_text('{"name": "original"}\n')
+        setup = self.source / "scripts/setup env.sh"
+        setup.parent.mkdir()
+        setup.write_text(
+            "echo installing-original\n"
+            "mkdir -p node_modules\n"
+            "cp web/package.json node_modules/installed\n"
+        )
+        assert "installing-original" in self.run_revision()
+        assert "installing-original" not in self.run_revision()
+        assert len(self.snapshots()) == 1
+
+        manifest.write_text('{"name": "updated"}\n')
+        assert "installing-original" in self.run_revision()
+        assert len(self.snapshots()) == 2
+
+        setup.write_text(setup.read_text().replace("original", "updated"))
+        assert "installing-updated" in self.run_revision()
+        assert "installing-updated" not in self.run_revision()
         assert len(self.snapshots()) == 3
 
     def test_explicit_cache_dirs_skip_existing_paths_and_recover_from_copy_errors(
