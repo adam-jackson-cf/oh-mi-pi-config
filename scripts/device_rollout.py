@@ -25,7 +25,7 @@ OMP_PACKAGE = "@oh-my-pi/pi-coding-agent"
 OMP_VERSION_LINE = re.compile(r"^omp/(\d+\.\d+\.\d+)$", re.MULTILINE)
 # Configuration keys in the registry that are not hosts.
 SETTINGS = ("local", "infisical", "judgeKey", "findCanary", "agentRails")
-RAILS_PENDING = "agent-rails.installPending"
+RAILS_INSTALLED = "agent-rails.installedRevision"
 # Reads the secret named by argv[1] from the environment and prints an
 # `omp auth export` document for provider argv[2]; the key never reaches argv.
 CREDENTIAL_BUILDER = (
@@ -225,30 +225,68 @@ class Rollout:
         self, path: str | Path, host: str | None, deployed: str, expected: str
     ) -> str:
         if deployed != expected:
-            self.git(path, "config", "--local", RAILS_PENDING, "true", host=host)
             self.git(path, "merge", "--ff-only", "origin/main", host=host)
             return self.git(path, "rev-parse", "HEAD", host=host).stdout.strip()
         return deployed
 
-    def rails_install_state(self, path: str | Path, host: str | None) -> str:
-        pending = self.git(
-            path, "config", "--local", "--get", RAILS_PENDING, host=host, allowed=(0, 1)
-        )
-        if pending.returncode:
+    def rails_artifacts_exist(self, path: str | Path, host: str | None) -> bool:
+        zod = str(Path(path) / "node_modules/zod/package.json")
+        launcher = "~/.local/bin/agent-rails"
+        if host:
+            probe = f"test -f {shell_path(zod)} && test -f {shell_path(launcher)}"
+            return (
+                self.command(["sh", "-c", probe], host, allowed=(0, 1)).returncode == 0
+            )
+        return Path(zod).is_file() and (self.machine.home / launcher[2:]).is_file()
+
+    def rails_install_state(
+        self, path: str | Path, host: str | None, deployed: str, *, changed: bool
+    ) -> str:
+        if not re.fullmatch(r"[0-9a-f]{40}", deployed):
+            raise CommandError("failed")
+        installed = self.git(
+            path,
+            "config",
+            "--local",
+            "--get",
+            RAILS_INSTALLED,
+            host=host,
+            allowed=(0, 1),
+        ).stdout.strip()
+        if (
+            not changed
+            and installed == deployed
+            and self.rails_artifacts_exist(path, host)
+        ):
             return "current"
         if self.check:
-            return "install-pending"
-        target = shell_path(str(path)) if host else shlex.quote(str(path))
+            return "install-needed"
+        target = shell_path(str(path))
         try:
-            self.command(["sh", "-c", f"cd {target} && bash scripts/install.sh"], host)
-            self.git(path, "config", "--local", "--unset", RAILS_PENDING, host=host)
+            # An incomplete repair must not inherit a successful stamp.
+            if installed == deployed:
+                self.git(
+                    path, "config", "--local", "--unset-all", RAILS_INSTALLED, host=host
+                )
+            self.command(
+                [
+                    "sh",
+                    "-c",
+                    f"cd {target} && bun install --frozen-lockfile"
+                    " && uv sync --locked --project engine && bash scripts/install.sh",
+                ],
+                host,
+            )
+            if not self.rails_artifacts_exist(path, host):
+                raise CommandError("install-failed")
+            self.git(path, "config", "--local", RAILS_INSTALLED, deployed, host=host)
         except CommandError as error:
             if error.state == "unreachable":
                 raise
             return "install-failed"
         return "current"
 
-    def rails_checkout(self, device: str, path: str | Path, host: str | None) -> None:
+    def rails_checkout(self, device: str, path: str | Path, host: str | None) -> str:
         deployed = expected = "-"
         try:
             probe = self.git(
@@ -267,18 +305,22 @@ class Rollout:
             )
             if dirty.stdout.strip():
                 raise CommandError("dirty-blocked")
+            before = deployed
             if not self.check:
                 deployed = self.fast_forward_rails(path, host, deployed, expected)
-            state = (
-                self.rails_install_state(path, host)
-                if deployed == expected
-                else "stale"
-            )
+            state = "stale"
+            if self.check or deployed == expected:
+                state = self.rails_install_state(
+                    path, host, deployed, changed=before != deployed
+                )
+                if state == "current" and deployed != expected:
+                    state = "stale"
             if state == "install-failed":
                 self.notes.append(f"{device}: Agent Rails install failed at {path}")
         except CommandError as error:
             state = error.state
         self.rows.append([device, "agent-rails", deployed, expected, "-", state])
+        return state
 
     def provision(self, host: str | None = None) -> str | None:
         """Stream the judge key from Infisical into `omp auth import -`; None on success, else why."""
@@ -470,9 +512,10 @@ class Rollout:
         for host, config in self.hosts.items():
             start = len(self.rows)
             self.checkout(host, "agents", config["agents"], host)
-            if self.rails_path:
-                self.rails_checkout(host, self.rails_path, host)
-            if "omp" in config:
+            rails_ready = not self.rails_path or (
+                self.rails_checkout(host, self.rails_path, host) == "current"
+            )
+            if "omp" in config and (self.check or rails_ready):
                 self.deployment(
                     host, config["omp"], local_ready=local_omp in {"current", "stale"}
                 )
