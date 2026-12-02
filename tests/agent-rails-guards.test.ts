@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { commitHookReason, hookBypassReason, prMerge, prMergeReason } from "../agent/extensions/agent-rails/lib/guards.ts";
@@ -12,6 +12,36 @@ import { evalReason } from "../agent/extensions/agent-rails/lib/trust.ts";
 const cwd = resolve(import.meta.dir, "..");
 const mapping = loadMapping(resolve(cwd, "agent/extensions/agent-rails/rails.yml"));
 const ciHead = "a".repeat(40);
+
+test("bare ci-gate must resolve to the installed client", async () => {
+	const bin = join(homedir(), ".local/bin");
+	const installed = join(bin, "ci-gate");
+	const lookalike = mkdtempSync(join(tmpdir(), "agent-rails-ci-gate-"));
+	const path = process.env["PATH"];
+	const stub = "#!/bin/sh\nexit 0\n";
+	let created = false;
+	const command = `ci-gate submit owner/repo ${ciHead}`;
+	try {
+		writeFileSync(join(lookalike, "ci-gate"), stub, { mode: 0o755 });
+		if (!existsSync(installed)) {
+			process.env["PATH"] = lookalike;
+			await assert.rejects(gitActions(command, cwd), /where the rails cannot check it/);
+			mkdirSync(bin, { recursive: true });
+			writeFileSync(installed, stub, { flag: "wx", mode: 0o755 });
+			created = true;
+		}
+		process.env["PATH"] = `${bin}:${path ?? ""}`;
+		assert.deepEqual(await gitActions(command, cwd), []);
+		process.env["PATH"] = `${lookalike}:${bin}:${path ?? ""}`;
+		await assert.rejects(gitActions(command, cwd), /where the rails cannot check it/);
+		assert.deepEqual(await gitActions(`~/.local/bin/${command}`, cwd), []);
+	} finally {
+		if (path === undefined) delete process.env["PATH"];
+		else process.env["PATH"] = path;
+		if (created) rmSync(installed);
+		rmSync(lookalike, { recursive: true, force: true });
+	}
+});
 
 const wrappedPublishing = [
 	"sudo git push", "sudo -u root git push", "env git push", "env -i git push", "env FOO=x git push",
