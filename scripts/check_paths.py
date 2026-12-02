@@ -107,7 +107,10 @@ def layout_error(repo: Path, path: str) -> str | None:
     # tests, so importing it never makes another file's tests run again in that file.
     is_test = file.name.endswith((".test.ts", ".harness.ts")) or (
         file.suffix == ".py"
-        and (file.name.startswith("test_") or file.name == "_subprocess.py")
+        and (
+            file.name.startswith("test_")
+            or file.name in {"_subprocess.py", "conftest.py"}
+        )
     )
     if is_test and file.parent != Path("tests"):
         return f"{path}: move test files directly under tests/"

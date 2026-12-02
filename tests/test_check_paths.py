@@ -61,6 +61,7 @@ class LayoutTests(unittest.TestCase):
             "tests/shared.harness.ts",
             "tests/fixture.json",
             "tests/_subprocess.py",
+            "tests/conftest.py",
         )
         for path in paths:
             self.file(path)

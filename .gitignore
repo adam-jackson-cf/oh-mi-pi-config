@@ -30,6 +30,7 @@ scripts/*
 !scripts/check_paths.py
 !scripts/check_coverage.py
 !scripts/run-test-tier.sh
+!scripts/bun-test-preload.ts
 !scripts/audit-dependencies.sh
 !scripts/install-quality-gates.sh
 !scripts/device_rollout.py
@@ -94,6 +95,7 @@ agent/extensions/*
 !tests/
 tests/*
 !tests/_subprocess.py
+!tests/conftest.py
 !tests/agent-autocomplete.test.ts
 !tests/analyse.test.ts
 !tests/anti-slop-rule-messages.test.ts
@@ -111,6 +113,7 @@ tests/*
 !tests/test_experiments.py
 !tests/test_experiments_seams.py
 !tests/test_gate_scripts_seams.py
+!tests/test_isolation_guards_seams.py
 !tests/test_omp_config_sync.py
 !tests/test_omp_config_sync_seams.py
 !tests/test_orca_install_seams.py

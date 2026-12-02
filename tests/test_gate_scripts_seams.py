@@ -182,7 +182,13 @@ def test_t1_runs_fast_pytest_and_bun_files_outside_the_seams(
     code, output, calls = run(root, env, "scripts/run-test-tier.sh", "t1")
     assert code == 0, output
     [bun] = bun_runs(calls)
-    assert bun == ["bun", "test", "./tests/unit.test.ts"]
+    assert bun == [
+        "bun",
+        "test",
+        "--preload",
+        "./scripts/bun-test-preload.ts",
+        "./tests/unit.test.ts",
+    ]
     [pytest_call] = pytest_runs(calls)
     assert pytest_call[4:] == ["-p", "no:cacheprovider", "-m", "fast"]
 
@@ -210,8 +216,14 @@ def test_t2_runs_only_seams_and_writes_both_reports(
         "--coverage-reporter=lcov",
         "--coverage-dir=/cov/bun-t2",
     ]
-    assert bun[5:8] == ["--timeout", "60000", f"--parallel={bun_workers}"]
-    assert bun[8:] == ["./tests/flow-seams.test.ts", "NODE_V8_COVERAGE=/cov/node"]
+    assert bun[5:10] == [
+        "--preload",
+        "./scripts/bun-test-preload.ts",
+        "--timeout",
+        "60000",
+        f"--parallel={bun_workers}",
+    ]
+    assert bun[10:] == ["./tests/flow-seams.test.ts", "NODE_V8_COVERAGE=/cov/node"]
     [pytest_call] = pytest_runs(calls)
     assert pytest_call[4:] == [
         "-p",
