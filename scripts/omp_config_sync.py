@@ -22,6 +22,7 @@ from typing import Any, NoReturn
 
 BUN_VERSION = "1.4.4"
 DEFAULT_BRANCH = "main"
+RAILS_EXTENSION = "~/Projects/tools/agent-rails"
 CORRUPT_STATE = "Deployment state is unreadable or corrupt; restore deployment.json from the last known deployment"
 SYNC_FAILED = "Configuration sync failed or timed out; verify dependencies and local service status, then retry."
 
@@ -444,6 +445,47 @@ def check_source(source: Path) -> None:
         raise RuntimeError("Source checkout must be clean")
 
 
+def check_agent_rails(source: Path, target: str, host: str, bun: Path) -> None:
+    base = "agent/config.yml"
+    overlay = f"hosts/{host}/{base}"
+    configs = git(source, "ls-tree", "-rz", "--name-only", target, "--", base, overlay)
+    names = configs.split(b"\0")
+    if os.fsencode(overlay) in names:
+        config = overlay
+    elif os.fsencode(base) in names:
+        config = base
+    else:
+        return
+
+    # Use the pinned Bun's YAML parser so the system Python needs no extra module.
+    result = subprocess.run(
+        [
+            str(bun),
+            "-e",
+            "const extensions = Bun.YAML.parse(await Bun.stdin.text())?.extensions;"
+            " console.log(Array.isArray(extensions) && extensions.includes(Bun.argv[1]));",
+            RAILS_EXTENSION,
+        ],
+        input=git(source, "show", f"{target}:{config}"),
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    if result.stdout.strip() != b"true":
+        return
+    checkout = Path.home() / RAILS_EXTENSION[2:]
+    missing = [
+        name
+        for name in ("src/adapters/omp/index.ts", "node_modules/zod/package.json")
+        if not (checkout / name).is_file()
+    ]
+    if missing:
+        raise RuntimeError(
+            f"Agent Rails install required at {checkout} before syncing "
+            f"(missing {', '.join(missing)})"
+        )
+
+
 def baseline(source: Path, state: Path, host: str) -> tuple[State, str, bool]:
     state_file = state / "deployment.json"
     previous = load_state(source, state_file)
@@ -521,6 +563,7 @@ def synchronize(source: Path, runtime: Path, state: Path, host: str) -> None:
         state_file = state / "deployment.json"
         pending_file = state / "pending.json"
         previous, target, recovering = baseline(source, state, host)
+        check_agent_rails(source, target, host, bun)
         dep = Deployment(source, runtime, state / "backups", host, pending_file, target)
         previous_host = previous.get("host") or dep.host
         previous_revision = previous["revision"]

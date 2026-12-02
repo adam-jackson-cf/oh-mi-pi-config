@@ -204,6 +204,42 @@ def test_missing_agent_rails_reports_each_affected_device_and_continues() -> Non
     }
 
 
+@pytest.mark.parametrize("install_failed", [True, False])
+def test_remote_omp_starts_only_after_agent_rails_install(install_failed: bool) -> None:
+    runner = Runner()
+
+    def command(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        text = " ".join(argv)
+        if "--show-prefix" in text:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if "--get agent-rails.installedRevision" in text:
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        if "bash scripts/install.sh" in text:
+            runner.commands.append(argv)
+            return subprocess.CompletedProcess(argv, int(install_failed), "", "")
+        return runner(argv)
+
+    machine = rollout.Machine(
+        runner=command, home=Path("/local"), hostname="workstation"
+    )
+    hosts = {"ci-host": HOSTS["ci-host"], "agentRails": "~/Projects/tools/agent-rails"}
+    deployment = rollout.Rollout(hosts, machine, pin=PIN)
+
+    assert deployment.execute() == int(install_failed)
+    commands = [" ".join(argv) for argv in runner.commands]
+    installer = next(
+        i for i, cmd in enumerate(commands) if "bash scripts/install.sh" in cmd
+    )
+    starts = [i for i, cmd in enumerate(commands) if "systemctl --user start" in cmd]
+    if install_failed:
+        assert row(deployment, "ci-host", "agent-rails")[-1] == "install-failed"
+        assert starts == []
+    else:
+        assert row(deployment, "ci-host", "agent-rails")[-1] == "current"
+        assert len(starts) == 1
+        assert starts[0] > installer
+
+
 class DeviceRolloutTests(unittest.TestCase):
     def test_current_and_read_only_check(self) -> None:
         runner = Runner()

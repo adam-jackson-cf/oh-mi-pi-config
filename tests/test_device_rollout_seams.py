@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -104,9 +106,32 @@ class JudgeKeyTests(unittest.TestCase):
             assert failed == (0, 1, "import refused")
 
 
-def test_agent_rails_fast_forwards_and_retries_a_failed_install(tmp_path: Path) -> None:
+@pytest.fixture
+def rails_install_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name, args in (
+        ("bun", "install --frozen-lockfile"),
+        ("uv", "sync --locked --project engine"),
+    ):
+        tool = tools / name
+        tool.write_text(
+            f'#!/bin/sh\ntest "$*" = "{args}" || exit 1\n'
+            f'printf "%s\\n" {name} >> .install-steps\n'
+        )
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.usefixtures("rails_install_tools")
+@pytest.mark.parametrize("update", [False, True], ids=["fresh-clone", "fast-forward"])
+def test_agent_rails_retries_and_records_successful_install(
+    tmp_path: Path, update: bool
+) -> None:
     source = tmp_path / "source"
     checkout = tmp_path / "Agent Rails"
+    launcher = tmp_path / ".local/bin/agent-rails"
+    launcher.parent.mkdir(parents=True)
 
     def git(path: Path, *args: str) -> str:
         return run_text(
@@ -128,40 +153,70 @@ def test_agent_rails_fast_forwards_and_retries_a_failed_install(tmp_path: Path) 
     git(source, "init", "-q", "-b", "main")
     (source / "scripts").mkdir()
     installer = source / "scripts/install.sh"
-    installer.write_text("exit 1\n")
+    installer.write_text(
+        "test -f .ready || exit 1\n"
+        "mkdir -p node_modules/zod\n"
+        "touch node_modules/zod/package.json\n"
+        f"touch {shlex.quote(str(launcher))}\n"
+        "printf '%s\\n' installed >> .install-steps\n"
+    )
     git(source, "add", ".")
     git(source, "commit", "-qm", "initial")
     git(tmp_path, "clone", "-q", str(source), str(checkout))
     old = git(checkout, "rev-parse", "HEAD")
 
-    installer.write_text(
-        "test -f .ready || exit 1\nprintf '%s\\n' installed >> .installed\n"
-    )
-    git(source, "add", ".")
-    git(source, "commit", "-qm", "update")
+    if update:
+        zod = checkout / "node_modules/zod/package.json"
+        zod.parent.mkdir(parents=True)
+        zod.touch()
+        launcher.touch()
+        git(checkout, "config", "--local", "agent-rails.installedRevision", old)
+        git(source, "commit", "--allow-empty", "-qm", "update")
     new = git(source, "rev-parse", "HEAD")
 
-    check = rollout.Rollout({}, check=True, pin="1.0.0")
+    machine = rollout.Machine(home=tmp_path)
+    check = rollout.Rollout({}, machine, check=True, pin="1.0.0")
+    initial_state = "stale" if update else "install-needed"
     check.rails_checkout("local", checkout, None)
-    assert check.rows == [["local", "agent-rails", old, new, "-", "stale"]]
+    assert check.rows == [["local", "agent-rails", old, new, "-", initial_state]]
     assert git(checkout, "rev-parse", "HEAD") == old
+    assert not (checkout / ".install-steps").exists()
 
-    apply = rollout.Rollout({}, pin="1.0.0")
+    apply = rollout.Rollout({}, machine, pin="1.0.0")
     apply.rails_checkout("local", checkout, None)
     assert apply.rows[-1] == ["local", "agent-rails", new, new, "-", "install-failed"]
-    assert "install failed" in apply.report()
-    check.rails_checkout("local", checkout, None)
-    assert check.rows[-1] == ["local", "agent-rails", new, new, "-", "install-pending"]
+    assert check.rails_checkout("local", checkout, None) == "install-needed"
 
     (checkout / ".ready").touch()
-    apply.rails_checkout("local", checkout, None)
-    assert apply.rows[-1] == ["local", "agent-rails", new, new, "-", "current"]
-    apply.rails_checkout("local", checkout, None)
-    assert (checkout / ".installed").read_text() == "installed\n"
+    assert apply.rails_checkout("local", checkout, None) == "current"
+    assert (
+        git(checkout, "config", "--local", "--get", "agent-rails.installedRevision")
+        == new
+    )
+    assert check.rails_checkout("local", checkout, None) == "current"
+    assert apply.rails_checkout("local", checkout, None) == "current"
+    assert (checkout / ".install-steps").read_text().splitlines() == [
+        "bun",
+        "uv",
+        "bun",
+        "uv",
+        "installed",
+    ]
+
+    for artifact in (launcher, checkout / "node_modules/zod/package.json"):
+        artifact.unlink()
+        assert check.rails_checkout("local", checkout, None) == "install-needed"
+        assert apply.rails_checkout("local", checkout, None) == "current"
+        assert artifact.is_file()
+
+    launcher.unlink()
+    (checkout / ".ready").unlink()
+    assert apply.rails_checkout("local", checkout, None) == "install-failed"
+    launcher.touch()
+    assert check.rails_checkout("local", checkout, None) == "install-needed"
 
     (checkout / "scripts/install.sh").write_text("exit 2\n")
-    apply.rails_checkout("local", checkout, None)
-    assert apply.rows[-1][-1] == "dirty-blocked"
+    assert apply.rails_checkout("local", checkout, None) == "dirty-blocked"
 
 
 if __name__ == "__main__":

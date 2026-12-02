@@ -1,6 +1,7 @@
 import fcntl
 import json
 import shlex
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -22,6 +23,7 @@ PROCESS_TIMEOUT = 60
 HOST = "omarchy"
 CONFIG = "agent/config.yml"
 PROJECTS_RULE = "agent/rules/projects-folder.md"
+BUN = f".local/share/mise/installs/bun/{sync.BUN_VERSION}/bin/bun"
 
 
 class Fixture(unittest.TestCase):
@@ -42,10 +44,7 @@ class Fixture(unittest.TestCase):
         self.commit()
         self.previous = self.head()
         self.deploy()
-        self.tool(
-            f".local/share/mise/installs/bun/{sync.BUN_VERSION}/bin/bun",
-            f'if [ "$1" = --version ]; then echo {sync.BUN_VERSION}; fi',
-        )
+        self.bun()
         self.tool(".local/bin/agent-introspection", "exit 0")
         handler = signal.getsignal(signal.SIGTERM)
         self.addCleanup(signal.signal, signal.SIGTERM, handler)
@@ -71,6 +70,18 @@ class Fixture(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
+
+    def bun(self, install: str = "exit 0") -> None:
+        bun = shutil.which("bun")
+        assert bun is not None
+        self.tool(
+            BUN,
+            f'case "$1" in\n'
+            f"--version) echo {sync.BUN_VERSION} ;;\n"
+            f'-e) exec {shlex.quote(bun)} "$@" ;;\n'
+            f"install) {install} ;;\n"
+            "esac",
+        )
 
     def commit(self) -> None:
         self.git("add", ".")
@@ -404,6 +415,50 @@ class HostOverlayTests(Fixture):
 
 
 class CommandTests(Fixture):
+    def test_agent_rails_preflight_blocks_sync_until_both_files_exist(self) -> None:
+        self.publish_main()
+        self.rename()
+        config = b'extensions: ["~/Projects/tools/agent-rails"]\n'
+        self.write(CONFIG, config)
+        self.commit()
+        self.git("push", "origin", "main")
+        self.git("reset", "--hard", self.previous)
+        checkout = self.root / "Projects/tools/agent-rails"
+        adapter = checkout / "src/adapters/omp/index.ts"
+        zod = checkout / "node_modules/zod/package.json"
+
+        with self.home(), self.linux(), self.cli():
+            with pytest.raises(RuntimeError, match="Agent Rails install required"):
+                sync.main()
+            adapter.parent.mkdir(parents=True)
+            adapter.touch()
+            with pytest.raises(
+                RuntimeError, match="missing node_modules/zod/package.json"
+            ):
+                sync.main()
+            assert (self.runtime / CONFIG).read_bytes() == b"old config"
+            assert (self.runtime / "agent/skills/workflow-templates/SKILL.md").is_file()
+            assert not (self.state / "pending.json").exists()
+            assert not (self.state / "backups").exists()
+            zod.parent.mkdir(parents=True)
+            zod.touch()
+            sync.main()
+
+        assert (self.runtime / CONFIG).read_bytes() == config
+
+    def test_agent_rails_preflight_reads_only_the_selected_extensions(self) -> None:
+        self.write(CONFIG, b"extensions:\n  - ~/Projects/tools/agent-rails\n")
+        overlay = b"disabledExtensions:\n  - ~/Projects/tools/agent-rails\n"
+        self.write(f"hosts/{HOST}/{CONFIG}", overlay)
+        self.commit()
+        self.publish_main()
+        self.git("reset", "--hard", self.previous)
+
+        with self.home(), self.linux(), self.cli():
+            sync.main()
+
+        assert (self.runtime / CONFIG).read_bytes() == overlay
+
     def test_failed_overlay_records_hashes_and_retry_succeeds(self) -> None:
         self.rename()
         self.publish_main()
@@ -440,9 +495,7 @@ class CommandTests(Fixture):
         self.git("push", "origin", "main")
         self.git("reset", "--hard", self.previous)
         state_file = self.state / "deployment.json"
-        bun = f".local/share/mise/installs/bun/{sync.BUN_VERSION}/bin/bun"
-        version = f'if [ "$1" = --version ]; then echo {sync.BUN_VERSION}; exit 0; fi'
-        self.tool(bun, version + "\nexit 1")
+        self.bun(install="exit 1")
         with self.home(), self.linux(), self.cli():
             with pytest.raises(subprocess.CalledProcessError):
                 sync.main()
@@ -450,7 +503,7 @@ class CommandTests(Fixture):
             assert failed["revision"] is None
             assert failed["host"] == HOST
             assert failed["hashes"][CONFIG] == sync.digest(b"new config")
-            self.tool(bun, version)
+            self.bun()
             sync.main()
         assert sync.load_state(self.source, state_file)["revision"] == self.head()
 
