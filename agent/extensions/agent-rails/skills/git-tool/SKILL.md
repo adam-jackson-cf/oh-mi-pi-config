@@ -1,7 +1,6 @@
 ---
 name: "git-tool"
-description: "Use when the task requires any Git action, from branching and committing
-  to opening, describing or merging a pull request or recovering a red default branch."
+description: "Use when taking Git actions, opening or landing PRs, or recovering a red default branch"
 hide: true
 disable-model-invocation: true
 ---
@@ -26,6 +25,8 @@ using [PR description](references/pr-description.md). Open a draft when GitHub A
 Follow [branch and integrate](references/branch-and-integrate.md).
 
 ## Babysit, trigger CI once, then ship
+
+Use [land a PR](references/land-pr.md) for the bounded local or headless landing loop.
 
 1. Babysit the open PR until GitHub reviews, local GPT-6.1 Sol review and enforced Jev judgments are clean.
    Fix findings and recheck the new head after each push.
