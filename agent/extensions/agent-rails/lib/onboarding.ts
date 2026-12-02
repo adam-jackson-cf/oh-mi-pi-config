@@ -60,12 +60,12 @@ export function onboardingInstruction(slug: string, root: string, gaps: string[]
 		"   - commands: the repository's commit, ci and audit entry points the skill installs, as argv arrays: commit is the check " +
 			"entrypoint its hook runs, ci the entrypoint its CI job runs with the full T1 and T2 suite, audit its dependency audit;",
 		"   - checkers, structure and houseStyle: the settings the engine needs (the extension's engine/data/config-template.json).",
-		"     While the engine runs python-fanout (a default step), checkers.python names source_roots (the folders the first-party packages " +
-			"import from) and fanout.root_packages (those top-level packages); guardrails init drafts both from pyproject.toml.",
+		`     \`guardrails init --repo ${root} --out <a file outside the repository>\` detects the repository's language packs and drafts the ` +
+			"checker settings their steps need (engine/data/check-steps.json); keep each one it drafts unless the skill settles it otherwise.",
 		`     Rule IDs come from \`guardrails config-check --list-rules ${root}\`, never from the skill's assets/guardrail-rules.json.`,
 		"2. Read skill://test-guidance and run it against this repository. It writes no rails config: translate its tier map, adoption choice and " +
 			"signed plan into the tests section schema (the extension's engine/data/config-template.json, tests) and record it with the agentrails_config tool.",
-		`   A draft from \`guardrails init --repo ${root} --out <a file outside the repository>\` may seed these sections.`,
+		"   The guardrails init draft may seed the tests section too.",
 		`3. Once the repository's declared dependencies are installed, run \`bash ${codeIndexSetup} --repo ${root}\`. It installs the code index's pinned model ` +
 			"on this machine (about 640 MB, on the first run only) and builds this repository's index, which the PR duplication judgments read. " +
 			"If it reports a DUPLICATION.code-index finding, fix what it names (for example install the missing dependency) and run it again.",

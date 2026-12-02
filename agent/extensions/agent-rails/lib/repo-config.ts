@@ -48,7 +48,7 @@ export type AfterMerge = { argv: Argv; paths?: string[] };
 export type Commands = { commit: Argv; ci?: Argv; audit?: Argv; format?: Argv };
 export type ConfigException = { rule: string; path: string; check?: string; reason: string; approvedBy: string; approvedAt: string };
 export type Approval = {
-	kind: "budget" | "ratchet" | "skip" | "exemption"; target: string; reason: string; approvedBy: string; approvedAt: string;
+	kind: "budget" | "skip" | "exemption"; target: string; reason: string; approvedBy: string; approvedAt: string;
 };
 export type AgentRailsConfig = {
 	schemaVersion: 1;
