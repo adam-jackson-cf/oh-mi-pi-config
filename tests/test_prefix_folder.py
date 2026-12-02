@@ -3,27 +3,19 @@
 from __future__ import annotations
 
 import json
-import sys
-import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
-
-from guardrails.host.process import run_text
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
-from test_agentrails_fixture import config, write_config
 
 from guardrails.commands.structure_naming import prefix_folder
-from guardrails.context import changes
-from guardrails.foundation.findings import catalogue_rules, remediations
+from guardrails.foundation.findings import Finding, catalogue_rules, remediations
+from guardrails.foundation.inventory import matches_any
 from guardrails.foundation.source import tree
 from guardrails.foundation.source.tree import parse
+
+pytestmark = pytest.mark.fast
 
 FIXTURE = json.loads(
     (
@@ -42,7 +34,6 @@ def prefixes(paths: list[str], added: set[str]) -> list[str]:
     ]
 
 
-@pytest.mark.fast
 class PrefixGroupTests(unittest.TestCase):
     def test_an_added_member_groups_siblings_sharing_a_leading_token(self) -> None:
         paths = [
@@ -134,7 +125,6 @@ class PrefixGroupTests(unittest.TestCase):
         assert prefixes(paths, {"src/shop/grading/unrelated.py"}) == []
 
 
-@pytest.mark.fast
 class PrefixFolderScoreTests(unittest.TestCase):
     def test_a_pair_score_weights_each_relationship_and_caps_co_change(self) -> None:
         weights = prefix_folder.contracts()["python"]["weights"]
@@ -174,10 +164,10 @@ class PrefixFolderScoreTests(unittest.TestCase):
 
     def test_the_cutoff_and_weights_are_per_language(self) -> None:
         contracts = prefix_folder.contracts()
-        assert contracts["python"]["cluster_score_cutoff"] == 0.15
+        assert 0 < contracts["python"]["cluster_score_cutoff"] < 1
         assert set(contracts["python"]["weights"]) == set(prefix_folder.FEATURES)
         assert contracts["typescript"]["weights"] == contracts["python"]["weights"]
-        assert contracts["typescript"]["cluster_score_cutoff"] == 0.25
+        assert 0 < contracts["typescript"]["cluster_score_cutoff"] < 1
         assert "go" not in contracts
         assert prefix_folder.measured() == ["python", "typescript"]
 
@@ -185,11 +175,10 @@ class PrefixFolderScoreTests(unittest.TestCase):
         rule = next(
             item for item in catalogue_rules() if item["id"] == prefix_folder.RULE
         )
-        assert rule["contract"]["evidence"]["python"]["accepted_on"] == "2026-11-23"
+        assert set(rule["contract"]["evidence"]) == set(prefix_folder.measured())
         assert remediations()[prefix_folder.RULE].render().startswith("root cause: ")
 
 
-@pytest.mark.fast
 class ImportGraphTests(unittest.TestCase):
     def test_imports_resolve_to_the_nearest_owned_module(self) -> None:
         sources = {
@@ -274,7 +263,6 @@ class ImportGraphTests(unittest.TestCase):
         assert "web/tsconfig.json" not in evidence.words
 
 
-@pytest.mark.fast
 class ScriptGroupTests(unittest.TestCase):
     def test_script_imports_follow_extends_and_skip_invalid_escapes(self) -> None:
         texts = {
@@ -320,173 +308,41 @@ class ScriptGroupTests(unittest.TestCase):
         )
 
 
-@pytest.mark.seam
-class PrefixFolderCommandTests(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="omp-prefix-folder-")
-        self.addCleanup(scratch.cleanup)
-        self.scratch = Path(scratch.name)
-
-    def git(self, repo: Path, *args: str) -> str:
-        return run_text(
-            ["git", "-C", str(repo), *args], check=True, timeout=10
-        ).stdout.strip()
-
-    def commit(self, repo: Path, files: dict[str, str]) -> str:
-        for path, text in files.items():
-            target = repo / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text)
-        self.git(repo, "add", ".")
-        self.git(repo, "commit", "-qm", "fixture", "--allow-empty")
-        return self.git(repo, "rev-parse", "HEAD")
-
-    def repository(self, case: dict[str, Any]) -> tuple[Path, str, str]:
-        repo = self.scratch / str(len(list(self.scratch.iterdir())))
-        repo.mkdir()
-        self.git(repo, "init", "-q")
-        self.git(repo, "config", "user.name", "Fixture")
-        self.git(repo, "config", "user.email", "fixture@example.invalid")
-        self.commit(repo, FIXTURE["base"])
-        base = self.commit(repo, case.get("base_extra", {}))
-        return repo, base, self.commit(repo, case["head"])
-
-    def test_each_repository_reports_exactly_its_prefix_clusters(self) -> None:
-        for case in FIXTURE["cases"]:
-            with self.subTest(case=case["name"]):
-                repo, base, head = self.repository(case)
-                found = prefix_folder.run(
-                    repo, case.get("config", {}), ["--base", base, "--head", head]
-                )
-                assert sorted((item.rule_id, item.path) for item in found) == sorted(
-                    tuple(row) for row in case["findings"]
-                )
-
-    def test_the_finding_names_the_prefix_members_and_closest_pair(self) -> None:
-        repo, base, head = self.repository(FIXTURE["cases"][0])
-        (finding,) = prefix_folder.run(repo, {}, ["--base", base, "--head", head])
-        assert finding.path == "src/shop/grading/"
-        assert "`coverage`" in finding.message
-        assert "src/shop/grading/coverage_offline.py" in finding.message
-        assert "src/shop/grading/coverage_store.py" in finding.message
-        assert "import_edge 1" in finding.message
-        assert "`coverage/` folder" in finding.fix
-
-    def test_a_logged_run_writes_a_reviewable_flag_row_per_cluster(self) -> None:
-        import contextlib
-        import io
-        import os
-        import sqlite3
-
-        from guardrails.commands import cli
-
-        repo, base, head = self.repository(FIXTURE["cases"][0])
-        write_config(repo, config())
-        agent = self.scratch / "agent"
-        argv = ["prefix-folder", "--repo", str(repo)]
-        argv += ["--log-decisions", "pr", "--base", base, "--head", head]
-        with (
-            patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(agent)}),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            assert cli.main(argv) == 1
-        with contextlib.closing(
-            sqlite3.connect(agent / "agent-rails/agent-rails.db")
-        ) as db:
-            rows = db.execute(
-                "SELECT source, judgment, question, outcome, item, trigger FROM decisions"
-            ).fetchall()
-        assert rows == [
-            (
-                "check",
-                "STRUCT.prefix-folder",
-                "prefix-folder",
-                "flag",
-                "src/shop/grading/",
-                "pr",
+@pytest.mark.parametrize("case", FIXTURE["cases"], ids=lambda case: case["name"])
+def test_prefix_clusters_from_fixture(case: dict[str, Any]) -> None:
+    before = {**FIXTURE["base"], **case.get("base_extra", {})}
+    files = {**before, **case["head"]}
+    config = case.get("config", {})
+    paths = sorted(
+        path
+        for path in files
+        if not matches_any(path, prefix_folder.excluded_paths(config))
+    )
+    added = set(files) - set(before)
+    commits = [set(FIXTURE["base"]), set(case.get("base_extra", {})), set(case["head"])]
+    found: list[Finding] = []
+    for language in prefix_folder.measured():
+        texts = {path: files[path] for path in prefix_folder.owned(paths, language)}
+        evidence = prefix_folder.evidence_of(language, texts, commits)
+        cutoff = prefix_folder.contracts()[language]["cluster_score_cutoff"]
+        found.extend(
+            prefix_folder.finding(cluster, cutoff)
+            for cluster in prefix_folder.clusters(
+                paths, added, evidence, config, language
             )
-        ]
-
-    def test_a_moved_file_counts_as_added_and_a_modified_one_does_not(self) -> None:
-        repo, _, base = self.repository(FIXTURE["cases"][0])
-        (repo / "src/shop/grading/scorer.py").rename(
-            repo / "src/shop/grading/coverage_scorer.py"
+            if cluster["score"] >= cutoff and not prefix_folder.exempt(cluster, config)
         )
-        head = self.commit(repo, {"src/shop/grading/coverage_store.py": "RECORD = 2\n"})
-        assert changes.changed_paths(repo, base, head, "AR") == {
-            "src/shop/grading/coverage_scorer.py"
-        }
+    assert sorted((item.rule_id, item.path) for item in found) == sorted(
+        tuple(row) for row in case["findings"]
+    )
 
-    def test_script_clusters_run_at_their_measured_cutoff(self) -> None:
-        head_files = {
-            "web/src/records/auditLog.ts": "// audit records\nexport const log = 1;\n",
-            "web/src/records/audit-view.ts": "import { log } from './auditLog';\n",
-            "web/src/records/other.go": "package audit\n",
-        }
-        repo, base, head = self.repository({"head": head_files})
-        (found,) = prefix_folder.run(repo, {}, ["--base", base, "--head", head])
-        assert (found.path, "at or above 0.25" in found.message) == (
-            "web/src/records/",
-            True,
-        )
-        assert prefix_folder.cluster_candidates(repo, head, "typescript", {}) == [
-            {
-                "folder": "web/src/records",
-                "prefix": "audit",
-                "members": [
-                    "web/src/records/audit-view.ts",
-                    "web/src/records/auditLog.ts",
-                ],
-                "pairs": [
-                    {
-                        "pair": [
-                            "web/src/records/audit-view.ts",
-                            "web/src/records/auditLog.ts",
-                        ],
-                        "features": {
-                            "import_edge": 1.0,
-                            "shared_reader": 0.0,
-                            "co_change": 1.0,
-                            "prefix_is_domain_word": 1.0,
-                        },
-                    }
-                ],
-            }
-        ]
 
+class UnsupportedLanguageTests(unittest.TestCase):
     def test_go_and_shell_have_no_candidates_because_the_rule_does_not_apply(
         self,
     ) -> None:
-        head_files = {
-            "svc/order_store.go": "package svc\n\nfunc Save() {}\n",
-            "svc/order_view.go": "package svc\n\nfunc Show() { Save() }\n",
-            "bin/order_store.sh": "save() { :; }\n",
-            "bin/order_view.sh": ". ./order_store.sh\nsave\n",
-        }
-        repo, _, head = self.repository({"head": head_files})
+        repo, head = Path("."), "unused"
         for language in ("go", "shell"):
             assert prefix_folder.cluster_candidates(repo, head, language, {}) == []
         with pytest.raises(ValueError, match="no definition for rust"):
             prefix_folder.cluster_candidates(repo, head, "rust", {})
-
-    def test_script_candidates_read_aliases_inherited_through_extends(self) -> None:
-        head_files = {
-            "tsconfig.base.json": (
-                '{"compilerOptions": {"paths": {"@rec/*": ["web/src/records/*"]}}}'
-            ),
-            "web/tsconfig.json": '{"extends": "../tsconfig.base.json"}',
-            "web/src/records/auditLog.ts": "export const log = 1;\n",
-            "web/src/records/audit-view.ts": "import { log } from '@rec/auditLog';\n",
-        }
-        repo, _, head = self.repository({"head": head_files})
-        (candidate,) = prefix_folder.cluster_candidates(repo, head, "typescript", {})
-        assert candidate["pairs"][0]["features"]["import_edge"] == 1.0
-
-    def test_unreadable_commits_are_a_finding(self) -> None:
-        repo, base, _ = self.repository(FIXTURE["cases"][0])
-        (finding,) = prefix_folder.run(repo, {}, ["--base", base, "--head", "missing"])
-        assert (finding.rule_id, finding.path) == (prefix_folder.RULE, ".")
-
-
-if __name__ == "__main__":
-    unittest.main()

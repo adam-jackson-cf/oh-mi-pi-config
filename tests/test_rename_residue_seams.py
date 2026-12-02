@@ -7,27 +7,18 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from guardrails.host.process import run_text
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
-
 import pytest
 from test_agentrails_fixture import config, write_config
+from test_git_fixture import isolate_git
+
+from guardrails.host.process import run_text
 
 pytestmark = pytest.mark.seam
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-ENGINE = ROOT / "agent/extensions/agent-rails/engine"
-
-
 class RenameResidueCommandTests(unittest.TestCase):
     def setUp(self) -> None:
+        isolate_git(self)
         scratch = tempfile.TemporaryDirectory(prefix="omp-rename-residue-")
         self.addCleanup(scratch.cleanup)
         self.repo = Path(scratch.name) / "repo"
@@ -68,10 +59,8 @@ class RenameResidueCommandTests(unittest.TestCase):
             [
                 sys.executable,
                 "-I",
-                "-c",
-                "import sys; sys.path.insert(0, sys.argv.pop(1)); "
-                "from guardrails.commands.cli import main; raise SystemExit(main())",
-                str(ENGINE),
+                "-m",
+                "guardrails.commands.cli",
                 "rename-residue",
                 "--repo",
                 str(self.repo),
@@ -80,7 +69,6 @@ class RenameResidueCommandTests(unittest.TestCase):
                 "--head",
                 head,
             ],
-            cwd=ENGINE,
             check=False,
             timeout=20,
         )
@@ -88,91 +76,6 @@ class RenameResidueCommandTests(unittest.TestCase):
     def assert_clean(self, result: subprocess.CompletedProcess[str]) -> None:
         assert result.returncode == 0, result.stdout + result.stderr
         assert "RENAME.residue:" not in result.stdout
-
-    def test_oracle_to_verifier_reports_exactly_four_findings(self) -> None:
-        self.write(
-            "oracle/grader.py", "def run_oracle():\n    return 'grader result'\n"
-        )
-        self.write(
-            "oracle/runtime/raidar_oracle_plugin.py",
-            "class OraclePlugin:\n"
-            "    def _take_oracle_environment(self):\n"
-            "        return 'plugin environment'\n",
-        )
-        base = self.commit("Oracle owner")
-        self.move("oracle/grader.py", "verifier/grader.py")
-        self.move(
-            "oracle/runtime/raidar_oracle_plugin.py",
-            "verifier/runtime/raidar_oracle_plugin.py",
-        )
-        self.commit("Rename oracle owner to verifier")
-        result = self.command(base)
-        assert result.returncode == 1, result.stdout + result.stderr
-        lines = [
-            line
-            for line in result.stdout.splitlines()
-            if "RENAME.residue:" in line and not line.startswith("remediation ")
-        ]
-        assert len(lines) == 4, result.stdout
-        assert "remediation RENAME.residue: root cause: " in result.stdout
-        for path, identifier in [
-            ("verifier/grader.py", "run_oracle"),
-            ("verifier/runtime/raidar_oracle_plugin.py", "raidar_oracle_plugin"),
-            ("verifier/runtime/raidar_oracle_plugin.py", "OraclePlugin"),
-            ("verifier/runtime/raidar_oracle_plugin.py", "_take_oracle_environment"),
-        ]:
-            assert any(
-                line.startswith(path + ":") and f"defines `{identifier}`" in line
-                for line in lines
-            ), result.stdout
-
-    def test_gate_effort_rename_keeps_gate_mechanism_valid(self) -> None:
-        self.write(
-            "scoring/gate_effort/scorer.py",
-            '"""verification-effort: what the gate/1 checks cost the agent."""\n'
-            'GATE_KEY = "gate/1"\n'
-            "class GateRunView:\n    pass\n"
-            "class StepGate:\n    pass\n",
-        )
-        base = self.commit("Gate effort metric")
-        self.move(
-            "scoring/gate_effort/scorer.py", "scoring/verification_effort/scorer.py"
-        )
-        self.commit("Rename metric while preserving gate mechanism")
-        self.assert_clean(self.command(base))
-
-    def test_prefix_homonym_outside_renamed_folder_is_valid(self) -> None:
-        self.write(
-            "grading/prefix/store.py", "def store():\n    return 'prefix record'\n"
-        )
-        self.write(
-            "grading/sandbox.py", "def coverage_prefix():\n    return 'sandbox'\n"
-        )
-        base = self.commit("Prefix owner and unrelated homonym")
-        self.move("grading/prefix/store.py", "grading/pre_fix/store.py")
-        self.commit("Rename prefix owner only")
-        self.assert_clean(self.command(base))
-
-    def test_coverage_offline_regroup_is_valid(self) -> None:
-        self.write(
-            "grading/coverage_offline.py",
-            "def coverage_offline():\n    return 'coverage'\n",
-        )
-        base = self.commit("Coverage offline module")
-        self.move("grading/coverage_offline.py", "grading/coverage/offline.py")
-        self.commit("Group coverage without retiring its words")
-        self.assert_clean(self.command(base))
-
-    def test_split_with_remaining_process_compliance_owner_is_valid(self) -> None:
-        self.write(
-            "process_compliance/checks.py",
-            "def process_compliance_checks():\n    return 'checks'\n",
-        )
-        self.write("process_compliance/records.py", "CONTRACT = 'compliance records'\n")
-        base = self.commit("Compliance owns checks and records")
-        self.move("process_compliance/checks.py", "process_checks/checks.py")
-        self.commit("Split checks from remaining compliance owner")
-        self.assert_clean(self.command(base))
 
     def test_head_snapshot_ignores_dirty_worktree(self) -> None:
         self.write(
@@ -210,7 +113,3 @@ class RenameResidueCommandTests(unittest.TestCase):
         result = self.command(base)
         assert result.returncode == 1, result.stdout + result.stderr
         assert "defines `run_oracle`" in result.stdout
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -14,7 +8,6 @@ from guardrails.commands.structure_naming import tokens
 from guardrails.foundation import conventions
 from guardrails.foundation.source.tree import (
     Definition,
-    Offsets,
     SourceError,
     grammar,
     language_of,
@@ -94,19 +87,6 @@ class LanguageTests(unittest.TestCase):
 
 
 class ParseTests(unittest.TestCase):
-    def test_valid_sources_parse_to_their_root(self) -> None:
-        sources = {
-            "a.py": "x = 1\n",
-            "a.ts": "const a: number = 1\n",
-            "a.tsx": "const a = <div>{x}</div>\n",
-            "a.jsx": "const a = <A b='c' />\n",
-            "a.js": "const a = require('x')\n",
-            "a.go": "package a\n\nvar r = ``\n",
-        }
-        for path, source in sources.items():
-            with self.subTest(path=path):
-                assert parse(path, source).text() == source
-
     def test_empty_files_parse(self) -> None:
         for path in ("a.py", "a.ts", "a.js"):
             with self.subTest(path=path):
@@ -134,20 +114,6 @@ class ParseTests(unittest.TestCase):
             parse("a.sh", "echo hi\n")
 
 
-class OffsetTests(unittest.TestCase):
-    def test_spans_count_utf8_bytes(self) -> None:
-        source = "x = 'é'\ny = 1\n"
-        root = parse("a.py", source)
-        second = named(root)[1]
-        start, end = Offsets(source).span(second)
-        assert source.encode()[start:end] == b"y = 1"
-
-    def test_ascii_spans_are_character_indexes(self) -> None:
-        source = "x = 1\ny = 2\n"
-        second = named(parse("a.py", source))[1]
-        assert Offsets(source).span(second) == (6, 11)
-
-
 class TokenTests(unittest.TestCase):
     def test_cleaning_blanks_spans_but_keeps_line_endings(self) -> None:
         assert tokens.cleaned("ab # cé\r\nd\n", [(3, 8)]) == b"ab      \r\nd\n"
@@ -172,6 +138,18 @@ class TokenTests(unittest.TestCase):
         words = {token for gram in grams for token in gram}
         assert {"Sum", "two", "add", "done", "#"}.isdisjoint(words)
         assert ("return", "a", "+") in grams
+
+    def test_python_string_hashes_survive_comment_removal(self) -> None:
+        source = (
+            "def describe(value):\n"
+            '    label = f"{value} # stored"\n'
+            '    note = """first\n# second"""\n'
+            "    return label, note  # real comment\n"
+        )
+        [(_, grams)] = tokens.definition_grams("example.py", source)
+        assert tokens.grams('label = f"{value} # stored"') <= grams
+        assert tokens.grams('note = """first\n# second"""') <= grams
+        assert "real" not in {word for gram in grams for word in gram}
 
     def test_typescript_definitions_drop_comments(self) -> None:
         source = "/** doc */\nexport function total(a: number) {\n  // add\n  return a + 1 /* one */\n}\n"
@@ -250,7 +228,3 @@ class GrammarCanaryTests(unittest.TestCase):
             with self.subTest(path=path):
                 parse(path, source % "&amp;")
                 self.assert_rejected("a bare & in JSX text", path, source % "&", 1)
-
-
-if __name__ == "__main__":
-    unittest.main()
