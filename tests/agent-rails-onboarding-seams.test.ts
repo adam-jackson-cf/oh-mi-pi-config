@@ -209,7 +209,7 @@ describe("/agentrails onboard", () => {
 		assert.ok(s.sent[0]?.includes("still missing: commands, checkers, structure, houseStyle, tests"), s.sent.join("\n"));
 		assert.deepEqual([s.session.onboarding.has(s.root), s.activeTools()], [true, ["agentrails", "agentrails_config", "handoff"]],
 			"onboarding starts, and switches the rails' tools on for the agent");
-		assert.ok(s.exclude().includes("/.agentrails/") && !s.exclude().includes("/.proofs/"), s.exclude().join("|"));
+		assert.ok(s.exclude().includes("/.agentrails/"), s.exclude().join("|"));
 
 		const unread = await s.record("commands", { commit: ["make", "gate"] });
 		assert.equal(unread.code, "agentrails-config-write");
@@ -336,41 +336,6 @@ describe("/agentrails onboard", () => {
 });
 
 describe("/agentrails configure", () => {
-	test("upgrades a cutover config in one submit and preserves the owner's settings", async () => {
-		const s = open();
-		const previous: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/agentrails/valid/full.json"), "utf8"));
-		const wanted: AgentRailsConfig = {
-			...previous,
-			repo: { ...previous.repo, slug: SLUG },
-			ci: { enabled: true, runner: "ci-gate", requiredContext: "nuc-ci" },
-			gates: { ...previous.gates, pathCheck: false },
-		};
-		const { localReview: _localReview, ...gates } = wanted.gates;
-		const old = {
-			...wanted,
-			onboarding: { ...wanted.onboarding, questionnaireVersion: 2 },
-			commands: { ...wanted.commands, format: ["make", "format"] },
-			ci: { ...wanted.ci, budgetSeconds: 300.5 },
-			gates: { ...gates, prove: true, structureReview: false },
-			mergePolicies: wanted.mergePolicies.map(policy => ({ ...policy, proof: "required" })),
-		};
-		mkdirSync(join(s.root, ".agentrails"));
-		writeFileSync(s.config, JSON.stringify({ ...old, gates: { ...old.gates, localReview: "invalid" } }));
-		assert.match(await s.run("configure"), /gates.localReview: must be true or false/);
-		assert.equal(s.forms.length, 0);
-		writeFileSync(s.config, JSON.stringify(old));
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "invalid");
-		assert.match(await s.run("configure"), /has an invalid config/);
-		assert.equal(s.forms.length, 0, "a legacy config with unrelated pack problems must stay closed");
-		writeFileSync(join(s.root, "ledger.py"), "balance = 0\n");
-		git(s.root, "add", "ledger.py");
-		assert.match(await s.run("configure"), /config updated/);
-		assert.equal(s.forms.length, 1);
-		assert.deepEqual(s.read(), wanted);
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
-		assert.equal(existsSync(s.draft()), false);
-	}, TIMEOUT_MS);
-
 	test("rewrites only the Q&A sections, prefilled from the config", async () => {
 		const s = open({ form: preset => ({ ...preset, autonomy: "full", ci_runner: "none" }) });
 		const before: AgentRailsConfig = {
@@ -391,13 +356,12 @@ describe("/agentrails configure", () => {
 		assert.deepEqual(gates, MINIMAL.gates);
 	}, TIMEOUT_MS);
 
-	test("brings a config refused only for an older questionnaire version up to date; refuses other invalid configs", async () => {
+	test("requires a valid config or a completed onboarding draft before opening the form", async () => {
 		const s = open();
-		s.place({ ...MINIMAL, onboarding: { ...MINIMAL.onboarding, questionnaireVersion: 0 + 2 } });
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "invalid");
-		await s.run("configure");
-		assert.equal(s.read().onboarding.questionnaireVersion, 1);
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
+		const mismatched = { ...MINIMAL, onboarding: { ...MINIMAL.onboarding, questionnaireVersion: MINIMAL.onboarding.questionnaireVersion + 1 } };
+		s.place(mismatched);
+		assert.match(await s.run("configure"), /has an invalid config \(onboarding.questionnaireVersion.*run \/agentrails onboard first/);
+		assert.deepEqual(s.read(), mismatched);
 		s.place({ ...MINIMAL, commands: { commit: [] } });
 		assert.match(await s.run("configure"), /has an invalid config \(commands.commit.*\); run \/agentrails onboard first\.$/);
 		rmSync(s.config);
@@ -406,7 +370,7 @@ describe("/agentrails configure", () => {
 		s.session.reads.add("skill://setup-repo-proofs");
 		await s.record("commands", { commit: ["make", "gate"] });
 		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard first\. The onboarding draft still lacks checkers, structure, houseStyle, tests, the test-guidance stamp\./);
-		assert.equal(s.forms.length, 1, "configure opens no form before every setup section is recorded");
+		assert.equal(s.forms.length, 0, "configure opens no form before every setup section is recorded");
 	}, TIMEOUT_MS);
 });
 

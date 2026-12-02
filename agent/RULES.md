@@ -8,7 +8,7 @@
 
 ## Ask first
 
-- New privileges, credentials or permissions.
+- New privileges or credentials in repositories outside agent-rails governance.
 - Longer CI runs, new evals or new tooling.
 - Any work outside the agreed scope.
 

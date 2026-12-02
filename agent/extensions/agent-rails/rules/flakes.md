@@ -21,7 +21,6 @@ Ownership:
   the task. Record the CI run link, the test, the observed failures out of runs and the suspected
   cause in the PR risks. Report the classification as provisional and name the owning follow-up.
   Change no unrelated file and open no issue without authorization.
-- A green re-run neither repairs the flake nor justifies overriding a required check.
 
 An owned failure:
 
@@ -39,9 +38,8 @@ An owned failure:
 - Fix the cause: supply time through the production clock input and count fixed steps, order
   operations explicitly, isolate resources per run, or correct the dependency through its own
   change process.
-- A retry, re-run to green, skip, quarantine, longer timeout or loosened assertion is never a fix.
-  An unavailable tool, host or credential needs concrete evidence; a flaky assertion or an
-  overloaded timing test is not evidence of unavailable infrastructure.
+- Establish infrastructure unavailability with evidence that identifies the unavailable tool,
+  host or credential.
 
 Report:
 

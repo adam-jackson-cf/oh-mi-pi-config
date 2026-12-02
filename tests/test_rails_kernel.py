@@ -1,4 +1,4 @@
-"""Consumer boundaries for the rails judgment registry, dependency audit and structure review."""
+"""Consumer boundaries for the rails judgment registry and dependency-advisory triage."""
 
 import asyncio
 import copy

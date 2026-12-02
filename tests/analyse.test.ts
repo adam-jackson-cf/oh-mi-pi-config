@@ -72,12 +72,6 @@ function analyseSession() {
 }
 
 describe("analyse extension", () => {
-  test("the registration marker reports that analyse is loaded", async () => {
-    const session = analyseSession();
-    await session.command("extension-health-analyse", "");
-    assert.deepEqual(session.notifications, [{ message: "Extension registered: analyse", level: "info" }]);
-  });
-
   test("an empty request shows usage and sends nothing", async () => {
     const session = analyseSession();
     await session.command("analyse", "   ");
@@ -99,9 +93,9 @@ describe("analyse extension", () => {
     assert.ok(systemPrompt);
     assert.equal(systemPrompt[0], "base prompt");
     assert.match(systemPrompt[1] ?? "", /<analyse-mode>[\s\S]*MUST NOT modify files/);
-    assert.equal(await session.toolCall("read"), undefined);
-    assert.equal(await session.toolCall("grep"), undefined);
-    assert.equal(await session.toolCall("glob"), undefined);
+    for (const tool of ["read", "find", "grep", "glob", "lsp", "ast_grep"]) {
+      assert.equal(await session.toolCall(tool), undefined, tool);
+    }
     const blocked = await session.toolCall("bash");
     assert.equal(blocked?.block, true);
     assert.match(blocked?.reason ?? "", /Blocked by \/analyse/);

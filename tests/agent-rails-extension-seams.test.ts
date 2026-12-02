@@ -152,7 +152,7 @@ describe("agent-rails extension", () => {
 			assert.equal(isBlocked(blocked), true);
 			assert.ok(reasonOf(blocked).includes(`harness checks (guardrails) failed in ${h.root} (exit 1)`), String(blocked?.reason));
 			assert.ok(reasonOf(blocked).includes("harness finding: src/x.py"), String(blocked?.reason));
-			assert.ok(reasonOf(blocked).includes("Harness check settings come from .agentrails/config.json; the owner changes them through the setup-repo-proofs writer.") &&
+			assert.ok(reasonOf(blocked).includes("/agentrails configure and agentrails_config") &&
 				reasonOf(blocked).includes("do not reshape repo code to the harness copy"), "a harness-only finding points at the config's writer, not at reshaping repo code");
 			h.config();
 			rmSync(log);
@@ -622,7 +622,7 @@ test("PR URL selector accepts the checkout repository case-insensitively", async
 	} finally { h.cleanup(); }
 });
 
-test("required context blocks merge despite a structure review pass", async () => {
+test("required context blocks merge despite a structure-naming pass", async () => {
 	const h = harness();
 	try {
 		h.govern();
@@ -630,7 +630,7 @@ test("required context blocks merge despite a structure review pass", async () =
 
 		mockPrCi(h, [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], { head: ciHead, selector: "3" });
 		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
-		assert.equal(isBlocked(result), true, "the required context must block merge despite a structure review pass");
+		assert.equal(isBlocked(result), true, "the required context must block merge despite a structure-naming pass");
 		assert.ok(reasonOf(result).includes(`required CI context "gate" is missing for ${ciHead} in owner/repo`), result?.reason ?? "missing refusal reason");
 	} finally { h.cleanup(); }
 });
