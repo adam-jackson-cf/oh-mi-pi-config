@@ -15,10 +15,9 @@ from guardrails.context.changes import (
     range_finding,
     staged_range,
 )
-from guardrails.context.config import packs
+from guardrails.context.config import ownership, packs
 from guardrails.context.config.reader import checker_settings, config_section
 from guardrails.context.config.section_schema import ConfigValueError
-from guardrails.context.config.validator import CHECK_STEPS, DEFAULT_STEPS
 from guardrails.context.scope import git
 from guardrails.foundation.findings import Finding, config_label
 from guardrails.foundation.inventory import InventoryError, as_list, repo_paths
@@ -62,68 +61,34 @@ def selected_steps(
     declared: object, present: frozenset[str]
 ) -> tuple[list[str], list[Finding]]:
     if declared is None:
-        return [step for step in DEFAULT_STEPS if packs.serves(step, present)], []
+        return [
+            step for step in packs.default_steps() if packs.serves(step, present)
+        ], []
     steps = as_list(declared)
-    unknown = [step for step in steps if step not in CHECK_STEPS]
+    unknown = [step for step in steps if step not in packs.steps()]
     if not steps or unknown:
         message = (
             f"checkers.check.run names unknown steps {unknown}"
             if unknown
             else "checkers.check.run is empty"
         )
-        return [], [settings_finding(message, f"choose steps from {list(CHECK_STEPS)}")]
+        return [], [
+            settings_finding(message, f"choose steps from {list(packs.steps())}")
+        ]
     return list(dict.fromkeys(steps)), []
 
 
-def owned_steps(config: dict[str, Any]) -> tuple[dict[str, list[str]], list[Finding]]:
-    declared = checker_settings(config, CHECKER).get("repo")
-    if declared is None:
-        return {}, []
-    ownable = [*CHECK_STEPS, "naming", "structure"]
-    if not isinstance(declared, dict) or not declared:
-        return {}, [
-            settings_finding(
-                "checkers.check.repo must map steps to repo checker files",
-                'write {"<step>": ["<repo-relative checker path>", ...]}',
-            )
-        ]
-    findings = [
+def dead_settings(config: dict[str, Any], running: list[str]) -> list[Finding]:
+    return [
         settings_finding(
-            f"checkers.check.repo names {step!r}, which the repo cannot own",
-            f"choose steps from {ownable}",
+            f"checkers.{section} is read by no step that runs here: {list(readers)} "
+            "are off, carried by the repository's controls or for packs it lacks",
+            f"remove checkers.{section}",
         )
-        for step in declared
-        if step not in ownable
+        for section, readers in STEP_SETTINGS.items()
+        if section in config_section(config, "checkers")
+        and not any(step in running for step in readers)
     ]
-    findings += [
-        settings_finding(
-            f"checkers.check.repo.{step} must list the repo checker files",
-            "give a non-empty list of repo-relative checker paths",
-        )
-        for step, checkers in declared.items()
-        if not isinstance(checkers, list)
-        or not checkers
-        or not all(isinstance(checker, str) and checker.strip() for checker in checkers)
-    ]
-    return (dict(declared), []) if not findings else ({}, findings)
-
-
-def dead_settings(
-    config: dict[str, Any], configured: list[str], owned: dict[str, list[str]]
-) -> list[Finding]:
-    findings = []
-    for section, readers in STEP_SETTINGS.items():
-        if section not in config_section(config, "checkers"):
-            continue
-        wanted = [step for step in readers if step in configured or step in owned]
-        if wanted and all(step in owned for step in wanted):
-            findings.append(
-                settings_finding(
-                    f"checkers.{section} configures only repo-owned steps {wanted}",
-                    f"remove checkers.{section}; the repo's checkers carry those rules",
-                )
-            )
-    return findings
 
 
 def configured_steps(
@@ -131,24 +96,27 @@ def configured_steps(
 ) -> tuple[list[str], list[Finding]]:
     declared = checker_settings(config, CHECKER).get("run")
     steps, findings = selected_steps(declared, present)
-    owned, problems = owned_steps(config)
-    findings += problems
-    clash = sorted(set(as_list(declared)) & set(owned))
-    if clash:
+    owned = ownership.owned(config)
+    carried = [
+        step for step in as_list(declared) if ownership.step_owned(step, owned, present)
+    ]
+    if carried:
         findings.append(
             settings_finding(
-                f"checkers.check.run lists repo-owned steps {clash}",
-                "list a step in run or in repo, not both",
+                f"checkers.check.run lists {carried}, whose every rule the repository's "
+                "controls carry (checkers.check.repo)",
+                "remove them from run, or drop the rules from checkers.check.repo",
             )
         )
-    findings += dead_settings(config, steps, owned)
+    running = [step for step in steps if not ownership.step_owned(step, owned, present)]
+    findings += dead_settings(config, running)
     if findings:
         return [], findings
-    return [step for step in steps if step not in owned], []
+    return running, []
 
 
 def missing_checkers(repo: Path, config: dict[str, Any]) -> list[Finding]:
-    owned, _ = owned_steps(config)
+    owned = ownership.owned(config)
     if not owned:
         return []
     try:
@@ -161,12 +129,14 @@ def missing_checkers(repo: Path, config: dict[str, Any]) -> list[Finding]:
         ]
     return [
         settings_finding(
-            f"checkers.check.repo.{step} names {checker}, which is not in the repository",
-            "name the checker file the repo runs through commands.commit",
+            f"checkers.check.repo.{pack}.{rule} names {control}, which is not in the "
+            "repository",
+            "name the control file the repo runs through commands.commit",
         )
-        for step, checkers in owned.items()
-        for checker in checkers
-        if checker not in listed
+        for pack, rules in owned.items()
+        for rule, controls in rules.items()
+        for control in controls
+        if control not in listed
     ]
 
 

@@ -11,9 +11,13 @@ sys.path.insert(
 
 import pytest
 
+from guardrails.commands.check import placeholder_bodies, product_mocks
+from guardrails.commands.init import repo_controls
 from guardrails.commands.structure_naming import naming
+from guardrails.context.config import ownership
 from guardrails.context.config.suite_files import is_test_source
 from guardrails.foundation import conventions
+from guardrails.foundation.findings import catalogue_rules
 from guardrails.foundation.inventory import name_matches
 
 pytestmark = pytest.mark.fast
@@ -311,6 +315,72 @@ class LanguagePackTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 assert conventions.shebang_pack(line) is None
+
+
+def code_rule_languages(rule_id: str) -> dict[str, dict[str, object]]:
+    rule = next(rule for rule in catalogue_rules() if rule["id"] == rule_id)
+    languages: dict[str, dict[str, object]] = rule["contract"]["languages"]
+    return languages
+
+
+class CodeIntegrityPackTests(unittest.TestCase):
+    def test_every_pack_has_a_placeholder_checker_its_catalogue_entry_names(
+        self,
+    ) -> None:
+        packs = set(conventions.language_packs())
+        assert set(placeholder_bodies.CHECKS) == packs
+        assert set(code_rule_languages("CODE.no-placeholder-bodies")) == packs
+        for pack in sorted(packs):
+            with self.subTest(pack=pack):
+                vocabulary = conventions.placeholder_bodies(pack)
+                assert isinstance(vocabulary["exempt_files"], list)
+                assert vocabulary["exempt_paths"] == (
+                    "test_files" if pack == "go" else "test_source"
+                )
+
+    def test_every_pack_has_a_mock_checker_or_a_not_applicable_reason(self) -> None:
+        packs = set(conventions.language_packs())
+        catalogue = code_rule_languages("CODE.no-product-mocks")
+        assert set(catalogue) == packs
+        for pack in sorted(packs):
+            with self.subTest(pack=pack):
+                vocabulary = conventions.product_mocks(pack)
+                entry = catalogue[pack]
+                assert entry["libraries"] == vocabulary["libraries"]
+                assert entry.get("calls", []) == vocabulary["calls"]
+                if "not_applicable" in vocabulary:
+                    assert pack not in product_mocks.CHECKS
+                    assert vocabulary["not_applicable"]["reason"]
+                    assert entry["not_applicable"]
+                    assert vocabulary["libraries"] == vocabulary["calls"] == []
+                else:
+                    assert pack in product_mocks.CHECKS
+                    assert vocabulary["libraries"]
+                    assert "not_applicable" not in entry
+
+
+class RepoControlCoverageTests(unittest.TestCase):
+    def test_every_ownable_rule_covers_every_language_pack_once(self) -> None:
+        for rule in ownership.ownable_rules():
+            for pack in conventions.language_packs():
+                with self.subTest(rule=rule, pack=pack):
+                    excluded = ownership.not_applicable(rule, pack)
+                    carried = bool(ownership.pack_controls(rule, pack))
+                    judged = pack in ownership.harness_packs(rule)
+                    assert (excluded is None) == (carried or judged)
+                    assert excluded is None or excluded["reason"].strip()
+
+    def test_controls_name_known_kinds_and_catalogue_rows(self) -> None:
+        rows = {rule["id"] for rule in catalogue_rules()}
+        for rule, entry in ownership.controls_data()["controls"].items():
+            assert rule in rows
+            assert entry["source"]
+            for pack in set(entry) - {"source"}:
+                assert pack in conventions.language_packs()
+                for control in entry[pack]:
+                    with self.subTest(rule=rule, pack=pack, control=control):
+                        assert control["kind"] in repo_controls.CONTROL_KINDS
+                        assert control.get("catalogue", rule) in rows
 
 
 class TestSourceTests(unittest.TestCase):

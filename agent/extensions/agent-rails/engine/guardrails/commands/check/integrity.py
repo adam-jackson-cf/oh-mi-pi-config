@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from guardrails.commands.check import placeholder_bodies, product_code
 from guardrails.context.changes import (
     Change,
     DiffError,
@@ -16,12 +17,9 @@ from guardrails.context.changes import (
     range_finding,
 )
 from guardrails.context.config.house_style import apply_exceptions
-from guardrails.context.config.reader import checker_settings
-from guardrails.context.config.suite_files import is_test_source
 from guardrails.foundation import conventions
 from guardrails.foundation.findings import Finding
-from guardrails.foundation.inventory import as_list, matches_any
-from guardrails.foundation.source import comments, modules, python, tree, typescript
+from guardrails.foundation.source import comments, python, tree
 
 if TYPE_CHECKING:
     from ast_grep_py import SgNode
@@ -38,32 +36,6 @@ DIRECTIVE = re.compile(
     r".*(?:-\*-.*-\*-|vim:|vi:|ex:)|.*coding[:=]\s*[-\w.]+)"
 )
 PARSER_DIRECTIVE = re.compile(r"#\s*(?:syntax|escape)\s*=\s*\S+\s*", re.IGNORECASE)
-DECLARERS = frozenset({"typing", "typing_extensions", "abc"})
-CLASSES = frozenset({"class_definition"})
-FUNCTIONS = frozenset({"function_definition"})
-SCRIPT_CALLS = frozenset({"call_expression"})
-MOCK_MODULES = {
-    "mock",
-    "pytest_mock",
-    "unittest.mock",
-    "sinon",
-    "jest-mock",
-    "ts-mockito",
-    "testdouble",
-    "mock-require",
-    "proxyquire",
-}
-
-
-def mock_calls() -> frozenset[str]:
-    """The JavaScript runners' mock APIs called through their namespace (jest.mock,
-    vi.spyOn, mock.module): every dotted name the runner vocabularies list. A bare name
-    (bun's mock) is an imported binding, so it is not read."""
-    apis = conventions.data("javascript-patterns.json")["mock_apis"]
-    return frozenset(name for calls in apis.values() for name in calls if "." in name)
-
-
-MOCK_CALLS = mock_calls()
 
 
 def finding(rule: str, path: str, line: int, message: str) -> Finding:
@@ -86,109 +58,12 @@ def parser_directives(text: str, path: str) -> set[int]:
     return lines
 
 
-def product_source(path: str, config: dict[str, Any]) -> bool:
-    """Whether a file is product code the mock checks read: not test source and not a
-    path the check config excludes."""
-    excluded = as_list(checker_settings(config, "check").get("exclude"))
-    return not (is_test_source(path, config) or matches_any(path, excluded))
-
-
-def added_lines(node: SgNode, added: set[int]) -> list[int]:
-    return sorted(added.intersection(python.statement_lines(node)))
-
-
-def declaration_names(found: list[python.PythonImport]) -> dict[str, str]:
-    names = {
-        "Protocol": "Protocol",
-        "abstractmethod": "abstractmethod",
-        "overload": "overload",
-    }
-    for item in found:
-        if item.statement == "from" and not item.level and item.module in DECLARERS:
-            names.update(zip(item.bindings, item.names, strict=True))
-    return names
-
-
-def protocol_members(root: SgNode, names: dict[str, str]) -> set[int]:
-    members: set[int] = set()
-    for node in tree.of_kinds(root, CLASSES):
-        bases = node.field("superclasses")
-        if bases is not None and any(
-            (base.kind() == "identifier" and names.get(base.text()) == "Protocol")
-            or (
-                base.kind() == "attribute"
-                and (attribute := base.field("attribute")) is not None
-                and attribute.text() == "Protocol"
-            )
-            for base in tree.named(bases)
-        ):
-            members.update(
-                start(member) for member in python.members(node.field("body"))
-            )
-    return members
-
-
-def start(node: SgNode) -> int:
-    return node.range().start.index
-
-
 def docstring_findings(root: SgNode, path: str, added: set[int]) -> list[Finding]:
     return [
         finding(COMMENTS, path, number, "added docstring")
         for statement in python.docstrings(root)
-        for number in added_lines(statement, added)
+        for number in sorted(added.intersection(python.statement_lines(statement)))
     ]
-
-
-def placeholder_statement(item: SgNode) -> bool:
-    kind = item.kind()
-    if kind == "pass_statement":
-        return True
-    values = tree.named(item)
-    if kind == "expression_statement":
-        return len(values) == 1 and values[0].kind() == "ellipsis"
-    if kind != "raise_statement" or not values:
-        return False
-    raised = values[0]
-    if raised.kind() == "call":
-        raised = raised.field("function") or raised
-    return raised.kind() == "identifier" and raised.text() == "NotImplementedError"
-
-
-def placeholder_finding(
-    node: SgNode, path: str, added: set[int], names: dict[str, str]
-) -> Finding | None:
-    decorators = {
-        names.get(name, name)
-        for text in python.decorators(node)
-        for name in [text.split("(")[0].split(".")[-1].strip()]
-    }
-    body = node.field("body")
-    statements = [] if body is None else tree.named(body)
-    if body is not None and python.docstring(body) is not None:
-        statements = statements[1:]
-    if len(statements) != 1 or decorators.intersection({"abstractmethod", "overload"}):
-        return None
-    item = statements[0]
-    lines = added_lines(item, added)
-    if placeholder_statement(item) and lines:
-        return finding(PLACEHOLDERS, path, tree.line(item), "placeholder function body")
-    return None
-
-
-def mock_import_finding(item: python.PythonImport, path: str) -> Finding | None:
-    if item.level:
-        return None
-    names = [item.module]
-    if item.statement == "from":
-        names.extend(f"{item.module}.{name}" for name in item.names)
-    if any(
-        name == module or name.startswith(module + ".")
-        for name in names
-        for module in MOCK_MODULES
-    ):
-        return finding(MOCKS, path, item.line, "mock library imported in product code")
-    return None
 
 
 def python_findings(
@@ -198,33 +73,36 @@ def python_findings(
         root = tree.parse(path, text)
     except tree.SourceError as error:
         return [finding(COMMENTS, path, error.line or 1, str(error))]
-    found_imports = python.imports(root)
-    names = declaration_names(found_imports)
-    protocol_methods = protocol_members(root, names)
-    findings = [
+    return [
         *comment_findings(tree_comments(root, path), text, path, added),
         *docstring_findings(root, path, added),
+        *code_findings("python", root, path, added, config),
     ]
-    if not path.endswith(modules.stub_extension()):
-        for node in tree.of_kinds(root, FUNCTIONS):
-            if start(node) in protocol_methods:
-                continue
-            placeholder = placeholder_finding(node, path, added, names)
-            if placeholder is not None:
-                findings.append(placeholder)
-    if product_source(path, config):
-        ends: dict[int, int] = {}
-        for node in tree.of_kinds(root, python.IMPORT_KINDS):
-            ends[tree.line(node)] = max(
-                ends.get(tree.line(node), 0), tree.end_line(node)
+
+
+def code_findings(
+    language: str | None,
+    root: SgNode,
+    path: str,
+    added: set[int],
+    config: dict[str, Any],
+) -> list[Finding]:
+    if language is None:
+        return []
+    return [
+        *(
+            finding(PLACEHOLDERS, path, line, "placeholder function body")
+            for line in product_code.placeholder_lines(
+                language, root, path, added, config
             )
-        findings.extend(
-            mock
-            for item in found_imports
-            if added.intersection(range(item.line, ends[item.line] + 1))
-            and (mock := mock_import_finding(item, path)) is not None
-        )
-    return findings
+        ),
+        *(
+            finding(MOCKS, path, line, message)
+            for line, message in product_code.mock_sites(
+                language, root, path, added, config
+            )
+        ),
+    ]
 
 
 def tree_comments(root: SgNode, path: str) -> list[comments.Comment]:
@@ -241,8 +119,19 @@ def inspect(
         return python_findings(text, path, added, config)
     if language is not None:
         return script_findings(text, path, added, config)
-    found = comments.lexed(text, conventions.comment_syntax(path))
-    return comment_findings(found, text, path, added - parser_directives(text, path))
+    pack = conventions.source_pack(path, text.split("\n", 1)[0])
+    syntax = (
+        conventions.load_pack(pack)["comment_syntax"]
+        if pack
+        else conventions.comment_syntax(path)
+    )
+    findings = comment_findings(
+        comments.lexed(text, syntax), text, path, added - parser_directives(text, path)
+    )
+    if pack == "shell":
+        root = placeholder_bodies.shell_tree(text)
+        findings.extend(code_findings(pack, root, path, added, config))
+    return findings
 
 
 def comment_findings(
@@ -266,46 +155,14 @@ def comment_findings(
 def script_findings(
     text: str, path: str, added: set[int], config: dict[str, Any]
 ) -> list[Finding]:
-    """TypeScript, JavaScript and Go: the comments their grammar reads and, in
-    TypeScript and JavaScript product code, mock imports and mock API calls."""
     try:
         root = tree.parse(path, text)
     except tree.SourceError as error:
         return [finding(COMMENTS, path, error.line or 1, str(error))]
-    findings = comment_findings(tree_comments(root, path), text, path, added)
-    if tree.language_of(path) == "typescript" and product_source(path, config):
-        findings.extend(script_mock_findings(root, path, added))
-    return findings
-
-
-def mocked(specifier: str) -> bool:
-    return any(
-        specifier == module or specifier.startswith(module + "/")
-        for module in MOCK_MODULES
-    )
-
-
-def mock_call(node: SgNode) -> bool:
-    function = node.field("function")
-    return function is not None and "".join(function.text().split()) in MOCK_CALLS
-
-
-def script_mock_findings(root: SgNode, path: str, added: set[int]) -> list[Finding]:
-    findings = [
-        finding(MOCKS, path, tree.line(node), "mock call in product code")
-        for node in tree.of_kinds(root, SCRIPT_CALLS)
-        if tree.line(node) in added and mock_call(node)
+    return [
+        *comment_findings(tree_comments(root, path), text, path, added),
+        *code_findings(tree.language_of(path), root, path, added, config),
     ]
-    ends: dict[int, int] = {}
-    for node in tree.of_kinds(root, typescript.IMPORT_KINDS):
-        ends[tree.line(node)] = max(ends.get(tree.line(node), 0), tree.end_line(node))
-    findings.extend(
-        finding(MOCKS, path, item.line, "mock library imported in product code")
-        for item in typescript.imports(root)
-        if mocked(item.specifier)
-        and added.intersection(range(item.line, ends[item.line] + 1))
-    )
-    return findings
 
 
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:

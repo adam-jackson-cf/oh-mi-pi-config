@@ -18,6 +18,7 @@ import pytest
 
 from guardrails.commands import cli
 from guardrails.commands.adapters import entry_points
+from guardrails.commands.config import command as config_command
 from guardrails.context.config import section_schema, validator
 from guardrails.context.config.validator import ConfigError, OfferedQuestion
 from guardrails.foundation import decision_store
@@ -166,7 +167,7 @@ class Validation(unittest.TestCase):
             "checkers.check.run: must be a non-empty list of steps from "
             f"{list(validator.CHECK_STEPS)}",
             "exceptions[0].approvedBy: must be a non-blank string",
-            "exceptions[1]: must be an object",
+            f"exceptions[{len(config['exceptions']) - 1}]: must be an object",
         ]
 
     def test_an_unknown_skill_scope_names_its_options(self) -> None:
@@ -392,12 +393,61 @@ class Command(unittest.TestCase):
             ["commands.commit: must be a non-empty argv array of non-blank strings"],
         )
 
-    def test_list_rules_names_every_switchable_code_rule_once(self) -> None:
-        code, result = run_cli("--list-rules")
-        ids = [rule["id"] for rule in result["rules"]]
-        assert code == 0
-        assert ids == sorted(validator.code_check_rules())
-        assert all(rule["summary"] for rule in result["rules"])
+    def test_list_rules_offers_each_switchable_rule_its_packs_hold_and_excludes_the_rest(
+        self,
+    ) -> None:
+        repos = {
+            "python": ({"python"}, ["src/app.py"]),
+            "typescript": ({"typescript"}, ["web/app.ts", "package.json"]),
+            "javascript": ({"typescript"}, ["web/app.js"]),
+            "go": ({"go"}, ["cmd/tool/main.go"]),
+            "shell": ({"shell"}, [".githooks/pre-commit"]),
+            "none": (set(), ["README.md"]),
+        }
+        offered: dict[str, set[str]] = {}
+        for name, (present, paths) in repos.items():
+            result = config_command.listed_rules(frozenset(present), paths)
+            ids = [rule["id"] for rule in result["rules"]]
+            excluded = [rule["id"] for rule in result["not_applicable"]]
+            assert sorted(ids + excluded) == sorted(validator.code_check_rules()), name
+            assert all(rule["summary"] for rule in result["rules"]), name
+            assert all(rule["reason"] for rule in result["not_applicable"]), name
+            offered[name] = set(ids)
+        families = (
+            "RUFF.",
+            "MYPY.",
+            "PYQ",
+            "PYS",
+            "TSC.",
+            "OXLINT.",
+            "PRETTIER.",
+            "GOLANGCI.",
+            "SHELLCHECK.",
+            "SHFMT.",
+        )
+        held = {
+            name: {
+                family
+                for family in families
+                if any(rule.startswith(family) for rule in ids)
+            }
+            for name, ids in offered.items()
+        }
+        assert held == {
+            "python": {"RUFF.", "MYPY.", "PYQ", "PYS"},
+            "typescript": {"TSC.", "OXLINT.", "PRETTIER."},
+            "javascript": {"OXLINT."},
+            "go": {"GOLANGCI."},
+            "shell": {"SHELLCHECK.", "SHFMT."},
+            "none": set(),
+        }
+        assert {"FANOUT.general", "FANOUT.large-module"} <= offered["python"]
+        assert "FANOUT.general" in offered["typescript"]
+        assert "FANOUT.large-module" not in offered["typescript"]
+        assert not {"FANOUT.general", "CODE.no-product-mocks"} & offered["shell"]
+        assert "STRUCT.dependency-direction" not in offered["shell"]
+        assert "STRUCT.prefix-folder" not in offered["go"]
+        assert all("CODE.no-comments" in ids for ids in offered.values())
 
     def test_list_questions_names_the_offered_questions_with_their_modes(
         self,

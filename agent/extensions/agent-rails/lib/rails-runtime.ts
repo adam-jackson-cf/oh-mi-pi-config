@@ -1,4 +1,4 @@
-import { access, readFile, realpath, stat } from "node:fs/promises";
+import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -221,11 +221,27 @@ const GIT_RETARGET_OPTIONS = ["--git-dir", "--work-tree", "--namespace", "--supe
 // Programs that run what their arguments name: refused when any argument mentions git, gh, hub or omp.
 const LAUNCHERS = new Set(["find", "xargs", "parallel", "watch", "script", "caffeinate", "su", "doas", "ssh", "tmux", "screen",
 	"flock", "chronic", "unbuffer", "stdbuf", "setsid", "systemd-run", "entr", "expect", "fish", "pwsh", "launchctl",
-	"awk", "gawk", "nawk", "mawk", "sed", "gsed", "perl", "ruby", "php", "osascript", "lua", "deno", "tclsh", "Rscript"]);
-// Interpreters whose inline-code flags or script file the rails read for git, gh, hub or omp words.
-const INTERPRETERS = new Map<string, string[]>(Object.entries({
-	python: ["-c"], node: ["-e", "--eval", "-p", "--print"], nodejs: ["-e", "--eval", "-p", "--print"], bun: ["-e", "--eval", "-p", "--print"],
+	"awk", "gawk", "nawk", "mawk", "sed", "gsed", "perl", "ruby", "php", "osascript", "lua", "tclsh", "Rscript"]);
+// Interpreters and TypeScript runners whose inline code or script file the rails read for git, gh, hub or omp words:
+// inline names the inline-code flags, valued the options that take a value, subcommands a leading word before the script.
+type Runner = { inline: string[]; valued: string[]; subcommands: string[] };
+const NODE_INLINE = ["-e", "--eval", "-p", "--print"];
+const NODE_VALUED = ["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--input-type"];
+const NODE: Runner = { inline: NODE_INLINE, valued: NODE_VALUED, subcommands: [] };
+const TS_NODE: Runner = { inline: NODE_INLINE, valued: [...NODE_VALUED, "-P", "--project", "-O", "--compiler-options", "--compiler", "-I", "--ignore"], subcommands: [] };
+const INTERPRETERS = new Map<string, Runner>(Object.entries({
+	python: { inline: ["-c"], valued: [], subcommands: [] }, node: NODE, nodejs: NODE,
+	bun: { inline: NODE_INLINE, valued: [...NODE_VALUED, "--preload", "--cwd", "--tsconfig-override"], subcommands: ["run"] },
+	tsx: { inline: NODE_INLINE, valued: [...NODE_VALUED, "--tsconfig"], subcommands: ["watch"] }, "ts-node": TS_NODE, "ts-node-esm": TS_NODE,
+	deno: { inline: ["eval"], valued: ["-c", "--config", "--import-map", "--location", "--lock", "--cert", "--seed", "--v8-flags"], subcommands: ["run"] },
 }));
+// A script file a runner names: when it does not exist before the command, the command may write it first.
+const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?|py)$/;
+// go run build flags that take a value, and those that run another program around the build or the binary.
+const GO_VALUED = ["-asmflags", "-buildmode", "-compiler", "-gccgoflags", "-gcflags", "-installsuffix", "-ldflags", "-mod", "-modfile",
+	"-overlay", "-pgo", "-pkgdir", "-tags", "-toolexec", "-exec", "-p", "-covermode", "-coverpkg"];
+const GO_PROGRAM_FLAGS = ["-exec", "-toolexec"];
+const GO_FILE = /\.go$/;
 // Programs that never run their arguments as commands.
 const INERT = new Set(["echo", "printf", "cat", "ls", "rg", "grep", "egrep", "fgrep", "head", "tail", "wc", "jq", "yq", "diff",
 	"cmp", "stat", "file", "test", "[", "true", "false", "pwd", "basename", "dirname", "realpath", "readlink", "date", "sort",
@@ -442,6 +458,38 @@ async function interpreterScript(target: string | undefined, cwd: string | undef
 	const found = await stat(path).catch(() => null);
 	if (!found?.isFile()) return undefined;
 	return found.size <= SCRIPT_BYTES ? readFile(path, "utf8") : "git";
+}
+
+function runnerTarget(words: string[], runner: Runner): number {
+	let index = runner.subcommands.includes(words[0] ?? "") ? 1 : 0;
+	for (; index < words.length; index++) {
+		const word = words[index] ?? "";
+		if (word === "--") return index + 1;
+		if (!word.startsWith("-")) return index;
+		if (runner.valued.includes(word)) index++;
+	}
+	return index;
+}
+
+function goTargetCount(words: string[]): number {
+	const args = words.findIndex(word => !GO_FILE.test(word));
+	if (args < 0) return words.length;
+	return Math.max(args, 1);
+}
+
+async function goPackageFiles(pattern: string | undefined, cwd: string | undefined): Promise<string[] | undefined> {
+	if (!pattern || !/^\.{0,2}(?:\/|$)/.test(pattern) || pattern.includes("...")) return undefined;
+	const dir = await directory(pattern, cwd);
+	if (!dir) return undefined;
+	return (await readdir(dir)).filter(name => GO_FILE.test(name) && !name.endsWith("_test.go")).map(name => join(dir, name));
+}
+
+// The Go source go run builds: its named files, or a local package folder's files; undefined when the rails cannot read it.
+async function goSource(names: string[], cwd: string | undefined): Promise<string | undefined> {
+	const files = names.length && names.every(name => GO_FILE.test(name)) ? names : await goPackageFiles(names[0], cwd);
+	if (!files?.length) return undefined;
+	const texts = await Promise.all(files.map(file => interpreterScript(file, cwd)));
+	return texts.includes(undefined) ? undefined : texts.join("\n");
 }
 
 const CI_RUNNER = resolve(import.meta.dir, "../../../../scripts/ci_runner.py");
@@ -797,11 +845,12 @@ class ShellScan {
 	// other program that names git, gh, hub or omp in its arguments fail closed.
 	async other(word: string, executable: string): Promise<void> {
 		const name = /^(?:python|pypy)[\d.]*$/.test(executable) ? "python" : executable;
-		const inline = INTERPRETERS.get(name);
+		const runner = INTERPRETERS.get(name);
 		if (name === "omp") this.omp();
-		else if (inline) await this.interpreter(executable, inline);
+		else if (name === "go") await this.go();
+		else if (runner) await this.interpreter(executable, runner);
 		else this.program(name, executable);
-		if (word.includes("/") && !inline) await this.scriptFile(word, true, true);
+		if (word.includes("/") && !runner) await this.scriptFile(word, true, true);
 	}
 
 	program(name: string, executable: string): void {
@@ -818,16 +867,55 @@ class ShellScan {
 		throw new RailError("omp-in-bash", "omp in bash starts an agent outside the rails; use the task tool for subagents");
 	}
 
-	async interpreter(executable: string, inline: string[]): Promise<void> {
-		if (this.words.some(item => inline.includes(item.split("=")[0] ?? ""))) {
+	async interpreter(executable: string, runner: Runner): Promise<void> {
+		if (this.words.some(item => runner.inline.includes(item.split("=")[0] ?? ""))) {
 			if (this.words.some(mentionsGit)) throw unseen(`inline ${executable} code`);
 			return;
 		}
 		if (/^(?:python|pypy)/.test(executable)) { await this.python(executable); return; }
-		const target = this.words.find(item => !item.startsWith("-"));
+		const at = runnerTarget(this.words, runner);
+		const target = this.words[at];
 		if (this.readsStdin(executable, target)) return;
+		if (this.words.slice(at + 1).some(isProcessWord)) throw unseen(`${executable} ${target}`);
+		await this.runnerScript(executable, target);
+	}
+
+	async runnerScript(executable: string, target: string | undefined): Promise<void> {
 		const text = await interpreterScript(target, this.cwd);
 		if (text !== undefined && mentionsGit(text)) throw unseen(`${executable} ${target}`);
+		if (text === undefined && SCRIPT_FILE.test(target ?? "")) this.refuseWithGitWord(`script ${target}, which does not exist before this command`);
+	}
+
+	async go(): Promise<void> {
+		const cwd = await this.goDirectory();
+		if (this.words[0] !== "run") { this.program("go", "go"); return; }
+		this.words.shift();
+		this.goRunFlags();
+		const count = goTargetCount(this.words);
+		const called = `go run ${this.words.slice(0, count).join(" ")}`;
+		if (this.words.slice(count).some(isProcessWord)) throw unseen(called);
+		const text = await goSource(this.words.slice(0, count), cwd);
+		if (text === undefined) {
+			throw new RailError("git-unseen", `${called} builds Go source the rails cannot read, so it may run git, gh, hub or omp where the rails cannot check it; run a local Go file or package folder (go run ./cmd/<name>)`);
+		}
+		if (mentionsGit(text)) throw unseen(called);
+	}
+
+	async goDirectory(): Promise<string | undefined> {
+		const option = this.words[0] ?? "";
+		if (!/^--?C(?:=|$)/.test(option)) return this.cwd;
+		this.words.shift();
+		return directory(option.includes("=") ? option.slice(option.indexOf("=") + 1) : this.words.shift(), this.cwd);
+	}
+
+	goRunFlags(): void {
+		while (this.words[0]?.startsWith("-")) {
+			const option = this.words.shift() ?? "";
+			if (option === "--") return;
+			const name = option.replace(/^--/, "-").split("=")[0] ?? "";
+			if (GO_PROGRAM_FLAGS.includes(name)) this.refuseWithGitWord(`go run ${name}, which runs another program`);
+			if (GO_VALUED.includes(name) && !option.includes("=")) this.words.shift();
+		}
 	}
 
 	async python(executable: string): Promise<void> {

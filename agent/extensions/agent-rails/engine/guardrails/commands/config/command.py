@@ -5,9 +5,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from guardrails.context.config import validator
+from guardrails.commands.config import rule_packs
+from guardrails.context.config import packs, validator
 from guardrails.context.config.validator import ConfigError
 from guardrails.foundation.findings import catalogue_rules
+from guardrails.foundation.inventory import InventoryError
 
 DESCRIPTION = """Validate an agent-rails config (<main checkout>/.agentrails/config.json).
 
@@ -18,14 +20,16 @@ Each problem is a CONFIG.complete problem: a value missing, malformed or contrad
                                  checkers.check.run may not name a step for a missing pack
   --file PATH [--slug OWNER/NAME]  any config file; --slug checks repo.slug against it
   --section NAME --file PATH     one section value
-  --list-rules                   the code-check rule ids gates.rules may switch off
+  --list-rules DIR               the code-check rule ids gates.rules may switch off that
+                                 apply to the language packs DIR's checkout holds, and
+                                 each one that does not, with its reason
   --list-questions               the judgment questions the judgments section may override
   --needed-approvals PATH [--previous PATH]  the owner approvals a tests section needs
                                  for fast-tier limits raised over the previous section
 
 A check prints one JSON line {ok, kind, path, problems}; it exits 0 when ok and 1 otherwise.
 kind is ok, missing, invalid, unresolved or outside. A list prints one JSON line,
-{rules: [{id, summary}]}, {questions: [{key, mode, shadowable}]} or
+{rules: [{id, summary}], not_applicable: [{id, reason}]}, {questions: [{key, mode, shadowable}]} or
 {approvals: [{kind, target, detail}]}, and exits 0.
 """
 
@@ -40,7 +44,10 @@ def parser() -> argparse.ArgumentParser:
     target.add_argument("--repo", type=Path, help="a directory in the repository")
     target.add_argument("--file", type=Path, help="a config or section file")
     target.add_argument(
-        "--list-rules", action="store_true", help="list the switchable code rules"
+        "--list-rules",
+        type=Path,
+        metavar="DIR",
+        help="list the switchable code rules for a repository's language packs",
     )
     target.add_argument(
         "--list-questions",
@@ -80,14 +87,22 @@ def checked_file(path: Path, slug: str | None, section: str | None) -> dict[str,
     return outcome("invalid" if problems else "ok", path, problems)
 
 
-def listed_rules() -> dict[str, Any]:
+def listed_rules(present: frozenset[str], paths: list[str]) -> dict[str, Any]:
     summaries = {rule["id"]: rule.get("summary", "") for rule in catalogue_rules()}
-    return {
-        "rules": [
-            {"id": ident, "summary": summaries[ident]}
-            for ident in sorted(validator.code_check_rules())
-        ]
-    }
+    rules: list[dict[str, str]] = []
+    excluded: list[dict[str, str]] = []
+    for ident in sorted(validator.code_check_rules()):
+        reason = rule_packs.not_applicable_reason(ident, present, paths)
+        if reason is None:
+            rules.append({"id": ident, "summary": summaries[ident]})
+        else:
+            excluded.append({"id": ident, "reason": reason})
+    return {"rules": rules, "not_applicable": excluded}
+
+
+def repo_rules(repo: Path) -> dict[str, Any]:
+    paths = packs.owned_paths(repo, {})
+    return listed_rules(packs.packs_of(repo, paths), paths)
 
 
 def listed_questions() -> dict[str, Any]:
@@ -129,7 +144,9 @@ def main(argv: list[str]) -> int:
     root = parser()
     args = root.parse_args(argv)
     listing = (
-        args.list_rules or args.list_questions or args.needed_approvals is not None
+        args.list_rules is not None
+        or args.list_questions
+        or args.needed_approvals is not None
     )
     if listing and (args.slug is not None or args.section is not None):
         root.error(
@@ -141,8 +158,14 @@ def main(argv: list[str]) -> int:
         result, code = needed(args.needed_approvals, args.previous)
         print(json.dumps(result))
         return code
+    if args.list_rules is not None:
+        try:
+            print(json.dumps(repo_rules(args.list_rules)))
+        except InventoryError as error:
+            root.error(f"--list-rules {args.list_rules}: {error}")
+        return 0
     if listing:
-        print(json.dumps(listed_rules() if args.list_rules else listed_questions()))
+        print(json.dumps(listed_questions()))
         return 0
     if args.repo is not None and (args.slug is not None or args.section is not None):
         root.error("--slug and --section go with --file, not --repo")

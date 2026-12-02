@@ -131,8 +131,11 @@ class InitCase(unittest.TestCase):
         (self.repo / "pyproject.toml").write_text(
             '[project]\nname = "target"\nrequires-python = ">=3.11"\n'
         )
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts/build.py").write_text("")
         self.server = self.executable("pyright-langserver", FAKE_SERVER)
-        self.executable("typescript-language-server", FAKE_SERVER)
+        for server in ("typescript-language-server", "gopls", "bash-language-server"):
+            self.executable(server, FAKE_SERVER)
         self.use_path(self.server.parent, os.environ.get("PATH", ""))
 
     def use_path(self, *directories: str | Path) -> None:
@@ -217,7 +220,7 @@ class DraftSectionTests(InitCase):
             {
                 "stack": "python",
                 "server": "pyright-langserver",
-                "install": lsp.STACKS[0].install,
+                "install": lsp.servers()[0].install,
             }
         ]
         assert drafted["tests"]["tiers"]["t1"] == {
@@ -447,21 +450,30 @@ class RepoControlTests(InitCase):
         self.write("src/target/__init__.py", "")
         git(self.repo, "add", "-A")
 
-    def test_the_repository_s_own_pack_gate_takes_the_steps_its_files_carry(
+    def test_the_repository_s_own_pack_gate_takes_the_rules_its_files_carry(
         self,
     ) -> None:
         self.track_gate("checks/gate", ("code_rules.py", "fanout.py", "scalability.py"))
         code, output = self.init()
         assert code == 0, output
         home = "checks/gate/python_quality"
+        quality = [f"{home}/code_rules.py"]
         assert self.draft()["checkers"]["check"]["repo"] == {
-            "python-quality": [f"{home}/code_rules.py"],
-            "python-fanout": [f"{home}/fanout.py"],
-            "python-scalability": [f"{home}/scalability.py"],
+            "python": {
+                "FANOUT.general": [f"{home}/fanout.py"],
+                "FANOUT.large-module": [f"{home}/fanout.py"],
+                **dict.fromkeys(
+                    ("PYQ200", "PYQ203", "PYQ220", "PYQ221")
+                    + ("PYQ230", "PYQ231", "PYQ299"),
+                    quality,
+                ),
+                "PYS000": [f"{home}/scalability.py"],
+                "PYS250": [f"{home}/scalability.py"],
+            }
         }
         assert (
-            f"init: checkers.check.repo.python-fanout: the repository's own "
-            f"{home}/fanout.py carries this step" in output
+            f"init: checkers.check.repo.python.FANOUT.general: the repository's own "
+            f"{home}/fanout.py carries this rule" in output
         )
         assert not HARNESS_NAME.search(output), output
 
@@ -472,10 +484,144 @@ class RepoControlTests(InitCase):
         self.write("gate/python_quality/code_rules.py", "VALUE = 1\n")
         code, output = self.init()
         assert code == 0, output
+        scalability = ["gate/python_quality/scalability.py"]
         assert self.draft()["checkers"]["check"] == {
             "run": ["python-fanout"],
-            "repo": {"python-scalability": ["gate/python_quality/scalability.py"]},
+            "repo": {"python": {"PYS000": scalability, "PYS250": scalability}},
         }
+
+    def owned_after_init(self, files: dict[str, str]) -> tuple[dict[str, Any], str]:
+        for path, text in files.items():
+            self.write(path, text)
+        git(self.repo, "add", "-A")
+        code, output = self.init()
+        assert code == 0, output
+        assert not HARNESS_NAME.search(output), output
+        owned: dict[str, Any] = (
+            self.draft()["checkers"].get("check", {}).get("repo", {})
+        )
+        return owned, output
+
+    def test_a_typescript_lint_config_carries_fan_out_only_at_the_catalogue_limit(
+        self,
+    ) -> None:
+        source = {"web/cart.ts": "export const total = 1;\n"}
+        limit = {"max": 10}
+        cases = {
+            "oxlint at the limit": (
+                ".oxlintrc.json",
+                {
+                    "plugins": ["import"],
+                    "rules": {"import/max-dependencies": ["error", limit]},
+                },
+                "",
+            ),
+            "eslint stricter": (
+                ".eslintrc.json",
+                {
+                    "plugins": ["import"],
+                    "rules": {"import/max-dependencies": [2, {"max": 6}]},
+                },
+                "",
+            ),
+            "looser": (
+                ".oxlintrc.json",
+                {
+                    "plugins": ["import"],
+                    "rules": {"import/max-dependencies": ["error", {"max": 15}]},
+                },
+                "sets import/max-dependencies max to 15, not at most the catalogue's 10",
+            ),
+            "warning only": (
+                ".oxlintrc.json",
+                {
+                    "plugins": ["import"],
+                    "rules": {"import/max-dependencies": ["warn", limit]},
+                },
+                "does not enable import/max-dependencies at error",
+            ),
+            "plugin missing": (
+                ".oxlintrc.json",
+                {
+                    "plugins": ["eslint"],
+                    "rules": {"import/max-dependencies": ["error", limit]},
+                },
+                "does not load the import plugin import/max-dependencies needs",
+            ),
+            "no lint config": (
+                None,
+                {},
+                'add import/max-dependencies ["error", {"max": 10}]',
+            ),
+        }
+        for name, (config_file, settings, gap) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                files = dict(source)
+                if config_file:
+                    files[config_file] = json.dumps(settings)
+                owned, output = self.owned_after_init(files)
+                if gap:
+                    assert owned == {}
+                    assert (
+                        "init: typescript FANOUT.general: no repository control "
+                        in output
+                    )
+                    assert gap in output, output
+                else:
+                    assert owned == {"typescript": {"FANOUT.general": [config_file]}}
+                assert "FANOUT.large-module" not in output
+
+    def test_golangci_lint_carries_go_layering_and_process_deadlines(self) -> None:
+        forbid = {"forbid": [{"pattern": "^exec\\.Command$"}]}
+        depguard = {"rules": {"core": {"deny": [{"pkg": "example.com/app/cli"}]}}}
+        enabled = {
+            "version": "2",
+            "linters": {
+                "enable": ["forbidigo", "depguard"],
+                "settings": {"forbidigo": forbid, "depguard": depguard},
+            },
+        }
+        cases = {
+            "json": (
+                ".golangci.json",
+                json.dumps(enabled),
+                {"STRUCT.dependency-direction", "TEST.subprocess-timeouts"},
+            ),
+            "toml": (
+                ".golangci.toml",
+                'version = "2"\n[linters]\ndefault = "all"\n'
+                '[linters.settings.forbidigo]\nforbid = ["^exec\\\\.Command$"]\n',
+                {"TEST.subprocess-timeouts"},
+            ),
+            "version 1": (
+                ".golangci.json",
+                json.dumps({**enabled, "version": "1"}),
+                set(),
+            ),
+            "yaml": (".golangci.yml", "version: '2'\n", set()),
+        }
+        for name, (config_file, text, rules) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                owned, output = self.owned_after_init({
+                    "go.mod": "module example.com/app\n",
+                    "svc/cart.go": "package svc\n",
+                    config_file: text,
+                })
+                assert owned == (
+                    {"go": dict.fromkeys(sorted(rules), [config_file])} if rules else {}
+                )
+                if "TEST.subprocess-timeouts" not in rules:
+                    assert (
+                        "init: go TEST.subprocess-timeouts: no repository control"
+                        in output
+                    )
+                if name == "yaml":
+                    assert (
+                        "init: go STRUCT.dependency-direction: guardrails check judges it; .golangci.yml not read"
+                        in output
+                    )
 
 
 class RequiredChecksTests(InitCase):
@@ -851,15 +997,25 @@ class LanguageNativeConfigTests(InitCase):
         )
         assert "lacks TSC.noImplicitOverride" in self.init()[1]
 
-    def test_a_zsh_only_repo_gets_the_shell_configs(self) -> None:
-        self.write("bin/run.zsh", "#!/bin/zsh\nprint ok\n")
-        code, output = self.init()
-        assert code == 0, output
-        for name in (".shellcheckrc", ".editorconfig"):
-            assert (
-                f"native: proposed {name} (apply it to the repository as a fix)"
-                in output
-            )
+    def test_a_shell_only_repo_by_suffix_or_shebang_gets_the_shell_configs(
+        self,
+    ) -> None:
+        for path, text in (
+            ("bin/run.zsh", "#!/bin/zsh\nprint ok\n"),
+            (".githooks/pre-commit", "#!/usr/bin/env bash\nexec make check\n"),
+        ):
+            with self.subTest(path=path):
+                script = self.write(path, text)
+                git(self.repo, "add", path)
+                code, output = self.init()
+                git(self.repo, "rm", "-q", "--cached", path)
+                script.unlink()
+                assert code == 0, output
+                for name in (".shellcheckrc", ".editorconfig"):
+                    assert (
+                        f"native: proposed {name} (apply it to the repository as a fix)"
+                        in output
+                    )
 
     def test_existing_linters_are_kept_and_never_doubled(self) -> None:
         self.write("package.json", "{}\n")
