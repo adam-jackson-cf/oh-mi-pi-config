@@ -200,7 +200,7 @@ def test_t1_runs_fast_pytest_under_the_guards_and_bun_files_outside_the_seams(
 
 @pytest.mark.parametrize(
     ("cpus", "bun_workers", "pytest_workers"),
-    [(1, 1, 1), (2, 1, 1), (8, 3, 5), (16, 6, 10)],
+    [(1, 1, 1), (2, 1, 1), (8, 4, 4), (16, 8, 8)],
 )
 def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
     checkout: Any, cpus: int, bun_workers: int, pytest_workers: int
