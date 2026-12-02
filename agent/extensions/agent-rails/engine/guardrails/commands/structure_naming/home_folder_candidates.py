@@ -17,7 +17,11 @@ from collections.abc import Collection
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from guardrails.commands.structure_naming.scan_scope import checked, language_list
+from guardrails.commands.structure_naming.scan_scope import (
+    checked,
+    excluded_paths,
+    language_list,
+)
 from guardrails.context.changes import DiffError, file_at
 from guardrails.context.code_index import embedding, repo_index
 from guardrails.context.code_index.definitions import Definition
@@ -114,17 +118,21 @@ def folder_state(
 
 
 def candidates(
-    repo: Path, base: str, head: str, languages: Collection[str]
+    repo: Path,
+    base: str,
+    head: str,
+    languages: Collection[str],
+    excluded: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The changed files of `languages` whose nearest folder beats their own by the margin."""
-    index = repo_index.build(repo, head)
+    index = repo_index.build(repo, head, excluded_paths=excluded)
     vectors = file_vectors(index)
     grammar = {item.path: item.grammar for item in index.definitions}
     folders: dict[str, list[str]] = defaultdict(list)
     for path in vectors:
         folders[folder_of(path)].append(path)
     found = []
-    for path in repo_index.changed_paths(repo, base, head):
+    for path in repo_index.changed_paths(repo, base, head, excluded):
         language = language_of(path)
         if path not in vectors or language not in languages:
             continue
@@ -172,7 +180,9 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     args = parse.parse_args(argv)
     try:
         languages = checked(args.languages, READS)
-        found = candidates(repo, args.base, args.head, languages)
+        found = candidates(
+            repo, args.base, args.head, languages, excluded_paths(config)
+        )
     except (
         DiffError,
         InventoryError,

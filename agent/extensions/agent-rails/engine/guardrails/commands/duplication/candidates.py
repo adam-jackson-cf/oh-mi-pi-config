@@ -17,8 +17,9 @@ from guardrails.context.code_index import embedding, library, repo_index
 from guardrails.context.code_index.definitions import Definition, evidence, extract
 from guardrails.context.code_index.languages import grammar_for
 from guardrails.context.code_index.repo_index import Index
+from guardrails.context.config.reader import excluded_paths
 from guardrails.foundation.findings import Finding
-from guardrails.foundation.inventory import InventoryError
+from guardrails.foundation.inventory import InventoryError, matches_any
 from guardrails.host.process import run_bytes
 
 RULE = "DUPLICATION.candidates"
@@ -43,14 +44,17 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout.decode()
 
 
-def working_overlay(repo: Path) -> dict[str, str]:
+def working_overlay(repo: Path, excluded: list[str] | None = None) -> dict[str, str]:
     """Uncommitted code files: their working-tree text replaces HEAD's in the index."""
+    patterns = excluded or []
     rows = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all")
     paths = [row[3:] for row in rows.split("\0") if len(row) > 3 and row[1] != "D"]
     return {
         path: (repo / path).read_text(errors="replace")
         for path in paths
-        if grammar_for(path) and (repo / path).is_file()
+        if grammar_for(path)
+        and not matches_any(path, patterns)
+        and (repo / path).is_file()
     }
 
 
@@ -154,26 +158,40 @@ def repo_pairs(
     ], left_out
 
 
-def _targets_for_range(repo: Path, base: str, head: str) -> list[Definition]:
+def _targets_for_range(
+    repo: Path, base: str, head: str, excluded: list[str] | None = None
+) -> list[Definition]:
     targets = []
-    for path in repo_index.changed_paths(repo, base, head):
+    for path in repo_index.changed_paths(repo, base, head, excluded):
         after = file_at(repo, head, path)
         if after is not None:
             targets += changed_definitions(path, file_at(repo, base, path), after)
     return targets
 
 
-def candidates(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
+def candidates(
+    repo: Path, args: argparse.Namespace, excluded: list[str] | None = None
+) -> dict[str, Any]:
+    patterns = excluded or []
     if args.event == "edit":
-        overlay = working_overlay(repo)
+        if matches_any(args.path, patterns):
+            return {
+                "targets": [],
+                "definitions": 0,
+                "pairs": [],
+                "uncovered": [],
+                "library_pairs": [],
+                "library_uncovered": [],
+            }
+        overlay = working_overlay(repo, patterns)
         proposed = Path(args.content_file).read_text()
         on_disk = overlay.get(args.path) or file_at(repo, "HEAD", args.path)
         overlay[args.path] = proposed
         targets = changed_definitions(args.path, on_disk, proposed)
-        index = repo_index.build(repo, "HEAD", overlay)
+        index = repo_index.build(repo, "HEAD", overlay, excluded_paths=patterns)
     else:
-        targets = _targets_for_range(repo, args.base, args.head)
-        index = repo_index.build(repo, args.head)
+        targets = _targets_for_range(repo, args.base, args.head, patterns)
+        index = repo_index.build(repo, args.head, excluded_paths=patterns)
     found = library.pairs(repo, targets, index)
     pairs, left_out = repo_pairs(index, targets)
     return {
@@ -213,7 +231,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
             )
         ]
     try:
-        result = candidates(repo, args)
+        result = candidates(repo, args, excluded_paths(config))
     except (
         DiffError,
         InventoryError,
