@@ -265,7 +265,7 @@ class GoSourceSetTests(unittest.TestCase):
         isolation = [
             (item.path, item.message)
             for item in found
-            if item.rule_id == "TEST.fast-tier-isolation"
+            if item.rule_id == "TEST.t1-isolation"
         ]
         assert isolation == [
             (

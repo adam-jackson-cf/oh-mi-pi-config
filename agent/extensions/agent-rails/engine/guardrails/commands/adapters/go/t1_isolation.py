@@ -19,7 +19,7 @@ from guardrails.foundation.source import go as go_source, tree
 if TYPE_CHECKING:
     from ast_grep_py import SgNode
 
-RULE = "TEST.fast-tier-isolation"
+RULE = "TEST.t1-isolation"
 TAGS = re.compile(r"[\w.]+")
 
 
@@ -44,7 +44,7 @@ def constraint_tags(root: SgNode) -> frozenset[str]:
 
 
 def forbidden(import_path: str) -> bool:
-    guard = vocabulary()["fast_tier"]
+    guard = vocabulary()["t1_isolation"]
     return import_path in guard["imports"] or any(
         import_path == item or import_path.startswith(item + "/")
         for item in guard["import_trees"]

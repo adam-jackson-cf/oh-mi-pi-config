@@ -48,12 +48,12 @@ def parser() -> argparse.ArgumentParser:
 def lint_action(
     repo: Path, config: dict[str, Any], options: argparse.Namespace
 ) -> list[Finding]:
-    from guardrails.commands.adapters.go import fast_tier
+    from guardrails.commands.adapters.go import t1_isolation
     from guardrails.commands.adapters.go.lint import lint
 
     return [
         *lint(repo, config, options.paths),
-        *fast_tier.lint(repo, config, options.paths),
+        *t1_isolation.lint(repo, config, options.paths),
     ]
 
 

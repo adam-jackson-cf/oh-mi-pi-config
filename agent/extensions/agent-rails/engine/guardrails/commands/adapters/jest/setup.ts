@@ -14,7 +14,7 @@ export function start(settings: GuardSettings, context: typeof globalThis, after
   }
   const { guards, violations } = installed;
   if (guards.tier === 't1') {
-    for (const name of CONTEXT_NETWORK) guards.patch(context, name, () => guards.deny('TEST.fast-tier-isolation', name));
+    for (const name of CONTEXT_NETWORK) guards.patch(context, name, () => guards.deny('TEST.t1-isolation', name));
   }
   afterEach(() => {
     if (violations.length) throw new Error(violations.join('\n'));
