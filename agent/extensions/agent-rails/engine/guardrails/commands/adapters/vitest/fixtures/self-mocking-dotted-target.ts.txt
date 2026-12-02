@@ -1,3 +1,0 @@
-import { test, vi } from 'vitest';
-vi.mock('../shop/core', () => ({ publicApi: vi.fn() }));
-test('owned patch', () => {});

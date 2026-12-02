@@ -1,5 +1,0 @@
-BATS_TEST_RETRIES=2
-
-@test "retried total settles" {
-  run true
-}

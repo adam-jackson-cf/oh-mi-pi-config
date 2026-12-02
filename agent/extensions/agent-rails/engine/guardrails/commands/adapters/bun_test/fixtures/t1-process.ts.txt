@@ -1,3 +1,0 @@
-import { test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-test('process', () => { spawnSync(process.execPath, ['-e', '']); });

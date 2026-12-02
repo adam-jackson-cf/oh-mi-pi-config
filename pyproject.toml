@@ -1,6 +1,4 @@
 # Shared Python verification tooling for every owned Python file in this repository.
-# The ruff and mypy settings mirror the harness catalogue,
-# agent/extensions/agent-rails/engine/data/native-tools.json; change both together.
 # Target values (Python version, first-party modules, source roots) come from this repository.
 
 [project]
@@ -12,8 +10,6 @@ dependencies = []
 
 [dependency-groups]
 dev = [
-  # The engine with its pytest and index extras, so mypy sees its real dependencies.
-  "guardrails[index,pytest]",
   "hadolint-py==2.15.1.3",
   # The vision-reading experiment's inline script dependencies.
   "matplotlib==3.11.2",
@@ -23,6 +19,7 @@ dev = [
   "pytest==9.1.1",
   "pytest-cov==7.1.0",
   "pytest-xdist==3.8.0",
+  "pyyaml==6.0.4",
   "ruff==0.17.5",
   "shellcheck-py==0.11.0.1",
   "shfmt-py==4.2.0",
@@ -33,17 +30,13 @@ dev = [
 branch = true
 patch = ["subprocess"]
 source = [
-  "agent/extensions/agent-rails",
   "agent/skills/omp-config-optimise",
   "scripts",
 ]
 omit = [
-  "agent/extensions/agent-rails/engine/guardrails/commands/adapters/pytest/conformance/fixtures/*",
-  "agent/extensions/agent-rails/skills/setup-repo-proofs/*",
-  "*/agent/extensions/agent-rails/skills/setup-repo-proofs/*",
-  "agent/extensions/agent-rails/skills/test-guidance/*",
-  "*/agent/extensions/agent-rails/skills/test-guidance/*",
   "agent/skills/omp-config-optimise/experiments/*/fixtures/*",
+  # Desktop assessment tools need a live Orca renderer, Chrome, or a real PTY.
+  "orca-plugins/chat-section-style/harness/*",
 ]
 
 [tool.coverage.report]
@@ -55,16 +48,12 @@ strict = true
 warn_unused_ignores = true
 follow_imports = "normal"
 files = [
-  "agent/extensions/agent-rails",
   "agent/skills/omp-config-optimise",
   "scripts",
   "tests",
 ]
 explicit_package_bases = true
 mypy_path = [
-  "agent/extensions/agent-rails/engine",
-  "agent/extensions/agent-rails/lib",
-  "agent/extensions/agent-rails/skills/jev-actions/scripts",
   "agent/skills/omp-config-optimise/experiments",
   "agent/skills/omp-config-optimise/experiments/fixed-plan-effort",
   "agent/skills/omp-config-optimise/experiments/review-detection",
@@ -72,11 +61,7 @@ mypy_path = [
   "tests",
 ]
 exclude = [
-  "^agent/extensions/agent-rails/engine/guardrails/commands/adapters/pytest/conformance/fixtures/",
-  "^agent/extensions/agent-rails/skills/setup-repo-proofs/",
-  "^agent/extensions/agent-rails/skills/test-guidance/",
   "^agent/skills/omp-config-optimise/experiments/[^/]+/fixtures/",
-  "^tests/fixtures/",
   "/build/",
   "/node_modules/",
 ]
@@ -110,14 +95,9 @@ exclude = [
   ".mypy_cache",
   ".ruff_cache",
 ]
-# Intentional test-fixture trees (frozen repositories and conformance cases) and imported upstream
-# skills, copied verbatim: not owned code.
+# Frozen repositories embedded in experiment fixtures.
 extend-exclude = [
-  "agent/extensions/agent-rails/engine/guardrails/commands/adapters/pytest/conformance/fixtures",
-  "agent/extensions/agent-rails/skills/setup-repo-proofs",
-  "agent/extensions/agent-rails/skills/test-guidance",
   "agent/skills/omp-config-optimise/experiments/*/fixtures",
-  "tests/fixtures",
 ]
 
 [tool.ruff.lint]
@@ -154,7 +134,6 @@ ignore = ["E501", "B006", "B008", "A005"]
 "**/tests/**" = ["S101", "PLR2004"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["guardrails", "rails_kernel"]
 force-single-line = false
 combine-as-imports = true
 split-on-trailing-comma = true
@@ -179,6 +158,3 @@ line-ending = "auto"
 [tool.uv]
 package = false
 required-version = "==0.13.7"
-
-[tool.uv.sources]
-guardrails = { path = "agent/extensions/agent-rails/engine", editable = true }

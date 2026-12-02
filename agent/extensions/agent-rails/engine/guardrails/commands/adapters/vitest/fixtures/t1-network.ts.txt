@@ -1,3 +1,0 @@
-import { test } from 'vitest';
-import { connect } from 'node:net';
-test('network', () => { connect({ host: '127.0.0.1', port: 9 }); });

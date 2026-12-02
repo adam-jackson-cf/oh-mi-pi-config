@@ -85,10 +85,10 @@ def ignored_owned_sources(repo: Path) -> list[str]:
 
 def ignored_paths(repo: Path, paths: list[str]) -> set[str]:
     """The paths the .gitignore allowlist ignores."""
-    # Git excludes tracked paths by default, including force-added ignored files.
     ignored = git(
         repo,
         "check-ignore",
+        "--no-index",
         "-z",
         "--stdin",
         stdin=b"".join(os.fsencode(path) + b"\0" for path in paths),
@@ -98,26 +98,16 @@ def ignored_paths(repo: Path, paths: list[str]) -> set[str]:
     return {os.fsdecode(path) for path in ignored.stdout.split(b"\0") if path}
 
 
-IMPORTED_SKILLS = (
-    "agent/extensions/agent-rails/skills/setup-repo-proofs/",
-    "agent/extensions/agent-rails/skills/test-guidance/",
-)
-
-
 def layout_error(repo: Path, path: str) -> str | None:
-    """Why the file at ``path`` breaks the test layout, or None.
-
-    Imported upstream skills keep their own layout: they are copied verbatim, as every gate treats them.
-    """
+    """Why the file at ``path`` breaks the test layout, or None."""
     file = Path(path)
-    if path.startswith(IMPORTED_SKILLS):
-        return None
     if not (repo / file).is_file() and not (repo / file).is_symlink():
         return None
     # A *.harness.ts module holds helpers several bun test files share; it registers no
     # tests, so importing it never makes another file's tests run again in that file.
     is_test = file.name.endswith((".test.ts", ".harness.ts")) or (
-        file.name.startswith("test_") and file.suffix == ".py"
+        file.suffix == ".py"
+        and (file.name.startswith("test_") or file.name == "_subprocess.py")
     )
     if is_test and file.parent != Path("tests"):
         return f"{path}: move test files directly under tests/"
@@ -125,7 +115,7 @@ def layout_error(repo: Path, path: str) -> str | None:
         pattern = (
             "*.test.ts (shared helpers: *.harness.ts)"
             if file.suffix == ".ts"
-            else "test_*.py"
+            else "test_*.py (subprocess helper: _subprocess.py)"
         )
         return f"{path}: rename test files to {pattern} and place directly under tests/"
     return None

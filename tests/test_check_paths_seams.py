@@ -10,8 +10,7 @@ from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
-
-from guardrails.host.process import run_text
+from _subprocess import run_text
 
 pytestmark = pytest.mark.seam
 
@@ -89,9 +88,11 @@ class CheckPathsTests(unittest.TestCase):
         assert lines[0].startswith(f"{path}: "), result.stdout
         assert fix in lines[0]
 
-    def test_tracked_ignored_file_passes(self) -> None:
+    def test_tracked_ignored_file_requires_allowlist_fix(self) -> None:
         self.file("source.txt", tracked=True)
-        self.assert_clean(self.check("source.txt"))
+        self.assert_error(
+            self.check("source.txt"), "source.txt", "add a !source.txt re-include"
+        )
 
     def test_new_ignored_file_names_allowlist_fix(self) -> None:
         self.file("some/new/ignored.txt")
@@ -108,13 +109,13 @@ class CheckPathsTests(unittest.TestCase):
     def test_no_arguments_checks_tracked_files_and_ignored_owned_sources(
         self,
     ) -> None:
-        self.file("source.txt", tracked=True)
+        self.file("source.txt", tracked=True, allowed=True)
         self.file("ignored.txt")
         self.file("elsewhere/runtime.py")
         self.file("tests/__pycache__/cached.py")
         self.file("tests/notes.txt")
         self.assert_clean(self.check())
-        self.file("misplaced.test.ts", tracked=True)
+        self.file("misplaced.test.ts", tracked=True, allowed=True)
         self.assert_error(
             self.check(), "misplaced.test.ts", "move test files directly under tests/"
         )
@@ -145,8 +146,8 @@ class CheckPathsTests(unittest.TestCase):
         )
 
     def test_no_arguments_from_subdirectory_still_checks_repository(self) -> None:
-        self.file("source/value.txt", tracked=True)
-        self.file("misplaced.test.ts", tracked=True)
+        self.file("source/value.txt", tracked=True, allowed=True)
+        self.file("misplaced.test.ts", tracked=True, allowed=True)
         self.assert_error(
             self.check(cwd=self.repo / "source"),
             "misplaced.test.ts",

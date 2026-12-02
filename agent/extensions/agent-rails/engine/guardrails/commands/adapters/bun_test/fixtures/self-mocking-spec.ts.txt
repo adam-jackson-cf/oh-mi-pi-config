@@ -1,3 +1,0 @@
-import { test, spyOn } from 'bun:test';
-import { Basket } from '../shop/core';
-test('owned typed mock', () => { spyOn(Basket.prototype, 'total').mockReturnValue(1); });

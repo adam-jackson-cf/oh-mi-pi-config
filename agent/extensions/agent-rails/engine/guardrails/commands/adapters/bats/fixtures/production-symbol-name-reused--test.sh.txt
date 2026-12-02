@@ -1,8 +1,0 @@
-setup() {
-  source "$BATS_TEST_DIRNAME/../shop/settings.sh"
-}
-
-@test "reset empties the cache" {
-  run reset_cache
-  [ "$output" = 0 ]
-}

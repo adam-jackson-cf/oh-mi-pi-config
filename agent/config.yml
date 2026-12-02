@@ -5,7 +5,10 @@ theme:
 setupVersion: 3
 extensions:
   - ~/.agents/response-shaping/adapters/omp/response-shaping.ts
-  - ~/.omp/agent/extensions/agent-rails
+  - ~/Projects/tools/agent-rails
+# The standalone package supplies the adapter and its sibling skills and rules.
+disabledExtensions:
+  - extension-module:agent-rails
 modelRoles:
   plan: anthropic/claude-opus-5-5:medium
   slow: anthropic/claude-opus-5-5:medium

@@ -1,6 +1,0 @@
-@test "total when docker is present" {
-  if [ -z "${DOCKER_HOST:-}" ]; then
-    skip "waiting on vendor fix"
-  fi
-  run true
-}

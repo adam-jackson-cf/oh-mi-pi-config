@@ -1,3 +1,0 @@
-import { test, jest } from '@jest/globals';
-import { Basket } from '../shop/core';
-test('owned typed mock', () => { jest.mocked(new Basket()); });

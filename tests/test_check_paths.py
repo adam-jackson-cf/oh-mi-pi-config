@@ -45,7 +45,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_test_sources_require_test_names(self) -> None:
         for path, pattern in (
-            ("tests/helper.py", "test_*.py"),
+            ("tests/helper.py", "test_*.py (subprocess helper: _subprocess.py)"),
             ("tests/helper.ts", "*.test.ts (shared helpers: *.harness.ts)"),
         ):
             with self.subTest(path=path):
@@ -54,14 +54,13 @@ class LayoutTests(unittest.TestCase):
                     f"{path}: rename test files to {pattern} and place directly under tests/"
                 )
 
-    def test_named_tests_fixtures_and_imported_skill_layouts_pass(self) -> None:
+    def test_named_tests_and_helpers_pass(self) -> None:
         paths = (
             "tests/test_feature.py",
             "tests/feature.test.ts",
             "tests/shared.harness.ts",
             "tests/fixture.json",
-            "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/python/tests/test_scope.py",
-            "agent/extensions/agent-rails/skills/test-guidance/assets/main.test.ts",
+            "tests/_subprocess.py",
         )
         for path in paths:
             self.file(path)

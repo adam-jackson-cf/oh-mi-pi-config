@@ -88,9 +88,7 @@ run_paths() (
 
 if [[ "$tier" == ci ]]; then
   uv lock --locked --offline -q
-  uv lock --locked --offline -q --project agent/extensions/agent-rails/engine
-  # CI uses pre-synced .venv and .venv-engine offline. A fresh checkout can have
-  # newer mtimes than the restored environments and otherwise trigger a rebuild.
+  # CI runs offline with the locked dependencies restored by setup.
   export UV_OFFLINE=1 UV_NO_SYNC=1
   coverage="$scratch/coverage"
   mkdir "$coverage"
@@ -102,8 +100,13 @@ if [[ "$tier" == ci ]]; then
   t2=$((SECONDS - phase))
   phase=$SECONDS
   COVERAGE_FILE="$coverage/python.coverage" uv run --locked coverage json -q -o "$coverage/python.json"
+  lcov=(--lcov "$coverage/bun-t1/lcov.info")
+  # Bun emits no LCOV when seams exercise production code only in child processes.
+  if [[ -f "$coverage/bun-t2/lcov.info" ]]; then
+    lcov+=(--lcov "$coverage/bun-t2/lcov.info")
+  fi
   uv run --locked python scripts/check_coverage.py --python-json "$coverage/python.json" \
-    --lcov "$coverage/bun-t1/lcov.info" --lcov "$coverage/bun-t2/lcov.info" \
+    "${lcov[@]}" \
     --node-v8 "$coverage/node" --line-floor 82 --branch-floor 83
   coverage_time=$((SECONDS - phase))
   phase=$SECONDS
@@ -119,17 +122,9 @@ tracked() {
   git ls-files -z -- "$@" >"$out"
 }
 
-# Imported upstream skills are third-party content copied verbatim (IMPORTED_SKILLS in tests/test_skill_references.py);
-# their own repository lints them, so no gate here formats or lints them.
-imported_skills=(
-  ':(exclude,glob)agent/extensions/agent-rails/skills/setup-repo-proofs/**'
-  ':(exclude,glob)agent/extensions/agent-rails/skills/test-guidance/**'
-)
-
 code_files=()
 tracked "$scratch/code" "*.js" "*.jsx" "*.mjs" "*.cjs" "*.ts" "*.tsx" "*.mts" "*.cts" \
-  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**' \
-  ':(exclude,glob)tests/fixtures/**' "${imported_skills[@]}"
+  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**'
 while IFS= read -r -d '' file; do
   if [[ ! -L "$file" ]]; then
     code_files+=("$file")
@@ -137,13 +132,13 @@ while IFS= read -r -d '' file; do
 done <"$scratch/code"
 
 markdown_files=()
-tracked "$scratch/markdown" "*.md" "*.markdown" "${imported_skills[@]}"
+tracked "$scratch/markdown" "*.md" "*.markdown"
 while IFS= read -r -d '' file; do
   markdown_files+=("$file")
 done <"$scratch/markdown"
 
 shell_files=()
-tracked "$scratch/all" . ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**' "${imported_skills[@]}"
+tracked "$scratch/all" . ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**'
 while IFS= read -r -d '' file; do
   case "${file##*/}" in
     *.sh | *.bash) shell_files+=("$file") ;;
@@ -158,24 +153,21 @@ done <"$scratch/all"
 
 data_files=()
 tracked "$scratch/data" "*.yml" "*.yaml" "*.json" "*.jsonc" "*.css" "*.html" \
-  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**' \
-  ':(exclude,glob)tests/fixtures/**' "${imported_skills[@]}"
+  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**'
 while IFS= read -r -d '' file; do
   data_files+=("$file")
 done <"$scratch/data"
 
 toml_files=()
 tracked "$scratch/toml" "*.toml" \
-  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**' \
-  ':(exclude,glob)tests/fixtures/**' "${imported_skills[@]}"
+  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**'
 while IFS= read -r -d '' file; do
   toml_files+=("$file")
 done <"$scratch/toml"
 
 container_files=()
 tracked "$scratch/container" "*Containerfile" "*Dockerfile" "*.containerfile" "*.dockerfile" \
-  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**' \
-  ':(exclude,glob)tests/fixtures/**'
+  ':(exclude,glob)agent/skills/omp-config-optimise/experiments/*/fixtures/**'
 while IFS= read -r -d '' file; do
   container_files+=("$file")
 done <"$scratch/container"
@@ -197,7 +189,7 @@ if [[ -n "${toml_files[*]-}" ]]; then
   lint_files+=("${toml_files[@]}")
 fi
 # ruff --fix may rewrite any owned Python file, so --stage tracks them all.
-tracked "$scratch/python" "*.py" "${imported_skills[@]}"
+tracked "$scratch/python" "*.py"
 while IFS= read -r -d '' file; do
   lint_files+=("$file")
 done <"$scratch/python"
@@ -251,8 +243,7 @@ if [[ -n "${container_files[*]-}" ]]; then
 fi
 bunx tsc --noEmit
 # Owned Python: ruff, ruff format and mypy check the whole repository in the commit tier, with the
-# tooling pyproject.toml pins and uv.lock locks (--locked fails when the lock is stale). Their
-# settings mirror the harness catalogue; only third-party code (imported skills included) and fixture trees are excluded.
+# tooling pinned by pyproject.toml and uv.lock.
 if "$fix"; then
   uv run --locked ruff check .
   uv run --locked ruff format .

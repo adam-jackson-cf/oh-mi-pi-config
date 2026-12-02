@@ -1,3 +1,0 @@
-import { test, vi } from 'vitest';
-import * as os from 'node:os';
-test('boundary fake', () => { vi.spyOn(os, 'hostname').mockReturnValue('fixture'); });

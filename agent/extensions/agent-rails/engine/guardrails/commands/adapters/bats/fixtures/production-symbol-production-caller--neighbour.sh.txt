@@ -1,5 +1,0 @@
-source "${BASH_SOURCE%/*}/settings.sh"
-
-warm() {
-  reset_cache
-}
