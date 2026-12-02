@@ -238,9 +238,9 @@ class DecisionStoreTests(StoreCase):
             assert (
                 connection.execute("PRAGMA user_version").fetchone()[0]
                 == decision_store.schema_version()
-                == 3
+                == 4
             )
-        for version in (2, 4):
+        for version in (2, 5):
             with closing(
                 sqlite3.connect(self.store, isolation_level=None)
             ) as connection:
@@ -250,10 +250,28 @@ class DecisionStoreTests(StoreCase):
                     self.subTest(opener=opener.__name__, version=version),
                     pytest.raises(
                         decision_store.StoreError,
-                        match=f"schema version {version}; this harness reads version 3 only",
+                        match=f"schema version {version}; this harness reads version 4 only",
                     ),
                 ):
                     opener(self.store)
+
+    def test_v3_migration_adds_reviews_without_losing_decisions(self) -> None:
+        self.seed.call("flag")
+        with decision_store.opened(self.store) as connection:
+            connection.execute("DROP TABLE pr_reviews")
+            connection.execute("PRAGMA user_version = 3")
+        with decision_store.opened(self.store) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+            assert (
+                connection.execute("SELECT outcome FROM decisions").fetchone()[0]
+                == "flag"
+            )
+            assert (
+                connection.execute("SELECT count(*) FROM pr_reviews").fetchone()[0] == 0
+            )
+        with decision_store.opened(self.store) as connection:
+            indexes = connection.execute("PRAGMA index_list(pr_reviews)").fetchall()
+            assert any(row["name"] == "pr_reviews_repo_head" for row in indexes)
 
     def test_the_leak_guard_finds_a_connection_left_open(self) -> None:
         assert unclosed_connections(lambda: sqlite3.connect(":memory:")) != []

@@ -81,7 +81,7 @@ test("a store at another schema version is refused, never read or upgraded", () 
 	for (const version of [1, 99]) {
 		const path = store([{ call: callId("1"), question: "reached" }]);
 		withStore(db => db.exec(`PRAGMA user_version = ${version}`), path);
-		assert.throws(() => openStore(path), new RegExp(`schema version ${version}; this harness reads version 3 only`));
+		assert.throws(() => openStore(path), new RegExp(`schema version ${version}; this harness reads version 4 only`));
 		assert.throws(() => readJudgmentCalls(path), new RegExp(`schema version ${version}`));
 	}
 });

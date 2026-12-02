@@ -127,13 +127,13 @@ class Validation(unittest.TestCase):
         for name in ("judgments", "tests", "approvals", "exceptions", "repo"):
             config[name] = "none"
         config["gates"]["rules"] = []
-        config["gates"]["structureReview"] = "yes"
+        config["gates"]["localReview"] = "yes"
         config["ci"] = []
         assert validator.validate(config, origin=None) == [
             "repo: must be an object",
             "ci: must be an object",
-            "gates.structureReview: must be true or false",
             "gates.rules: must be an object",
+            "gates.localReview: must be true or false",
             "judgments: must be an object",
             "tests: must be an object",
             "exceptions: must be a list",
@@ -295,7 +295,7 @@ class Constants(unittest.TestCase):
             "surface-lint",
             "adapter lint",
         )
-        assert validator.GATE_KEYS[-1] == "rules"
+        assert section_schema.GATE_KEYS[-1] == "rules"
 
     def test_code_check_rules_leave_out_process_rules(self) -> None:
         rules = validator.code_check_rules()

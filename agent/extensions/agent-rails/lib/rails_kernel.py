@@ -1,5 +1,5 @@
 """The rails' eval-kernel API: the judgment registry (decide, rail_bridge),
-dependency-advisory triage, structure_review() and blind labels; %load it in the OMP Python eval kernel."""
+dependency-advisory triage and blind labels; %load it in the OMP Python eval kernel."""
 
 import dataclasses
 import hashlib
@@ -9,7 +9,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -73,14 +72,6 @@ def _harness_root() -> Path:
 _STORE: list[ModuleType] = []
 _REPO_CONFIG: list[ModuleType] = []
 ENGINE_PATH = "agent/extensions/agent-rails/engine"
-# The engine's uv environment, at the checkout root as lib/engine-run.ts places it: uv would
-# otherwise create engine/.venv inside the extension's source folders. A linked engine resolves
-# to the checkout it links to, so it reuses that checkout's environment.
-ENGINE_ENVIRONMENT = ".venv-engine"
-
-
-def _engine_environment() -> Path:
-    return (_harness_root() / ENGINE_PATH).resolve().parents[3] / ENGINE_ENVIRONMENT
 
 
 def _guardrails_modules(names: tuple[str, ...], purpose: str) -> list[ModuleType]:
@@ -205,18 +196,13 @@ def _run_text(
     )
 
 
-def _run_bytes(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(argv, capture_output=True)
-
-
 def run_check(
     cmd: object,
     cwd: StrPath,
     *,
     timeout: float | None = None,
-    stdout_only: bool = False,
 ) -> tuple[bool, str]:
-    """Run without harness variables; retain all diagnostics unless stdout_only selects successful stdout."""
+    """Run without harness variables and return stdout followed by stderr."""
     if not _is_argv(cmd):
         raise RailsKernelError("cmd must be argv")
     env = {key: value for key, value in os.environ.items() if key not in HARNESS_ENV}
@@ -242,130 +228,7 @@ def run_check(
         ) from exc
     except (OSError, ValueError) as exc:
         raise RailsKernelError(f"launch error: {exc}") from exc
-    ok = p.returncode == 0
-    return ok, p.stdout if ok and stdout_only else p.stdout + p.stderr
-
-
-def _git(repo: StrPath, *args: str) -> str:
-    try:
-        p = _run_text(["git", "-C", str(repo), *args], errors="surrogateescape")
-    except OSError as exc:
-        raise RailsKernelError(f"git infrastructure: {exc}") from exc
-    if p.returncode:
-        raise RailsKernelError(p.stderr.strip() or f"git exited {p.returncode}: {args}")
-    return p.stdout
-
-
-def _gh(repo: StrPath, *args: str) -> str:
-    try:
-        process = _run_text(["gh", *args], cwd=repo, errors="replace", timeout=20)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        raise RailsKernelError(f"gh unavailable: {exc}") from exc
-    if process.returncode:
-        raise RailsKernelError(f"gh failed: {process.stderr.strip()}")
-    return process.stdout
-
-
-def _github(repo: StrPath, *args: str) -> Any:
-    output = _gh(repo, *args)
-    try:
-        return json.loads(output)
-    except ValueError as exc:
-        raise RailsKernelError(f"gh unavailable or invalid response: {exc}") from exc
-
-
-def _github_repo(repo: StrPath) -> str:
-    """Return OWNER/REPO of origin (or the only remote) when it is a GitHub URL."""
-    remotes = _git(repo, "remote").splitlines()
-    remote = (
-        "origin" if "origin" in remotes else remotes[0] if len(remotes) == 1 else None
-    )
-    if remote is None:
-        raise RailsKernelError("cannot resolve primary GitHub remote")
-    url = _git(repo, "remote", "get-url", remote).strip()
-    match = re.fullmatch(
-        r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?",
-        url,
-    )
-    if not match:
-        raise RailsKernelError("primary remote is not a validated GitHub repository")
-    return match[1]
-
-
-def _pr_at_head(repo: StrPath, head: str, fields: tuple[str, ...]) -> dict[str, Any]:
-    """The one open PR whose head is exactly `head`, with the requested gh JSON fields."""
-    prs = _github(
-        repo,
-        "pr",
-        "list",
-        "--search",
-        head,
-        "--state",
-        "open",
-        "--json",
-        ",".join(("headRefOid", *fields)),
-    )
-    matches = (
-        [pr for pr in prs if isinstance(pr, dict) and pr.get("headRefOid") == head]
-        if isinstance(prs, list)
-        else []
-    )
-    if len(matches) != 1:
-        raise RailsKernelError("no unique open PR at requested head")
-    return matches[0]
-
-
-def _commit(repo: StrPath, ref: str) -> str:
-    return _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
-
-
-def _ancestor(repo: StrPath, older: str, newer: str, strict: bool = False) -> bool:
-    p = _run_bytes([
-        "git",
-        "-C",
-        str(repo),
-        "merge-base",
-        "--is-ancestor",
-        older,
-        newer,
-    ])
-    if p.returncode not in (0, 1):
-        raise RailsKernelError(
-            f"ancestry infrastructure: {p.stderr.decode(errors='replace')}"
-        )
-    return (not strict or older != newer) and p.returncode == 0
-
-
-def _git_common_dir(repo: StrPath) -> Path:
-    common = Path(_git(repo, "rev-parse", "--git-common-dir").strip())
-    return (common if common.is_absolute() else Path(repo) / common).resolve()
-
-
-def _atomic_json(path: StrPath, value: object) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    name = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as stream:
-            name = stream.name
-            json.dump(value, stream, indent=2)
-            stream.write("\n")
-        os.replace(name, path)
-    finally:
-        if name:
-            Path(name).unlink(missing_ok=True)
-
-
-def _validated_parent(repo: StrPath, parent: str, head: str, target_ref: str) -> str:
-    """parent as a commit, once it is a strict ancestor of head and merge-base(target_ref, head)."""
-    parent, target = _commit(repo, parent), _commit(repo, target_ref)
-    if not _ancestor(repo, parent, head, strict=True):
-        raise RailsKernelError("parent must be a strict ancestor of head")
-    if parent != _git(repo, "merge-base", target, head).strip():
-        raise RailsKernelError("parent must equal merge-base(target_ref, head)")
-    return parent
+    return p.returncode == 0, p.stdout + p.stderr
 
 
 LABEL_FIELDS = frozenset({"id", "label", "evidence", "rationale"})
@@ -1442,15 +1305,117 @@ def _rail_request(path: str) -> object:
         raise RailsKernelError(f"cannot read rail answers {path}: {exc}") from exc
 
 
+STRUCTURE_JUDGMENT = "structure-naming"
+STRUCTURE_CHOICES = {"consumer_placement", "home_folder"}
+STRUCTURE_ORDERED = {"same_thing", *STRUCTURE_CHOICES}
+STRUCTURE_QUESTIONS = {
+    *STRUCTURE_ORDERED,
+    "technical_kind_grouping",
+    "home_folder_fits",
+}
+
+
+def structure_plan(config: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """The effective per-language questions for the four PR proposers."""
+    shipped = load_judgment(STRUCTURE_JUDGMENT)
+    if set(shipped.questions) != STRUCTURE_QUESTIONS or any(
+        shipped.languages(ident) is None
+        or question["type"] != ("choice" if ident in STRUCTURE_CHOICES else "bool")
+        for ident, question in shipped.questions.items()
+    ):
+        raise RailsKernelError(
+            "structure-naming requires the five per-language PR questions"
+        )
+    judgment = effective_judgment(shipped, config)
+    if judgment.decisions:
+        require_direct_judge_route()
+    return [
+        {
+            "id": ident,
+            "language": language,
+            "mode": decision["mode"],
+            "asked": decision.get("asked_as", ident),
+            "question": judgment.question(ident, language),
+        }
+        for ident, language, decision in judgment.settings()
+    ]
+
+
+def structure_answer(
+    decision: dict[str, Any], question: dict[str, Any], asked: str, answer: object
+) -> float:
+    if question["type"] == "choice":
+        return float(
+            _probability(answer, asked, "choice", question["criteria"])[
+                decision["option"]
+            ]
+        )
+    return float(_probability(answer, asked, "bool"))
+
+
+def record_structure(
+    request: dict[str, Any], config: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Record a proposal after combining its ordered answers under the tuned registry decision."""
+    require_direct_judge_route()
+    judgment = _asked_judgment(STRUCTURE_JUDGMENT, config)
+    ident, language = request["id"], request["language"]
+    decision = judgment.decision(ident, language)
+    question = judgment.question(ident, language)
+    state = _rail_state(STRUCTURE_JUDGMENT, request["state"])
+    call = JudgmentCall.start(judgment, state, decision_context(request["context"]))
+    responses = request.get("responses", [])
+    try:
+        if "error" in request:
+            raise RailsKernelError(request["error"])
+        if len(responses) != (2 if ident in STRUCTURE_ORDERED else 1):
+            raise RailsKernelError(f"{ident} was not answered in every order")
+        if any(response["model"] != judgment.model for response in responses):
+            raise RailsKernelError(f"{ident} requires the tuned model {judgment.model}")
+        probabilities = [
+            structure_answer(
+                decision, question, decision.get("asked_as", ident), response["answers"]
+            )
+            for response in responses
+        ]
+        mean = sum(probabilities) / len(probabilities)
+        proposer = request.get("proposer")
+        score = mean
+        if ident == "same_thing":
+            if not _fraction(proposer):
+                raise RailsKernelError("same_thing needs a proposer score in [0, 1]")
+            score *= proposer
+        score = round(score, 6)
+    except (RailsKernelError, KeyError, TypeError) as exc:
+        call.log(
+            [call.row(ident, None, ("error", str(exc)), language)],
+            [ident],
+            request,
+            language,
+        )
+        raise RailsKernelError(str(exc)) from exc
+    row = call.row(ident, score, None, language)
+    row |= {"probability": mean, "combined_score": score, "proposer_score": proposer}
+    call.log([row], [ident], responses, language)
+    return {"outcome": outcome(decision, score), "score": score}
+
+
 def rail_bridge(argv: list[str], cwd: StrPath) -> int:
-    """`questions <name>`, `record <name> <request.json>` or `error <name> <request.json>`:
-    one JSON object on stdout. A refusal prints {"error": ...} and exits 1.
+    """Run a registry verb and print its JSON result. A refusal prints {"error": ...} and exits 1.
 
     `cwd` is the rail's working directory (the session's): its repo config sets the effective
     judgment modes (judgment_config, effective_judgment).
     """
+    result: dict[str, Any] | list[dict[str, Any]]
     try:
         match argv:
+            case ["structure-plan"]:
+                result = structure_plan(judgment_config(cwd))
+            case ["structure-record", request]:
+                item = _rail_request(request)
+                if not isinstance(item, dict):
+                    raise RailsKernelError("structure request must be an object")
+                result = record_structure(item, judgment_config(cwd))
             case ["questions", name]:
                 result = judgment_questions(name, judgment_config(cwd))
             case ["record", name, request]:
@@ -1464,12 +1429,12 @@ def rail_bridge(argv: list[str], cwd: StrPath) -> int:
             case _:
                 raise RailsKernelError(
                     "usage: questions <judgment> | record <judgment> <request.json> "
-                    "| error <judgment> <request.json>"
+                    "| error <judgment> <request.json> | structure-plan | structure-record <request.json>"
                 )
     except RailsKernelError as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
-    print(json.dumps(result, sort_keys=True, allow_nan=False))
+    print(json.dumps(result, allow_nan=False))
     return 0
 
 
@@ -1948,667 +1913,3 @@ async def triage_advisories(
         "failures": [f for f in found["failures"] if f["kind"] != "exception"],
         "report": owner_report(owner, exceptions) if halt else "",
     }
-
-
-STRUCTURE_JUDGMENT = "structure-naming"
-COMMENT_LIMIT = 60000
-STRUCTURE_MARKER = "<!-- omp-structure-review -->"
-
-
-PAIR_QUESTION = "same_thing"
-CONSUMER_QUESTION = "consumer_placement"
-KIND_QUESTION = "technical_kind_grouping"
-HOME_QUESTION = "home_folder"
-HOME_FITS_QUESTION = "home_folder_fits"
-STRUCTURE_QUESTIONS = frozenset({
-    KIND_QUESTION,
-    PAIR_QUESTION,
-    CONSUMER_QUESTION,
-    HOME_QUESTION,
-    HOME_FITS_QUESTION,
-})
-CHOICE_QUESTIONS = frozenset({CONSUMER_QUESTION, HOME_QUESTION})
-# Proposers that read the code index embed definitions, so they run with the engine's index extra.
-INDEX_PROPOSERS = frozenset({"home-folder-candidates"})
-
-
-def _structure_judgment() -> Judgment:
-    """The structure-naming judgment: its proposal questions, the placement ones Choices, the rest bool."""
-    judgment = load_judgment(STRUCTURE_JUDGMENT)
-    if set(judgment.questions) != STRUCTURE_QUESTIONS or any(
-        q.get("type") != ("choice" if ident in CHOICE_QUESTIONS else "bool")
-        for ident, q in judgment.questions.items()
-    ):
-        raise RailsKernelError(
-            "structure questions must be exactly these, "
-            + " and ".join(sorted(CHOICE_QUESTIONS))
-            + " choices and the rest bool: "
-            + ", ".join(sorted(STRUCTURE_QUESTIONS))
-        )
-    unsplit = sorted(
-        ident for ident in judgment.questions if judgment.languages(ident) is None
-    )
-    if unsplit:
-        raise RailsKernelError(
-            "structure questions run per source language, so each decision needs languages "
-            f"settings: {', '.join(unsplit)}"
-        )
-    return judgment
-
-
-def _proposals(
-    repo: Path, subcommand: str, parent: str, head: str, languages: Collection[str]
-) -> Any:
-    """JSON a harness proposer subcommand prints for `languages`; the config's exceptions drop
-    proposals."""
-    runner = (
-        [
-            "env",
-            f"UV_PROJECT_ENVIRONMENT={_engine_environment()}",
-            "uv",
-            "run",
-            "--quiet",
-            "--project",
-            str(_harness_root() / ENGINE_PATH),
-            "--extra",
-            "index",
-            "guardrails",
-        ]
-        if subcommand in INDEX_PROPOSERS
-        else [
-            sys.executable,
-            "-I",
-            "-c",
-            "import sys; sys.path.insert(0, sys.argv.pop(1)); "
-            "from guardrails.commands.cli import main; raise SystemExit(main())",
-            str(_harness_root() / ENGINE_PATH),
-        ]
-    )
-    ok, output = run_check(
-        [
-            *runner,
-            subcommand,
-            "--repo",
-            str(repo),
-            "--base",
-            parent,
-            "--head",
-            head,
-            "--languages",
-            ",".join(languages),
-        ],
-        repo,
-        stdout_only=True,
-    )
-    if not ok:
-        raise RailsKernelError(f"{subcommand} failed: {output}")
-    return json.loads(output)
-
-
-def _name_pairs(
-    repo: Path, parent: str, head: str, languages: Collection[str]
-) -> list[dict[str, Any]]:
-    """Code-proposed name pairs in `languages` for the same_thing question."""
-    pairs = _proposals(repo, "name-pairs", parent, head, languages).get("pairs")
-    if not isinstance(pairs, list) or any(
-        not isinstance(pair, dict)
-        or not isinstance(pair.get("id"), str)
-        or pair.get("language") not in languages
-        or not _fraction(pair.get("proposer_score"))
-        or set(pair.get("state") or {}) != {"first", "second"}
-        for pair in pairs
-    ):
-        raise RailsKernelError(
-            "name-pairs must emit {pairs: [{id, language, proposer_score, state}]} "
-            f"in the languages asked for ({', '.join(languages)})"
-        )
-    return pairs
-
-
-def _consumer_candidates(
-    repo: Path, parent: str, head: str, languages: Collection[str]
-) -> list[dict[str, Any]]:
-    """Code-proposed consumer files in `languages` for the consumer_placement question."""
-    found = _proposals(repo, "consumer-candidates", parent, head, languages).get(
-        "candidates"
-    )
-    if not isinstance(found, list) or any(
-        not isinstance(item, dict)
-        or not isinstance(item.get("path"), str)
-        or item.get("language") not in languages
-        or set(item.get("state") or {}) != {"file", "package"}
-        for item in found
-    ):
-        raise RailsKernelError(
-            "consumer-candidates must emit {candidates: [{path, language, state}]} "
-            f"in the languages asked for ({', '.join(languages)})"
-        )
-    return found
-
-
-def _home_candidates(
-    repo: Path, parent: str, head: str, languages: Collection[str]
-) -> list[dict[str, Any]]:
-    """Code-index-proposed changed files in `languages` for the home_folder questions."""
-    found = _proposals(repo, "home-folder-candidates", parent, head, languages).get(
-        "candidates"
-    )
-    if not isinstance(found, list) or any(
-        not isinstance(item, dict)
-        or not isinstance(item.get("path"), str)
-        or item.get("language") not in languages
-        or set(item.get("state") or {}) != {"file", "folders"}
-        for item in found
-    ):
-        raise RailsKernelError(
-            "home-folder-candidates must emit {candidates: [{path, language, state}]} "
-            f"in the languages asked for ({', '.join(languages)})"
-        )
-    return found
-
-
-def _kind_candidates(
-    repo: Path, parent: str, head: str, languages: Collection[str]
-) -> list[dict[str, Any]]:
-    """Code-proposed files in technical-kind folders, in `languages`, for the
-    technical_kind_grouping question."""
-    found = _proposals(repo, "kind-candidates", parent, head, languages).get(
-        "candidates"
-    )
-    if not isinstance(found, list) or any(
-        not isinstance(item, dict)
-        or not isinstance(item.get("path"), str)
-        or item.get("language") not in languages
-        or set(item.get("state") or {}) != {"file", "folder", "importers"}
-        for item in found
-    ):
-        raise RailsKernelError(
-            "kind-candidates must emit {candidates: [{path, language, state}]} "
-            f"in the languages asked for ({', '.join(languages)})"
-        )
-    return found
-
-
-def _structure_comment(result: dict[str, Any]) -> str:
-    lines = [
-        STRUCTURE_MARKER,
-        f"**Structure/naming review** for `{result['head']}`.",
-        "Scores are raw judgment probabilities, not calibrated confidence; a same_thing "
-        "score is the pair's proposer_score times its mean probability over both orders. "
-        "Every enforced finding blocks merge; shadow findings are logged for review and never block.",
-    ]
-    for item in result["findings"]:
-        shadow = " (shadow, not blocking)" if item["mode"] == "shadow" else ""
-        lines.append(
-            f"- `{item['item']}` · `{item['question']}`: raw {item['score']:.3f} "
-            f"≥ {item['threshold']:.3f}{shadow}"
-        )
-    if not result["findings"]:
-        lines.append(
-            "- No findings recorded."
-            if not result["errors"]
-            else "- Review incomplete."
-        )
-    lines.extend(f"- Infrastructure: {error}" for error in result["errors"])
-    if result["halt"]:
-        lines.append(
-            "**Blocked:** enforced structure findings; rails refuse merge. "
-            "Fix them and rerun structure_review() on the new head."
-        )
-    lines.append(
-        f"Full result: `<git-common-dir>/omp-structure/{result['head']}.json`."
-    )
-    body = "\n".join(lines)
-    if len(body) > COMMENT_LIMIT:
-        body = body[: COMMENT_LIMIT - 200] + "\n[Truncated; read the full result file.]"
-    return body
-
-
-def _post_structure_comment(repo: StrPath, head: str, result: dict[str, Any]) -> str:
-    pr = _pr_at_head(repo, head, ("number",))
-    endpoint = f"repos/{_github_repo(repo)}/issues/{pr['number']}/comments"
-    comments = _github(repo, "api", endpoint, "--paginate")
-    previous = [c for c in comments if STRUCTURE_MARKER in (c.get("body") or "")]
-    endpoint = (
-        f"repos/{_github_repo(repo)}/issues/comments/{previous[-1]['id']}"
-        if previous
-        else endpoint
-    )
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", suffix=".json"
-    ) as stream:
-        json.dump({"body": _structure_comment(result)}, stream)
-        stream.flush()
-        response = _github(
-            repo,
-            "api",
-            endpoint,
-            "--method",
-            "PATCH" if previous else "POST",
-            "--input",
-            stream.name,
-        )
-    url: str = response["html_url"]
-    return url
-
-
-async def structure_review(
-    repo: StrPath, parent: str, head: str, *, target_ref: str
-) -> dict[str, Any]:
-    """PR-time structure judgment.
-
-    Rails require this exact-head result and refuse merge when halt is true or it is incomplete.
-    Every enforced finding halts; a shadow finding is reported and logged but never halts. An
-    infrastructure error or an escalated decision leaves it incomplete.
-    """
-    result: dict[str, Any] = {
-        "head": None,
-        "parent": None,
-        "status": "incomplete",
-        "halt": False,
-        "pairs": {},
-        "kind_files": {},
-        "consumers": {},
-        "home_fits": {},
-        "home_folders": {},
-        "findings": [],
-        "errors": [],
-        "thresholds": None,
-        "version_key": None,
-    }
-    published = None
-    try:
-        repo = Path(repo).resolve()
-        head = _commit(repo, head)
-        result["head"] = head
-        published = _git_common_dir(repo) / "omp-structure" / f"{head}.json"
-        parent = _validated_parent(repo, parent, head, target_ref)
-        result["parent"] = parent
-        judgment = effective_judgment(_structure_judgment(), judgment_config(repo))
-        result["thresholds"] = judgment.thresholds
-        result["version_key"] = judgment.version_key
-        # eval's judge API exposes answers, not a reported model: the judge role is checked instead.
-        result["model_note"] = (
-            f"judge role checked against the tuned model {judgment.model}; "
-            "response model metadata unavailable"
-        )
-        require_direct_judge_route()
-        require_judge_model(judgment)
-        review = StructureReview(judgment, result, _github_repo(repo))
-        # A question the repo config turns off runs neither its proposer nor the judge.
-        # Each proposer proposes only for the languages its question has settings for.
-        if review.asks(KIND_QUESTION):
-            await review.judge_kind_files(
-                _kind_candidates(repo, parent, head, review.languages(KIND_QUESTION))
-            )
-        if review.asks(PAIR_QUESTION):
-            await review.judge_pairs(
-                _name_pairs(repo, parent, head, review.languages(PAIR_QUESTION))
-            )
-        if review.asks(CONSUMER_QUESTION):
-            await review.judge_consumers(
-                _consumer_candidates(
-                    repo, parent, head, review.languages(CONSUMER_QUESTION)
-                )
-            )
-        if review.asks(HOME_QUESTION):
-            await review.judge_home_folders(
-                _home_candidates(repo, parent, head, review.languages(HOME_QUESTION))
-            )
-    except INFRASTRUCTURE_ERRORS as exc:
-        result["errors"].append(f"infrastructure: {exc}")
-    except Exception as exc:
-        # A bug still leaves an incomplete result and PR comment explaining it, then propagates.
-        result["errors"].append(f"unexpected {type(exc).__name__}: {exc}")
-        _finish_structure(repo, head, published, result)
-        raise
-    _finish_structure(repo, head, published, result)
-    return result
-
-
-def _finish_structure(
-    repo: StrPath, head: str, published: Any, result: dict[str, Any]
-) -> None:
-    """Derive halt (enforced findings only) and status, then publish when the head resolved."""
-    result["halt"] = any(item["mode"] == "enforced" for item in result["findings"])
-    result["status"] = _structure_status(result)
-    if published is not None:
-        _publish_structure(Path(repo), head, published, result)
-
-
-def _structure_status(result: dict[str, Any]) -> str:
-    """blocked on any enforced finding, incomplete on any error, else pass."""
-    if result["halt"]:
-        return "blocked"
-    return "incomplete" if result["errors"] else "pass"
-
-
-def _by_language(
-    proposals: list[dict[str, Any]],
-) -> list[tuple[str, list[dict[str, Any]]]]:
-    """Proposals grouped by the language their proposer gave each, in language order."""
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for proposal in proposals:
-        grouped.setdefault(proposal["language"], []).append(proposal)
-    return sorted(grouped.items())
-
-
-class StructureReview:
-    """Judge code-proposed files and pairs through the eval kernel; record scores and findings."""
-
-    def __init__(self, judgment: Judgment, result: dict[str, Any], repo: str) -> None:
-        self.judgment = judgment
-        self.questions = judgment.questions
-        self.result = result
-        self.repo = repo
-
-    def asks(self, ident: str) -> bool:
-        """Whether the effective judgment asks `ident`: a question the repo config turns off is
-        never asked and logs nothing."""
-        return ident in self.judgment.decisions
-
-    def languages(self, ident: str) -> tuple[str, ...]:
-        """The languages `ident` has settings for: its proposer proposes for these only."""
-        return self.judgment.languages(ident) or ()
-
-    async def ask(
-        self,
-        states: dict[str, Any],
-        selected: dict[str, Any],
-        intent: str,
-        read: Callable[[object], float],
-    ) -> dict[str, float | str]:
-        """One judge_batch(): each key's read answer, or the error that left it unanswered."""
-        found: dict[str, float | str] = {}
-        batch = _kernel("judge_batch")(states, selected, intent=intent)
-        try:
-            async for key, item in batch.drain_iter():
-                try:
-                    if not item.ok:
-                        raise RailsKernelError(str(item.error))
-                    found[key] = read(item.answers)
-                except INFRASTRUCTURE_ERRORS as exc:
-                    found[key] = str(exc)
-        finally:
-            batch.close()
-        return found
-
-    def proposal_context(self, kind: str, item: str) -> Any:
-        """The decision store context of one code-proposed pair or file at this PR head."""
-        return _store().DecisionContext(
-            "pr", repo=self.repo, commit=self.result["head"], item_kind=kind, item=item
-        )
-
-    def decide_proposal(
-        self,
-        ident: str,
-        proposal: dict[str, Any],
-        values: list[float | str | None],
-        proposer: float | None = None,
-    ) -> None:
-        """Combine one proposal's answers (mean, times the proposer's score when it has one),
-        log its decisions row and record its outcome and any finding."""
-        kind, item_id, language = proposal["kind"], proposal["id"], proposal["language"]
-        call = JudgmentCall.start(
-            self.judgment, proposal["state"], self.proposal_context(kind, item_id)
-        )
-        decision = self.judgment.decision(ident, language)
-        numbers = [
-            value
-            for value in values
-            if isinstance(value, (int, float)) and not isinstance(value, bool)
-        ]
-        verdict = None
-        if len(numbers) < len(values):
-            error = next(
-                (value for value in values if isinstance(value, str)),
-                f"{ident} was not answered in every order",
-            )
-            self.result["errors"].append(f"{item_id}: judgment: {error}")
-            row = call.row(ident, None, ("error", error), language)
-        else:
-            mean = sum(numbers) / len(numbers)
-            score = round(mean if proposer is None else proposer * mean, 6)
-            row = call.row(ident, score, None, language)
-            row |= {"probability": mean, "combined_score": score}
-            if proposer is not None:
-                row["proposer_score"] = proposer
-            verdict = outcome(decision, score)
-        try:
-            call.log([row], [ident], {"answers": values}, language)
-        except RailsKernelError as exc:
-            self.result["errors"].append(f"{item_id}: {exc}")
-        if verdict is not None:
-            self.record_proposal(ident, proposal, row, verdict)
-
-    def record_proposal(
-        self, ident: str, proposal: dict[str, Any], row: dict[str, Any], verdict: str
-    ) -> None:
-        decision = self.judgment.decision(ident, proposal["language"])
-        item_id, score = proposal["id"], row["combined_score"]
-        self.result[proposal["record"]][item_id] = {
-            "language": proposal["language"],
-            "digest": _judgment_digest(proposal["state"]),
-            "probability": row["probability"],
-            "score": score,
-            "outcome": verdict,
-            **(
-                {"proposer_score": row["proposer_score"]}
-                if "proposer_score" in row
-                else {}
-            ),
-        }
-        if verdict == "escalate":
-            self.result["errors"].append(
-                f"{item_id}: {ident} escalated to {decision['fallback']}, "
-                "which structure_review() does not run"
-            )
-        elif verdict == "yes" and ident != HOME_FITS_QUESTION:
-            self.result["findings"].append({
-                "item": item_id,
-                "question": ident,
-                "language": proposal["language"],
-                "mode": decision["mode"],
-                "score": score,
-                "threshold": decision.get("threshold", decision.get("yes_at_least")),
-            })
-
-    async def judge_kind_files(self, candidates: list[dict[str, Any]]) -> None:
-        """Each kind-folder file asks the technical_kind_grouping question once, as worded for
-        its language."""
-        if not candidates or not self.asks(KIND_QUESTION):
-            return
-        for language, group in _by_language(candidates):
-            asked = self.judgment.decision(KIND_QUESTION, language).get(
-                "asked_as", KIND_QUESTION
-            )
-
-            def read(answers: object, asked: str = asked) -> float:
-                found: float = _probability(answers, asked, "bool")
-                return found
-
-            found = await self.ask(
-                {item["path"]: item["state"] for item in group},
-                {asked: self.judgment.question(KIND_QUESTION, language)},
-                "Structure/naming kind-folder files",
-                read,
-            )
-            for item in group:
-                self.decide_proposal(
-                    KIND_QUESTION,
-                    {
-                        "kind": "file",
-                        "id": item["path"],
-                        "language": language,
-                        "state": item["state"],
-                        "record": "kind_files",
-                    },
-                    [found.get(item["path"])],
-                )
-
-    async def judge_pairs(self, pairs: list[dict[str, Any]]) -> None:
-        """Each name pair asks same_thing in both orders; score = proposer_score * mean P(true)."""
-        if not pairs or not self.asks(PAIR_QUESTION):
-            return
-        for language, group in _by_language(pairs):
-            states: dict[str, dict[str, Any]] = {}
-            for pair in group:
-                first, second = pair["state"]["first"], pair["state"]["second"]
-                states[pair["id"] + "##ab"] = {"first": first, "second": second}
-                states[pair["id"] + "##ba"] = {"first": second, "second": first}
-            found = await self.ask(
-                states,
-                {PAIR_QUESTION: self.judgment.question(PAIR_QUESTION, language)},
-                "Structure/naming name pairs",
-                lambda answers: _probability(answers, PAIR_QUESTION, "bool"),
-            )
-            for pair in group:
-                self.decide_proposal(
-                    PAIR_QUESTION,
-                    {
-                        "kind": "pair",
-                        "id": pair["id"],
-                        "language": language,
-                        "state": pair["state"],
-                        "record": "pairs",
-                    },
-                    [found.get(pair["id"] + suffix) for suffix in ("##ab", "##ba")],
-                    pair["proposer_score"],
-                )
-
-    async def judge_consumers(self, candidates: list[dict[str, Any]]) -> None:
-        """Each candidate in both option orders; score = mean P(option)."""
-        if not candidates or not self.asks(CONSUMER_QUESTION):
-            return
-        for language, group in _by_language(candidates):
-            await self.judge_consumer_group(language, group)
-
-    async def judge_consumer_group(
-        self, language: str, candidates: list[dict[str, Any]]
-    ) -> None:
-        """One language's candidates, asked the consumer question as worded for it."""
-        decision = self.judgment.decision(CONSUMER_QUESTION, language)
-        question = self.judgment.question(CONSUMER_QUESTION, language)
-        asked = decision.get("asked_as", CONSUMER_QUESTION)
-        criteria = question["criteria"]
-
-        def read(answers: object) -> float:
-            found: float = _probability(answers, asked, "choice", criteria)[
-                decision["option"]
-            ]
-            return found
-
-        answers: dict[str, float | str] = {}
-        for suffix, ordered, mark in _option_orders(criteria):
-            answers |= await self.ask(
-                {
-                    item["path"] + suffix: {**item["state"], **mark}
-                    for item in candidates
-                },
-                {asked: {**question, "criteria": ordered}},
-                "Structure/naming consumer files",
-                read,
-            )
-        for item in candidates:
-            self.decide_proposal(
-                CONSUMER_QUESTION,
-                {
-                    "kind": "file",
-                    "id": item["path"],
-                    "language": language,
-                    "state": item["state"],
-                    "record": "consumers",
-                },
-                [answers.get(item["path"] + suffix) for suffix in ("##o1", "##o2")],
-            )
-
-    async def judge_home_folders(self, candidates: list[dict[str, Any]]) -> None:
-        """home_folder_fits once and home_folder in both option orders per file, as worded for
-        its language; a file is flagged only when some listed folder fits and P(alternative)
-        passes its threshold."""
-        if not candidates or not self.asks(HOME_QUESTION):
-            return
-        for language, group in _by_language(candidates):
-            await self.judge_home_group(language, group)
-
-    async def judge_home_group(
-        self, language: str, candidates: list[dict[str, Any]]
-    ) -> None:
-        """One language's candidates: the fits gate, then the home question in both orders."""
-        fits = await self.ask(
-            {item["path"]: item["state"] for item in candidates},
-            {HOME_FITS_QUESTION: self.judgment.question(HOME_FITS_QUESTION, language)},
-            "Structure/naming home folders",
-            lambda answers: _probability(answers, HOME_FITS_QUESTION, "bool"),
-        )
-        decision = self.judgment.decision(HOME_QUESTION, language)
-        question = self.judgment.question(HOME_QUESTION, language)
-        criteria = question["criteria"]
-
-        def read(answers: object) -> float:
-            found: float = _probability(answers, HOME_QUESTION, "choice", criteria)[
-                decision["option"]
-            ]
-            return found
-
-        answers: dict[str, float | str] = {}
-        for suffix, ordered, mark in _option_orders(criteria):
-            answers |= await self.ask(
-                {
-                    item["path"] + suffix: {**item["state"], **mark}
-                    for item in candidates
-                },
-                {HOME_QUESTION: {**question, "criteria": ordered}},
-                "Structure/naming home folders",
-                read,
-            )
-        for item in candidates:
-            proposal = {
-                "kind": "file",
-                "id": item["path"],
-                "language": language,
-                "state": item["state"],
-            }
-            self.decide_proposal(
-                HOME_FITS_QUESTION,
-                {**proposal, "record": "home_fits"},
-                [fits.get(item["path"])],
-            )
-            if self.result["home_fits"].get(item["path"], {}).get("outcome") != "yes":
-                continue
-            self.decide_proposal(
-                HOME_QUESTION,
-                {**proposal, "record": "home_folders"},
-                [answers.get(item["path"] + suffix) for suffix in ("##o1", "##o2")],
-            )
-
-
-def _option_orders(
-    criteria: dict[str, Any],
-) -> tuple[tuple[str, dict[str, Any], dict[str, str]], ...]:
-    """(key suffix, criteria in that order, state mark) for both option orders. The judge cache
-    keys on state and question wording but not option order, so the reversed order marks its
-    state; without the mark it gets the first order's cached answer back."""
-    return (
-        ("##o1", criteria, {}),
-        ("##o2", dict(reversed(list(criteria.items()))), {"option_order": "reversed"}),
-    )
-
-
-def _publish_structure(
-    repo: StrPath, head: str, published: Path, result: dict[str, Any]
-) -> None:
-    """Write the result file, post the PR comment, then rewrite the file with the final status."""
-    try:
-        _atomic_json(published, result)
-    except INFRASTRUCTURE_ERRORS as exc:
-        result["errors"].append(f"writing structure result: {exc}")
-    try:
-        result["prComment"] = _post_structure_comment(repo, head, result)
-    except INFRASTRUCTURE_ERRORS as exc:
-        result["errors"].append(f"posting structure result: {exc}")
-    result["status"] = _structure_status(result)
-    try:
-        _atomic_json(published, result)
-    except INFRASTRUCTURE_ERRORS as exc:
-        result["errors"].append(f"writing structure result: {exc}")

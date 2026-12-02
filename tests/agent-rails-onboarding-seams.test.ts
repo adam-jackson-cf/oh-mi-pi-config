@@ -156,7 +156,7 @@ function ownerAnswers(): Script {
 		form: (preset, round) => {
 			if (round > 1) return undefined;
 			if (round > 0) return { ...preset, ci_context: "gate" };
-			return { ...preset, autonomy: "pr", gates: ["commitChecks", "structureReview"], review_rules: "review", ci_context: "" };
+			return { ...preset, autonomy: "pr", gates: ["commitChecks", "localReview"], review_rules: "review", ci_context: "" };
 		},
 		select: (title, options) => {
 			if (!title.startsWith("Code-check rules")) return options[0];
@@ -231,7 +231,7 @@ describe("/agentrails onboard", () => {
 		const [first = "", second = ""] = s.forms;
 		const parsed = parseHtmlForm(first);
 		assert.deepEqual(presetOf(first), {
-			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", gates: ["commitChecks", "pathCheck", "structureReview"], review_rules: "keep",
+			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", gates: ["commitChecks", "pathCheck", "localReview"], review_rules: "keep",
 		}, "every answer is preset: full autonomy, the CI context seen on main and every gate on");
 		assert.ok(parsed.fields.every(field => field.kind !== "choice" || !field.other), "no free-text Other answer");
 		const long = parsed.fields.flatMap(field => field.kind === "choice" && field.select ? field.options.map(option => spansText(option.label)) : []).filter(label => label.length > 20);
@@ -245,7 +245,7 @@ describe("/agentrails onboard", () => {
 		assert.deepEqual({ autonomy: config.autonomy, ci: config.ci, gates: config.gates, judgments: config.judgments, mergePolicies: config.mergePolicies, afterMerge: config.afterMerge }, {
 			autonomy: { branch: "allowed", pr: "allowed", merge: "ask" },
 			ci: { enabled: true, runner: "github-actions", requiredContext: "gate" },
-			gates: { commitChecks: true, pathCheck: false, structureReview: true, rules: { "CODE.no-comments": false }, audit: false },
+			gates: { commitChecks: true, pathCheck: false, localReview: true, rules: { "CODE.no-comments": false }, audit: false },
 			judgments: {}, mergePolicies: [], afterMerge: undefined,
 		});
 		assert.deepEqual(config.repo, { slug: SLUG, defaultBranch: "main" });

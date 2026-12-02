@@ -193,7 +193,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         with closing_on_error(connection):
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA journal_mode = WAL")
-            if _version(connection) == 0:
+            if _version(connection) in (0, 3):
                 connection.executescript(schema_text())
     except (OSError, sqlite3.Error) as exc:
         raise StoreError(f"cannot open the decision store {path}: {exc}") from exc

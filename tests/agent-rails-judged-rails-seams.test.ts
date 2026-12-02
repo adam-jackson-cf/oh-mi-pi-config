@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { commitForm, harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, structureResult, prBody } from "./agent-rails-seams.harness.ts";
+import { commitForm, harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, prBody } from "./agent-rails-seams.harness.ts";
 import { commitMessage, evidenceText, impactConfig, scopeState, sections } from "../agent/extensions/agent-rails/lib/judged-rails.ts";
 import { Approvals, clip, registryDecide } from "../agent/extensions/agent-rails/lib/judge.ts";
 import { storePath } from "../agent/extensions/agent-rails/lib/decision-store.ts";
@@ -116,7 +116,6 @@ describe("implementation-integrity at a governed commit", () => {
 
 async function mergeable(h: Harness, view: Parameters<typeof mockPrCi>[2] = {}): Promise<string> {
 	h.govern();
-	await structureResult(h);
 	mockPrCi(h, greenCi, { head: ciHead, selector: "3", ...view });
 	return `gh pr merge 3 --rebase --match-head-commit ${ciHead}`;
 }
@@ -268,17 +267,15 @@ describe("completion-evidence at the turn end", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("running CI waits; failed checks, quoted foreign SHAs and a failed judge call are unmet", async () => {
+	test("completion evidence runs while CI is pending and rejects foreign SHAs and judge errors", async () => {
 		const h = harness();
 		try {
 			await prCreated(h, {}, [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: null }]);
 			assert.equal(await h.emit("session_stop"), undefined);
-			mockPrCi(h, [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }], { selector: "agent/test" });
-			assert.ok(reasonOf(await h.emit("session_stop")).includes("P7 failed checks: test: FAILURE"));
 			const foreign = "b".repeat(40);
 			mockPrCi(h, greenCi, { selector: "agent/test", body: `${prBody}\n- CI passed on ${foreign}.` });
 			const exec = h.api.exec.bind(h.api);
-			h.api.exec = async (command, args, options) => command === "gh" && args[0] === "api"
+			h.api.exec = async (command, args, options) => command === "gh" && args[0] === "api" && args[1]?.startsWith("repos/")
 				? { code: 0, killed: false, stdout: args[1]?.includes(`${foreign}...${ciHead}`) ? "diverged\n" : "ahead\n", stderr: "" }
 				: exec(command, args, options);
 			assert.ok(reasonOf(await h.emit("session_stop")).includes(`P8 evidence quotes ${foreign}`));
@@ -290,14 +287,13 @@ describe("completion-evidence at the turn end", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("the required CI context must report and pass before evidence is judged", async () => {
+	test("an evidence gap blocks before the required CI context has reported", async () => {
 		const h = harness();
 		try {
-			await prCreated(h);
+			await prCreated(h, {}, []);
 			h.config({ ...ciGate, ...askAutonomy });
-			assert.equal(await h.emit("session_stop"), undefined, "an unreported required context waits");
-			mockPrCi(h, [...greenCi, { __typename: "StatusContext", context: "gate", state: "FAILURE" }], { selector: "agent/test" });
-			assert.ok(reasonOf(await h.emit("session_stop")).includes("P6 required context gate is not green"));
+			h.judged.scores["evidence_gap"] = 0.95;
+			assert.match(reasonOf(await h.emit("session_stop")), /completion-evidence.*yes/);
 		} finally { h.cleanup(); }
 	});
 });

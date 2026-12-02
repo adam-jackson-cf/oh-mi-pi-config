@@ -36,8 +36,9 @@ If the hook reports `SECURITY.dependency-audit` findings, load `lib/rails_kernel
 Python eval kernel. Call `dependency_audit_findings(repo)` to collect the advisories and
 `await triage_advisories(found, evidence)` with the cited evidence for each advisory.
 
-Merges require exact-head CI when enabled and a trusted `structure_review()` pass by default.
-Matching merge policies are intended for sync and bot branches and skip structure review.
+Merges require an open PR with clean GitHub reviews, a local GPT-6.1 Sol review when enabled,
+clean enforced Jev PR judgments, and the configured CI context green on the exact head when enabled.
+The matching merge policy sets the method. The default method is rebase.
 
 The owner types these lines in the main session to write exceptions and approvals:
 

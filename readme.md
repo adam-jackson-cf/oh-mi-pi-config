@@ -82,15 +82,13 @@ untracked, not every repository file.
 Deleted, ignored, unchanged/restored and Git-directory paths are dropped; a failed
 `git status` query fails the check. Handoff runs no suite.
 
-In a governed repository, when `ci.enabled` is true, `ci.requiredContext` must be
-`SUCCESS` on the PR's exact head as a commit status or check run, whoever posts it,
-with no failing or pending entry of that name. By default, the merge also requires a
-passing `<git-common-dir>/omp-structure/<head>.json` with no enforced findings or
-errors, written by a `structure_review()` cell observed in this omp process.
-`gates.structureReview: false` skips the review. A matching `mergePolicies` entry,
-set with `/agentrails merging`, sets the merge method and skips structure review
-for its base and head prefix. Use these entries for sync and bot branches. Rails
-refuse `--admin`.
+A governed merge qualifies the open PR's exact head. Active GitHub review threads and changes
+requested block it. Local GPT-6.1 Sol review runs by default through Codex CLI, then enforced
+Jev PR judgments must clear. The decision store retains local review passes and structure/naming
+results across omp restarts. Set `gates.localReview: false` to disable local review and use
+`/agentrails judgments` to manage each Jev question. When CI is enabled, the declared
+`ci.requiredContext` must be `SUCCESS` on that head. The merge method comes from `mergePolicies`
+or the default rebase policy. Rails refuse `--admin` and apply `autonomy.merge` last.
 
 Session rails:
 

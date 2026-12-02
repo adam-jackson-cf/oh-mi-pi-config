@@ -8,40 +8,28 @@ disable-model-invocation: true
 
 # Task
 
-The rails run one governed state. In a repository with an accepted config, agents branch, open the
-PR and merge it when green, as the config's `autonomy` allows. A repository still onboarding has its
-bootstrap PR merged by the owner. Pushes to the default branch are always refused.
+The repo config and the owner's grant govern publication. Agents merge qualified PRs by default.
+The owner merges the bootstrap PR while a repository onboards. Default-branch pushes are always refused.
 
 ## Authority and safety
 
-- **Purpose**: Apply the repo config, the owner's grant and the Git safety rules that bind every Git action.
-- **When**: Read before any Git action.
-- **STOP**: Gates owner approval before history rewrites, deleting branches the agent did not create, another remote or a non-GitHub push.
-- Where this skill is silent, use judgement: keep existing content, make no irreversible write,
-  ask the user once when the choice changes the outcome, and state the choice in the result.
-- Run `git status`, `git diff` and `git log` first; never `git reset --hard`, `git clean`, `git restore`, `rm` or repo-wide rewrite scripts.
-- Runbook: [Authority and safety](references/authority-and-safety.md)
+Read [authority and safety](references/authority-and-safety.md) before Git writes.
+Where this skill is silent, use judgement: keep existing content, make no irreversible write,
+ask the user once when the choice changes the outcome, and state the choice in the result.
+Start with status, diff and log. Preserve unrelated work and secrets.
+Ask before rewriting history you did not create, deleting someone else's branch, or pushing to another remote.
 
 ## Branch and integrate
 
-- **Purpose**: Prepare one `agent/<slug>` unit, then commit, push, describe and open its PR.
-- **When**: Creating a branch, committing, pushing or opening a PR.
-- Runbook: [Branch and integrate](references/branch-and-integrate.md)
+Use one `agent/<slug>` branch and worktree per PR. Commit through the repo hook and write the PR body
+using [PR description](references/pr-description.md). Open a draft when GitHub Actions is the runner.
+Follow [branch and integrate](references/branch-and-integrate.md).
 
-## Describe the pull request
+## Babysit, trigger CI once, then ship
 
-- **Purpose**: Write a PR body that directs a cold reviewer to the riskiest changes.
-- **When**: Writing or rewriting a PR description.
-- Runbook: [PR description](references/pr-description.md)
-
-## Wait for CI
-
-- **Purpose**: Get required CI green on the exact PR head, or escalate the incident.
-- **When**: A PR is ready, or its head changed.
-- Runbook: [CI waits](references/merge-and-recover.md#ci-waits-errors-and-fallbacks)
-
-## Merge and recover
-
-- **Purpose**: Merge a ready PR on its exact head, or revert a red default branch.
-- **When**: Merging a PR, or recovering a red default branch.
-- Runbook: [Merge and recover](references/merge-and-recover.md)
+1. Babysit the open PR until GitHub reviews, local GPT-6.1 Sol review and enforced Jev judgments are clean.
+   Fix findings and recheck the new head after each push.
+2. With GitHub Actions, mark the final draft ready once. With ci-gate, submit the final head once.
+   Wait for the declared context on that SHA.
+3. Merge with the configured method and an exact head match, verify the merged state, and clean up the worktree
+   and agent-created branch. Follow [merge and recover](references/merge-and-recover.md) for the full contract and recovery.
