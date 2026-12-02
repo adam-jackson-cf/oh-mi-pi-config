@@ -1,0 +1,47 @@
+{
+  "about": "The bats adapter's vocabulary (shell pack). suffixes are the test files Bats runs; test names the @test header, its tag comments and Bats's --filter-tags syntax; skip_command is the command that skips a test (TEST.no-evasion when it is the test's first statement); retry_variables are the settings that rerun failing tests; source_commands load another script, its first argument read after a directory_prefixes entry relative to the loading file; call_commands run their first argument as a command (Bats run); not_applicable names each tier and adapter action the pack cannot carry, with the reason, and not_expressible the conformance cases Bats has no idiom for, mirroring the skill's conformance-cases.json forms.",
+  "suffixes": [".bats"],
+  "test": {
+    "header": "^\\s*@test\\s+(?P<quote>[\"'])(?P<name>.*?)(?P=quote)\\s*\\{\\s*$",
+    "test_tags": "^\\s*#\\s*bats\\s+test_tags=(?P<tags>.*)$",
+    "file_tags": "^\\s*#\\s*bats\\s+file_tags=(?P<tags>.*)$",
+    "filter_flag": "--filter-tags"
+  },
+  "skip_command": "skip",
+  "retry_variables": ["BATS_TEST_RETRIES"],
+  "source_commands": ["source", ".", "load"],
+  "directory_prefixes": [
+    "$BATS_TEST_DIRNAME/",
+    "${BATS_TEST_DIRNAME}/",
+    "${BASH_SOURCE%/*}/"
+  ],
+  "call_commands": ["run"],
+  "runner": {
+    "command": "bats",
+    "report_arguments": ["--report-formatter", "junit", "--output"],
+    "report_file": "report.xml"
+  },
+  "not_applicable": {
+    "t1": "Every Bats test runs commands, so no shell test is T1; Bats tests are boundary (t2) at minimum.",
+    "mutation": "The shell pack pins no mutation tool, so TEST.mutation-sensitivity is not applicable to Bats."
+  },
+  "not_expressible": {
+    "self-mocking-dotted-target": "shell has no module patching API",
+    "self-mocking-imported-object": "shell has no object spy API",
+    "self-mocking-spec": "shell has no spec mocks",
+    "expected-failure-marker": "Bats has no expected-failure marker",
+    "expected-failure-recorded": "Bats has no expected-failure marker",
+    "property-without-seed": "shell has no property-testing library",
+    "property-with-seed": "shell has no property-testing library",
+    "t1-network": "no shell test is T1",
+    "t1-process": "no shell test is T1",
+    "t1-teardown-process": "no shell test is T1",
+    "t1-swallowed-violation": "no shell test is T1",
+    "t1-clean": "no shell test is T1"
+  },
+  "sources": [
+    "agent/extensions/agent-rails/skills/setup-repo-proofs/references/language-packs.md#test-evidence",
+    "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/conformance-cases.json",
+    "https://bats-core.readthedocs.io/en/stable/writing-tests.html"
+  ]
+}

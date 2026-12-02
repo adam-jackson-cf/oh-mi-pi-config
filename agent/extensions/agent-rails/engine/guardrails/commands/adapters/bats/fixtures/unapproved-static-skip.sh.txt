@@ -1,0 +1,4 @@
+@test "vendor total matches the invoice" {
+  skip "vendor outage"
+  run true
+}

@@ -1,0 +1,7 @@
+reset_cache() {
+  echo 0
+}
+
+warm() {
+  reset_cache
+}

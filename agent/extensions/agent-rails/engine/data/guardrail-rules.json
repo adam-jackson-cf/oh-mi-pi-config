@@ -1932,6 +1932,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.jest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.bats"
         }
       ]
     },
@@ -2004,6 +2008,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.jest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.bats"
         }
       ]
     },
@@ -2047,6 +2055,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.jest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.bats"
         },
         {
           "subcommand": "report-check",
@@ -3308,6 +3320,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.jest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.bats"
         },
         {
           "subcommand": "adapter",

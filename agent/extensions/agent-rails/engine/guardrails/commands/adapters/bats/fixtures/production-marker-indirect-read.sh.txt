@@ -1,0 +1,5 @@
+marker=TESTING
+
+public_api() {
+  if [ -n "${!marker:-}" ]; then echo 0; else echo 42; fi
+}

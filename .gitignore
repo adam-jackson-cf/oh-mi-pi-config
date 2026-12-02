@@ -135,6 +135,8 @@ tests/*
 !tests/test_go_adapter.py
 !tests/test_go_adapter_seams.py
 !tests/test_go_adapter_syntax.py
+!tests/test_bats_adapter.py
+!tests/test_bats_adapter_seams.py
 !tests/test_jest_adapter.py
 !tests/test_jest_adapter_seams.py
 !tests/test_go_evidence.py
