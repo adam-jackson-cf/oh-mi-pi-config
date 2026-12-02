@@ -366,7 +366,8 @@ class Rollout:
             result = self.command(
                 ["sh", "-c", "cat " + shell_path(config["stateFile"])], host
             )
-            revision = json.loads(result.stdout)["revision"]
+            deployment = json.loads(result.stdout)
+            revision = deployment["revision"]
             if (
                 not isinstance(revision, str)
                 or len(revision) != 40
@@ -374,7 +375,10 @@ class Rollout:
             ):
                 raise ValueError("invalid revision")
             deployed = revision
-            state = "current" if deployed == expected else "stale"
+            if deployed != expected:
+                state = "stale"
+            else:
+                state = "failed" if "installed_revision" in deployment else "current"
         except CommandError as error:
             state = error.state
         except (ValueError, KeyError, TypeError):

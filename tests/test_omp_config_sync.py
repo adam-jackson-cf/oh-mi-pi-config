@@ -118,3 +118,20 @@ def test_entry_point_reports_runtime_errors_and_exits_one(home: Path) -> None:
 def test_termination_requests_a_recovering_retry() -> None:
     with pytest.raises(RuntimeError, match="retry to recover pending work"):
         sync.terminated(signal.SIGTERM, None)
+
+
+def test_install_fsyncs_bytes_and_mode_before_replacing(tmp_path: Path) -> None:
+    target = tmp_path / "config"
+    target.write_bytes(b"old")
+    mode = 0o755
+
+    def verify_fsync(fd: int) -> None:
+        stat = os.fstat(fd)
+        assert stat.st_size == len(b"new config")
+        assert stat.st_mode & 0o777 == mode
+        assert target.read_bytes() == b"old"
+
+    with patch.object(sync.os, "fsync", side_effect=verify_fsync) as fsync:
+        sync.install(target, b"new config", mode)
+    fsync.assert_called_once()
+    assert target.read_bytes() == b"new config"
