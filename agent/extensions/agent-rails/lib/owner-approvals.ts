@@ -10,16 +10,16 @@ import type { OnboardingContext, OnboardingSession } from "./onboarding.ts";
 import { resolveConfig, type Approval, type ConfigException } from "./repo-config.ts";
 import { SUBPROCESS_TIMEOUT_MS } from "./rails-runtime.ts";
 
-const KINDS = ["budget", "ratchet", "skip", "exemption"] as const;
+const KINDS = ["budget", "skip", "exemption"] as const satisfies readonly Approval["kind"][];
 type ApprovalKind = typeof KINDS[number];
 const OWNER_LINE = /^\$(?:approve|revoke) (?:exception|approval)(?: |$)/;
 const APPROVE_EXCEPTION = /^\$approve exception (\S+) (\S+)(?: check=(\S+))? -- (\S.*)$/;
 const REVOKE_EXCEPTION = /^\$revoke exception (\S+) (\S+)(?: check=(\S+))?$/;
-const APPROVE_APPROVAL = /^\$approve approval (budget|ratchet|skip|exemption) (\S(?:.*?\S)?) -- (\S.*)$/;
-const REVOKE_APPROVAL = /^\$revoke approval (budget|ratchet|skip|exemption) (\S(?:.*\S)?)$/;
+const APPROVE_APPROVAL = new RegExp(`^\\$approve approval (${KINDS.join("|")}) (\\S(?:.*?\\S)?) -- (\\S.*)$`);
+const REVOKE_APPROVAL = new RegExp(`^\\$revoke approval (${KINDS.join("|")}) (\\S(?:.*\\S)?)$`);
 const FORMS = [
 	"$approve exception <RULE> <path-glob> [check=<check>] -- <reason>", "$revoke exception <RULE> <path-glob> [check=<check>]",
-	"$approve approval <budget|ratchet|skip|exemption> <target> -- <reason>", "$revoke approval <kind> <target>",
+	`$approve approval <${KINDS.join("|")}> <target> -- <reason>`, "$revoke approval <kind> <target>",
 ];
 
 type ExceptionKey = { rule: string; path: string; check?: string };

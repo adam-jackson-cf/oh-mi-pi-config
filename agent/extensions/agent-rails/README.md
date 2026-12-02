@@ -35,7 +35,7 @@ The owner types these lines in the main session to write exceptions and approval
 ```text
 $approve exception <RULE> <path-glob> [check=<check>] -- <reason>
 $revoke exception <RULE> <path-glob> [check=<check>]
-$approve approval <budget|ratchet|skip|exemption> <target> -- <reason>
+$approve approval <budget|skip|exemption> <target> -- <reason>
 $revoke approval <kind> <target>
 ```
 

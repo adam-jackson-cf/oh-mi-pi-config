@@ -111,7 +111,7 @@ describe("owner line parsers", () => {
 		const approvals = new Approvals();
 		assert.deepEqual(approvals.fromPrompt("s", judged.join("\n")), ["in-scope:0123456789ab", "autonomy:merge:7", "completion-evidence:abcdefabcdef12"]);
 		assert.deepEqual(approvals.fromPrompt("s", "$approve exception CODE.no-comments x -- r\n$approve approval skip t -- r\n$revoke approval skip t"), []);
-		for (const line of ["$approve exception CODE.no-comments x", "$approve approval forever t -- r", "$revoke exception", "$approve approval skip -- r"]) {
+		for (const line of ["$approve exception CODE.no-comments x", "$approve approval forever t -- r", "$approve approval ratchet pyproject.toml -- r", "$revoke approval ratchet pyproject.toml", "$revoke exception", "$approve approval skip -- r"]) {
 			assert.equal(isOwnerLine(line), true, line);
 			assert.equal(parseOwnerLine(line), undefined, line);
 		}
@@ -119,14 +119,14 @@ describe("owner line parsers", () => {
 
 	test("an approve adds or replaces its entry; a revoke removes it or finds nothing", () => {
 		const signature = { approvedBy: "o", approvedAt: "2026-11-24T09:00:00Z" };
-		const line = parseOwnerLine("$approve approval ratchet pyproject.toml -- first");
+		const line = parseOwnerLine("$approve approval exemption tests.fast_tier_budget -- first");
 		assert.ok(line);
 		const once = applyOwnerLine({ exceptions: [], approvals: [] }, line, signature);
-		const second = parseOwnerLine("$approve approval ratchet pyproject.toml -- second");
+		const second = parseOwnerLine("$approve approval exemption tests.fast_tier_budget -- second");
 		assert.ok(second);
 		const again = once && applyOwnerLine(once, second, signature);
-		assert.deepEqual(again?.approvals, [{ kind: "ratchet", target: "pyproject.toml", reason: "second", ...signature }]);
-		const revoke = parseOwnerLine("$revoke approval ratchet pyproject.toml");
+		assert.deepEqual(again?.approvals, [{ kind: "exemption", target: "tests.fast_tier_budget", reason: "second", ...signature }]);
+		const revoke = parseOwnerLine("$revoke approval exemption tests.fast_tier_budget");
 		assert.ok(revoke && again);
 		assert.deepEqual(applyOwnerLine(again, revoke, signature)?.approvals, []);
 		assert.equal(applyOwnerLine({ exceptions: [], approvals: [] }, revoke, signature), undefined);
@@ -156,6 +156,8 @@ describe("owner lines write the config", () => {
 		assert.match(await o.typed("$approve approval budget m-unknown -- r"), /approvals\[1\].target: 'm-unknown' is not a tests.fast_tier_budget.machines\[\].id/);
 		assert.match(await o.typed("$revoke approval skip never-approved"), /not written:\nthe config has no approval skip never-approved/);
 		assert.match(await o.typed("$approve approval forever x -- r"), /is not an owner line; use one of:/);
+		const retired = await o.typed("$approve approval ratchet pyproject.toml -- r");
+		assert.match(retired, /is not an owner line; use one of:[\s\S]*\$approve approval <budget\|skip\|exemption> <target>/);
 		assert.equal(readFileSync(o.path, "utf8"), before, "refused lines leave the config as it was");
 		assert.equal(o.gh.calls, 1, "the login is read once per session");
 		o.newSession("s2");

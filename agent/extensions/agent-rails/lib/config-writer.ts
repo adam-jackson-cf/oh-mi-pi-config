@@ -99,7 +99,7 @@ async function withTempValue<T>(name: string, value: JsonValue, use: (path: stri
 /** An owner approval a tests section needs, as the engine lists it: what is approved and its detail. */
 export type NeededApproval = { kind: Approval["kind"]; target: string; detail: string };
 const neededList = z.object({
-	approvals: z.array(z.object({ kind: z.enum(["budget", "ratchet", "skip", "exemption"]), target: z.string(), detail: z.string() })),
+	approvals: z.array(z.object({ kind: z.enum(["budget", "skip", "exemption"]), target: z.string(), detail: z.string() })),
 });
 
 export async function neededApprovals(pi: ExecApi, check: ConfigCheck, cwd: string, tests: EngineSection, previous: EngineSection): Promise<NeededApproval[]> {
