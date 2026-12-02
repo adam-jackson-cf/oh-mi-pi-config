@@ -77,6 +77,18 @@ test.each(["main", "designer"])("OMP scopes extension edits for the %s agent", a
 			}
 		}
 	}
+	const directories = [
+		{ path: "agent/extensions", expected: ["omp-extensions"] },
+		{ path: "agent/extensions/agent-rails", expected: ["agent-rails-design", "omp-extensions"] },
+	];
+	for (const { path, expected } of directories) {
+		for (const directory of [path, join(root, path)]) {
+			const matches = matcher.checkSnapshot("const value = 1;", {
+				source: "tool", toolName: "ast_edit", filePaths: [directory],
+			});
+			assert.deepEqual(matches.map(rule => rule.name).toSorted(), expected, `ast_edit: ${directory}`);
+		}
+	}
 });
 
 test("OMP matches only NUC deployment terms and OMP path components in text and bash", async () => {
@@ -91,7 +103,7 @@ test("OMP matches only NUC deployment terms and OMP path components in text and 
 		'git -C "$HOME/.omp" status',
 		"git -C ~/.omp status",
 		'ssh omarchy "cd .omp && git pull"',
-		"/home/adam-ai/.omp",
+		"/home/adam-ai/.omp/",
 		"/srv/omp/.omp/agent/config.yml",
 	];
 	const misses = ["git -C ~/.omp-experiments status", ".omp-worktrees", "/srv/.omp-worktrees/agent", "~/.agents"];
@@ -107,6 +119,17 @@ test("OMP matches only NUC deployment terms and OMP path components in text and 
 	}
 	assert.deepEqual(matcher.checkSnapshot("nuc-config", { source: "thinking" }), []);
 	assert.deepEqual(matcher.checkSnapshot("nuc-config", { source: "tool", toolName: "read" }), []);
+});
+
+test("OMP waits for an explicit path boundary in streaming text", async () => {
+	const matcher = await scopedMatcher(tmpdir(), "operator");
+	const context = { source: "text" as const };
+	assert.deepEqual(matcher.checkSnapshot("Look in ~/.omp", context, { final: false }), []);
+	assert.deepEqual(matcher.checkSnapshot("Look in ~/.omp-worktrees", context, { final: true }), []);
+	for (const subject of ["Look in ~/.omp ", 'git -C "$HOME/.omp" status']) {
+		const matches = matcher.checkSnapshot(subject, context, { final: true });
+		assert.deepEqual(matches.map(rule => rule.name), ["nuc-deployment"], subject);
+	}
 });
 
 test("OMP discovers canonical instructions and skills and disables its eval commit prelude", () => {
