@@ -1,3 +1,13 @@
+---
+repeatMode: once
+condition: ['.*']
+scope:
+  - 'tool:edit(**/agent/extensions/agent-rails/**)'
+  - 'tool:write(**/agent/extensions/agent-rails/**)'
+  - 'tool:ast_edit(**/agent/extensions/agent-rails)'
+  - 'tool:ast_edit(**/agent/extensions/agent-rails/**)'
+---
+
 # Agent rails: agent rules
 
 Follow these when changing agent-rails, its skills, `guardrails`, the rails or the repo config
@@ -8,8 +18,8 @@ schema. A change that conflicts with one needs the owner's explicit decision fir
 - Give each `.agentrails/config.json` section exactly one writer. Extension code writes the config
   only through `lib/config-writer.ts`; `lib/trust.ts` refuses every agent write.
 - Check and design only code the repository owns; exclude third-party code at the boundary with
-  origin evidence (details: `skills/setup-repo-proofs/references/design-principles.md` principle
-  7, when changing scope, typing or adapter code).
+  origin evidence. When changing scope, typing or adapter code, see principle 7 in
+  [Design principles](skill://setup-repo-proofs/references/design-principles.md).
 - Local Sol reviews PRs automatically. Quality checkers run at commit. The repository hook runs
   `commands.commit` once. Repo tests prove repo checkers; guardrails tests prove harness checkers.
 - Commit checks judge the whole staged diff, every path, segment and definition it adds or

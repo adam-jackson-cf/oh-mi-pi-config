@@ -33,10 +33,9 @@ disabledProviders:
   - gemini
   - opencode
   - github
-  - agents-md
+  - claude-md
 skills:
   customDirectories:
-    - ~/.agents/skills
     - ~/.agents/by-request
     - ~/.omp/agent/skills
 edit:

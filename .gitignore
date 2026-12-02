@@ -55,6 +55,11 @@ agent/*
 !agent/RULES.md
 !agent/config.yml
 !agent/lsp.json
+!agent/rules/
+agent/rules/*
+!agent/rules/omp-extensions.md
+!agent/rules/agent-rails-design.md
+!agent/rules/nuc-deployment.md
 !agent/skills/
 agent/skills/*
 !agent/skills/omp-config-optimise/
@@ -76,7 +81,6 @@ agent/agents/*
 
 !agent/extensions/
 agent/extensions/*
-!agent/extensions/AGENTS.md
 !agent/extensions/analyse.ts
 !agent/extensions/agy-cli.ts
 !agent/extensions/agent-autocomplete.ts

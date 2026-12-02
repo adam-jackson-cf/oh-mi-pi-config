@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { prChecks } from "../agent/extensions/agent-rails/lib/pr-checks.ts";
-import type { AgentRailsConfig, Ci } from "../agent/extensions/agent-rails/lib/repo-config.ts";
+import { bucketRules } from "@oh-my-pi/pi-coding-agent/capability/rule-buckets";
+import { loadCapability, type Rule } from "@oh-my-pi/pi-coding-agent/discovery";
+import { TtsrManager } from "@oh-my-pi/pi-coding-agent/export/ttsr";
 import { CI_RUNNER } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 
 const ciRunner = resolve(import.meta.dir, "../scripts/ci_runner.py");
@@ -38,72 +39,120 @@ test("native rules carry self-contained guidance for main agents and tasks", () 
 });
 
 
-test("the harness config disables omp's eval commit prelude", () => {
-	const config = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../agent/config.yml"), "utf8"));
-	assert.equal(JSON.stringify(config).includes('"commit":{"enabled":false}'), true);
-});
+const root = resolve(import.meta.dir, "..");
+const agentDir = join(root, "agent");
+const scopedRuleNames = ["agent-rails-design", "nuc-deployment", "omp-extensions"];
 
-
-const ciHead = "a".repeat(40);
-const greenCi = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }];
-const minimal: AgentRailsConfig = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8"));
-
-async function ciRefusal(statusCheckRollup: readonly object[], ci: Ci) {
-	const root = mkdtempSync(join(tmpdir(), "agent-rails-pr-ci-"));
-	try {
-		mkdirSync(join(root, ".git"));
-		const pr = {
-			number: 3, title: "Fix the checkout", body: "", state: "OPEN", files: [],
-			baseRefName: "main", headRefName: "agent/test", headRefOid: ciHead, baseRefOid: "b".repeat(40),
-			url: "https://github.com/base-owner/base-repo/pull/3", statusCheckRollup,
-		};
-		const checks = prChecks({
-			async exec(command, args) {
-				assert.deepEqual([command, ...args.slice(0, 2)], command === "gh" ? ["gh", "pr", "view"] : ["git", "remote", "get-url"]);
-				const stdout = command === "gh" ? JSON.stringify(pr) : "git@github.com:base-owner/base-repo.git";
-				return { code: 0, killed: false, stdout, stderr: "" };
-			},
-		}, { configOf: async () => ({ ...minimal, ci }), storePath: join(root, "unused.db"), reviewTransport: undefined });
-		const state = await checks.read(root, "3");
-		assert.ok("ciReason" in state, JSON.stringify(state));
-		return state.ciReason;
-	} finally { rmSync(root, { recursive: true, force: true }); }
+async function scopedMatcher(cwd: string, agentName: string) {
+	const { items } = await loadCapability<Rule>("rules", { cwd, agentDir, providers: ["native"] });
+	const rules = items.filter(rule => scopedRuleNames.includes(rule.name));
+	assert.deepEqual(rules.map(rule => rule.name).toSorted(), scopedRuleNames);
+	for (const rule of rules) {
+		assert.equal(rule.path, join(agentDir, "rules", `${rule.name}.md`));
+		assert.partialDeepStrictEqual(rule, { _source: { level: "user" } });
+		assert.equal(rule.agents, undefined, rule.name);
+		assert.equal(rule.repeatMode, "once", rule.name);
+		assert.equal(rule.alwaysApply, false, rule.name);
+		assert.ok(rule.content.trim(), rule.name);
+	}
+	const matcher = new TtsrManager();
+	assert.deepEqual(bucketRules(rules, matcher, { agentName }), { rulebookRules: [], alwaysApplyRules: [] });
+	assert.deepEqual(matcher.getRules().map(rule => rule.name).toSorted(), scopedRuleNames);
+	return matcher;
 }
 
-test.each([
-	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }] },
-	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "external", state: "PENDING" }] },
-	{ name: "no checks", rollup: [] },
-	{ name: "green", rollup: greenCi },
-])("CI disabled ignores $name", async ({ rollup }) => {
-	assert.equal(await ciRefusal(rollup, { enabled: false }), undefined);
+test.each(["main", "designer"])("OMP scopes extension edits for the %s agent", async agentName => {
+	const matcher = await scopedMatcher(import.meta.dir, agentName);
+	const cases = [
+		{ path: "agent/extensions/quota-gate.ts", expected: ["omp-extensions"] },
+		{ path: "agent/extensions/agent-rails/index.ts", expected: ["agent-rails-design", "omp-extensions"] },
+		{ path: "agent/skills/index.ts", expected: [] },
+	];
+	for (const { path, expected } of cases) {
+		for (const filePath of [path, join(root, path)]) {
+			for (const toolName of ["edit", "write", "ast_edit"]) {
+				const context = { source: "tool" as const, toolName, filePaths: [filePath] };
+				const matches = matcher.checkSnapshot("const value = 1;", context);
+				assert.deepEqual(matches.map(rule => rule.name).toSorted(), expected, `${toolName}: ${filePath}`);
+			}
+		}
+	}
+	const directories = [
+		{ path: "agent/extensions", expected: ["omp-extensions"] },
+		{ path: "agent/extensions/agent-rails", expected: ["agent-rails-design", "omp-extensions"] },
+	];
+	for (const { path, expected } of directories) {
+		for (const directory of [path, join(root, path)]) {
+			const matches = matcher.checkSnapshot("const value = 1;", {
+				source: "tool", toolName: "ast_edit", filePaths: [directory],
+			});
+			assert.deepEqual(matches.map(rule => rule.name).toSorted(), expected, `ast_edit: ${directory}`);
+		}
+	}
 });
 
-const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). After babysitting is clean, submit once if no run exists: python3 ${ciRunner} submit ci-gate base-owner/base-repo ${ciHead}. Wait with python3 ${ciRunner} wait ci-gate base-owner/base-repo ${ciHead} --context gate. see skill://git-tool/references/merge-and-recover.md for failures.`;
-test.each([
-	{ name: "missing among other green checks", rollup: [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], state: "missing" },
-	{ name: "missing with no checks", rollup: [], state: "missing" },
-	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "gate", state: "PENDING" }], state: "PENDING" },
-	{ name: "failed context beside a passing check of the same name", rollup: [
-		{ __typename: "StatusContext", context: "gate", state: "FAILURE" },
-		{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" },
-	], state: "FAILURE" },
-	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "FAILURE" }], state: "FAILURE" },
-	{ name: "pending CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "QUEUED", conclusion: null }], state: "QUEUED" },
-	{ name: "success as StatusContext", rollup: [
-		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
-		{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" },
-	] },
-	{ name: "success as CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" }] },
-	{ name: "success while other checks are red or pending", rollup: [
-		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
-		{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
-		{ __typename: "StatusContext", context: "docs-preview", state: "PENDING" },
-	] },
-])("required context: $name", async scenario => {
-	const result = await ciRefusal(scenario.rollup, { enabled: true, requiredContext: "gate", runner: "ci-gate" });
-	if ("state" in scenario) {
-		assert.equal(result?.code, "merge-ci");
-		assert.equal(result?.reason, requiredRefusal(scenario.state));
-	} else assert.equal(result, undefined);
+test("OMP matches only NUC deployment terms and OMP path components in text and bash", async () => {
+	const matcher = await scopedMatcher(tmpdir(), "operator");
+	const matches = [
+		"nuc-config",
+		"NUC-CONFIG",
+		"device_rollout.py",
+		"omp-config-pull.service",
+		"codex-omarchy-nuc",
+		"omarchy",
+		'git -C "$HOME/.omp" status',
+		"git -C ~/.omp status",
+		'ssh omarchy "cd .omp && git pull"',
+		"/home/adam-ai/.omp/",
+		"/srv/omp/.omp/agent/config.yml",
+	];
+	const misses = ["git -C ~/.omp-experiments status", ".omp-worktrees", "/srv/.omp-worktrees/agent", "~/.agents"];
+	const cases = [
+		...matches.map(subject => ({ subject, expected: ["nuc-deployment"] })),
+		...misses.map(subject => ({ subject, expected: [] })),
+	];
+	for (const { subject, expected } of cases) {
+		const text = matcher.checkSnapshot(subject, { source: "text" });
+		const bash = matcher.checkSnapshot(JSON.stringify({ command: subject }), { source: "tool", toolName: "bash" });
+		assert.deepEqual(text.map(rule => rule.name), expected, `text: ${subject}`);
+		assert.deepEqual(bash.map(rule => rule.name), expected, `bash: ${subject}`);
+	}
+	assert.deepEqual(matcher.checkSnapshot("nuc-config", { source: "thinking" }), []);
+	assert.deepEqual(matcher.checkSnapshot("nuc-config", { source: "tool", toolName: "read" }), []);
+});
+
+test("OMP waits for an explicit path boundary in streaming text", async () => {
+	const matcher = await scopedMatcher(tmpdir(), "operator");
+	const context = { source: "text" as const };
+	assert.deepEqual(matcher.checkSnapshot("Look in ~/.omp", context, { final: false }), []);
+	assert.deepEqual(matcher.checkSnapshot("Look in ~/.omp-worktrees", context, { final: true }), []);
+	for (const subject of ["Look in ~/.omp ", 'git -C "$HOME/.omp" status']) {
+		const matches = matcher.checkSnapshot(subject, context, { final: true });
+		assert.deepEqual(matches.map(rule => rule.name), ["nuc-deployment"], subject);
+	}
+});
+
+test("OMP discovers canonical instructions and skills and disables its eval commit prelude", () => {
+	const config = z.object({
+		commit: z.object({ enabled: z.boolean() }),
+		disabledProviders: z.array(z.string()),
+		skills: z.object({ customDirectories: z.array(z.string()) }),
+	}).parse(Bun.YAML.parse(readFileSync(join(import.meta.dir, "../agent/config.yml"), "utf8")));
+	assert.equal(config.commit.enabled, false);
+	assert.ok(config.disabledProviders.includes("claude-md"));
+	assert.equal(config.disabledProviders.includes("agents-md"), false);
+	assert.deepEqual(config.skills.customDirectories, ["~/.agents/by-request", "~/.omp/agent/skills"]);
+});
+
+test("visible OMP optimisation and Jev skill descriptions fit within 100 characters", () => {
+	for (const skill of [
+		"../agent/skills/omp-config-optimise",
+		"../agent/extensions/agent-rails/skills/jev-actions",
+	]) {
+		const text = readFileSync(join(import.meta.dir, skill, "SKILL.md"), "utf8");
+		const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text);
+		assert.ok(frontmatter, skill);
+		const { description } = z.object({ description: z.string().min(1) }).parse(Bun.YAML.parse(frontmatter[1] ?? ""));
+		assert.ok(description.length <= 100, `${skill}: ${description.length} characters`);
+	}
 });

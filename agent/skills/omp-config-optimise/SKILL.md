@@ -1,8 +1,7 @@
 ---
 name: "omp-config-optimise"
 description:
-  "Use when reviewing or changing OMP model routing, agent models, reasoning effort or service
-  tiers after new models, price or quota changes, or performance evidence."
+  "Use when reviewing or changing OMP routing, agent models, reasoning effort or service tiers."
 ---
 
 # Task
