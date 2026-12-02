@@ -268,15 +268,17 @@ class Rollout:
                 self.git(
                     path, "config", "--local", "--unset-all", RAILS_INSTALLED, host=host
                 )
-            self.command(
-                [
-                    "sh",
-                    "-c",
-                    f"cd {target} && bun install --frozen-lockfile"
-                    " && uv sync --locked --project engine && bash scripts/install.sh",
-                ],
-                host,
+            script = (
+                f"cd {target} && bun install --frozen-lockfile"
+                " && uv sync --locked --project engine && bash scripts/install.sh"
             )
+            if host:
+                script = (
+                    'export PATH="$HOME/.local/share/mise/installs/bun/1.4.4/bin:'
+                    "$HOME/.local/share/mise/shims:$HOME/.local/bin:$HOME/.bun/bin:"
+                    '/opt/homebrew/bin:$PATH" && ' + script
+                )
+            self.command(["sh", "-c", script], host)
             if not self.rails_artifacts_exist(path, host):
                 raise CommandError("install-failed")
             self.git(path, "config", "--local", RAILS_INSTALLED, deployed, host=host)
