@@ -185,23 +185,26 @@ describe("generated themes", () => {
 describe("installed theme discovery", () => {
   test("themes come from local dirs and every installed version of a known plugin", () => {
     const root = mkdtempSync(join(tmpdir(), "orca-installed-themes-"));
-    themeTree(root, {
-      "/local/mocha.json": JSON.stringify({ tokens: { "--background": "#1e1e2e" } }),
-      "/local/readme.md": "not a theme",
-      "/plugins/stablyai.orca-ayu-theme/1.0.0/themes/ayu-dark.json": JSON.stringify({ tokens: { "--background": "#10141c" } }),
-      "/plugins/stablyai.orca-ayu-theme/1.0.0/themes/broken.json": "{",
-      "/plugins/someone.else/1.0.0/themes/other.json": JSON.stringify({ tokens: {} }),
-    });
-    const themes = readThemes(fs, join(root, "plugins"), { "local.catppuccin-sections": join(root, "local") }, {
-      "local.catppuccin-sections": "catppuccin",
-      "stablyai.orca-ayu-theme": "ayu",
-    });
-    assert.deepEqual(themes, [
-      { palette: "catppuccin", tokens: { "--background": "#1e1e2e" }, source: "local.catppuccin-sections/mocha.json" },
-      { palette: "ayu", tokens: { "--background": "#10141c" }, source: "stablyai.orca-ayu-theme/ayu-dark.json" },
-    ]);
-    assert.deepEqual(readThemes(fs, join(root, "missing"), {}, {}), []);
-    rmSync(root, { recursive: true, force: true });
+    try {
+      themeTree(root, {
+        "/local/mocha.json": JSON.stringify({ tokens: { "--background": "#1e1e2e" } }),
+        "/local/readme.md": "not a theme",
+        "/plugins/stablyai.orca-ayu-theme/1.0.0/themes/ayu-dark.json": JSON.stringify({ tokens: { "--background": "#10141c" } }),
+        "/plugins/stablyai.orca-ayu-theme/1.0.0/themes/broken.json": "{",
+        "/plugins/someone.else/1.0.0/themes/other.json": JSON.stringify({ tokens: {} }),
+      });
+      const themes = readThemes(fs, join(root, "plugins"), { "local.catppuccin-sections": join(root, "local") }, {
+        "local.catppuccin-sections": "catppuccin",
+        "stablyai.orca-ayu-theme": "ayu",
+      });
+      assert.deepEqual(themes, [
+        { palette: "catppuccin", tokens: { "--background": "#1e1e2e" }, source: "local.catppuccin-sections/mocha.json" },
+        { palette: "ayu", tokens: { "--background": "#10141c" }, source: "stablyai.orca-ayu-theme/ayu-dark.json" },
+      ]);
+      assert.deepEqual(readThemes(fs, join(root, "missing"), {}, {}), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
     assert.equal(paletteForPlugin("stablyai.orca-github-vscode-theme"), "github");
     assert.equal(paletteForPlugin("someone.else"), undefined);
   });

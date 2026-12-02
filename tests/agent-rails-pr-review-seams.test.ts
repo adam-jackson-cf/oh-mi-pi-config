@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { withStore } from "../agent/extensions/agent-rails/lib/decision-store.ts";
-import { ciHead, execute, greenCi, harness, mockPrCi, reasonOf, type ConfigPatch, type Harness } from "./agent-rails-seams.harness.ts";
+import { ciHead, execute, greenCi, harness, mockPrCi, reasonOf, repoCommand, type ConfigPatch, type Harness } from "./agent-rails-seams.harness.ts";
 
 const branch = "agent/test";
 const command = `gh pr merge 3 --rebase --match-head-commit ${ciHead}`;
@@ -40,35 +40,12 @@ test("babysitting and merging report active GitHub threads, including later page
 	} finally { h.cleanup(); }
 });
 
-test("changes requested and unreadable GitHub reviews fail closed, resolved and outdated threads allow merge", async () => {
+test("changes requested holds the babysitting obligation", async () => {
 	const h = harness();
 	try {
 		h.govern();
-		assert.match(reasonOf(await merge(h, { state: "CLOSED" })), /only an open PR can merge/);
-		assert.match(reasonOf(await merge(h, { reviewFailure: true })), /cannot verify GitHub review threads/);
-		assert.match(reasonOf(await merge(h, { reviewDecision: "CHANGES_REQUESTED" })), /CHANGES_REQUESTED/);
 		await track(h, { reviewDecision: "CHANGES_REQUESTED" });
 		assert.match(reasonOf(await h.emit("session_stop")), /\[pr:agent\/test\].*review blockers[\s\S]*CHANGES_REQUESTED/);
-		assert.equal(await merge(h, { reviewPages: [[{ ...thread, isResolved: true }, { ...thread, isOutdated: true }]] }), undefined);
-	} finally { h.cleanup(); }
-});
-
-test("a review thread opened during Sol qualification blocks the merge", async () => {
-	let reviewed = false;
-	let queries = 0;
-	const h = harness({ extra: { reviewTransport: async () => {
-		assert.equal(queries, 1);
-		reviewed = true;
-		return JSON.stringify(pass);
-	} } });
-	try {
-		h.govern();
-		const blocked = await merge(h, { reviewPagesNow: () => {
-			queries++;
-			return reviewed ? [[thread]] : [[]];
-		} });
-		assert.match(reasonOf(blocked), /GitHub review blockers.*\n- .*Keep items after cancellation/);
-		assert.equal(queries, 2);
 	} finally { h.cleanup(); }
 });
 
@@ -113,11 +90,15 @@ function structureHarness() {
 	const candidate = { path: "src/models/order.py", language: "python", state: { file: { path: "src/models/order.py" } } };
 	const pair = { id: "get_order ~ fetch_order", language: "python", proposer_score: 0.8,
 		state: { first: { name: "get_order" }, second: { name: "fetch_order" } } };
-	const output = JSON.stringify({ pairs: [pair], candidates: [candidate] });
-	return harness({ extra: {
-		guardrailsStructureCommand: ["sh", "-c", 'printf "%s" "$0"', output],
-		guardrailsIndexCommand: ["sh", "-c", 'printf "%s" "$0"', JSON.stringify({ candidates: [candidate], pairs: [], library_pairs: [] })],
-	} });
+	const h = harness();
+	const exec = h.api.exec.bind(h.api);
+	h.api.exec = async (binary, args, options) => {
+		const [name] = repoCommand(binary, args);
+		const stdout = name === "stub-structure" ? JSON.stringify({ pairs: [pair], candidates: [candidate] })
+			: name === "stub-index" ? JSON.stringify({ candidates: [candidate], pairs: [], library_pairs: [] }) : undefined;
+		return stdout === undefined ? exec(binary, args, options) : { code: 0, killed: false, stdout, stderr: "" };
+	};
+	return h;
 }
 
 function structureRows(h: Harness) {

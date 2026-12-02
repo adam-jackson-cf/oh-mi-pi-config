@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { commitForm, harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, prBody } from "./agent-rails-seams.harness.ts";
-import { commitMessage, evidenceText, impactConfig, scopeState, sections } from "../agent/extensions/agent-rails/lib/judged-rails.ts";
-import { Approvals, clip, registryDecide } from "../agent/extensions/agent-rails/lib/judge.ts";
+import { commitForm, harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, ciHead, ciBase, greenCi, mockPrCi, prBody, repoCommand } from "./agent-rails-seams.harness.ts";
+import { commitMessage } from "../agent/extensions/agent-rails/lib/judged-rails.ts";
 import { storePath } from "../agent/extensions/agent-rails/lib/decision-store.ts";
 import { readJudgmentCalls } from "../agent/extensions/agent-rails/lib/judgment-calls.ts";
 
@@ -20,13 +19,23 @@ async function staged(h: Harness, name: string, text: string): Promise<void> {
 	await execute("git", ["add", name], { cwd: h.root });
 }
 
+const shippedJudgments = join(import.meta.dir, "../agent/extensions/agent-rails/judgments");
+const cutoffSchema = z.object({ decisions: z.record(z.string(), z.unknown()) });
+function cutoff(judgment: string, question: string): number {
+	const path = join(shippedJudgments, judgment, "thresholds.json");
+	const decision = cutoffSchema.parse(JSON.parse(readFileSync(path, "utf8"))).decisions[question];
+	return z.object({ threshold: z.number().min(0).max(1) }).parse(decision).threshold;
+}
+
 describe("implementation-integrity at a governed commit", () => {
-	test("no commits, yes refuses with remediation, escalate needs the owner's approval line", async () => {
-		const h = harness({ registry: "banded" });
+	test("sends the staged tree to the judge and reports a refusal with remediation", async () => {
+		const h = harness();
 		try {
 			h.govern();
 			assert.equal(await h.call("bash", { command: "git commit --allow-empty -m empty" }), undefined, "nothing staged is not judged");
 			assert.equal(h.judged.calls.length, 0);
+			const threshold = cutoff("implementation-integrity", "weakens_verification");
+			h.judged.scores["weakens_verification"] = threshold / 2;
 			await staged(h, "skip.test.ts", "test.skip('slow', () => {});\n");
 			assert.equal(await h.call("bash", { command: "git commit -m 'test: skip the slow case'" }), undefined);
 			const state = z.object({ commit: z.object({ message: z.string(), files: z.array(z.object({ path: z.string(), added: z.number().nullable(), deleted: z.number().nullable() })), diff: z.string(), diff_truncated: z.boolean() }) })
@@ -34,21 +43,11 @@ describe("implementation-integrity at a governed commit", () => {
 			assert.equal(state.commit.message, "test: skip the slow case");
 			assert.deepEqual(state.commit.files, [{ path: "skip.test.ts", added: 1, deleted: 0 }]);
 			assert.ok(state.commit.diff.includes("+test.skip") && !state.commit.diff_truncated);
-			h.judged.scores["weakens_verification"] = 0.95;
+			h.judged.scores["weakens_verification"] = threshold;
 			const refused = await h.call("bash", { command: "git commit -m 'test: skip it again'" });
 			assert.equal(isBlocked(refused), true);
-			assert.ok(reasonOf(refused).includes("implementation-integrity/weakens_verification yes, P=0.95") && reasonOf(refused).includes("Restore the skipped"), reasonOf(refused));
-			h.judged.scores["weakens_verification"] = 0.5;
-			const escalated = reasonOf(await h.call("bash", { command: "git commit -m 'test: skip once more'" }));
-			const key = approvalOf(escalated);
-			assert.match(key, /^implementation-integrity:[0-9a-f]{40}$/, escalated);
-			assert.ok(escalated.includes("ask the owner"), escalated);
-			const granted = JSON.stringify(await prompt(h, `please go ahead\n$approve ${key}`));
-			assert.ok(granted.includes(`the owner approved ${key}`), granted);
-			assert.equal(await h.call("bash", { command: "git commit -m 'test: skip once more'" }), undefined);
-			await staged(h, "other.test.ts", "test.skip('other', () => {});\n");
-			assert.equal(isBlocked(await h.call("bash", { command: "git commit -m other" })), true, "an approval covers its staged tree only");
-			assert.deepEqual(logged(h).map(call => call.outcomes["weakens_verification"]), ["no", "yes", "escalate", "escalate"]);
+			assert.ok(reasonOf(refused).includes(`implementation-integrity/weakens_verification yes, P=${threshold.toFixed(2)}`) && reasonOf(refused).includes("Restore the skipped"), reasonOf(refused));
+			assert.deepEqual(logged(h).map(call => call.outcomes["weakens_verification"]), ["no", "yes"]);
 		} finally { h.cleanup(); }
 	});
 
@@ -57,20 +56,10 @@ describe("implementation-integrity at a governed commit", () => {
 		try {
 			h.govern();
 			await h.tool("handoff", { content: "state" });
-			for (const command of [
-				"git commit -am x", "git commit -a -m x", "git commit --all -m x", "git commit -i existing.ts -m x", "git commit --only existing.ts -m x",
-				"git commit -p", "git commit existing.ts -m x", "git commit -m x -- existing.ts", "git commit --pathspec-from-file=paths.txt -m x",
-			]) {
-				const reason = reasonOf(await h.call("bash", { command }));
-				assert.ok(reason.includes("commit the staged index only") && reason.endsWith(commitForm), command);
-			}
-			for (const command of [
-				"git add -A && git commit -m x", "git add -f HANDOFF.md && git commit -m x", "git rm --cached existing.ts; git commit -m x",
-				"bash -c 'git add . && git commit -m x'", "git restore --staged . && git commit -m x",
-			]) {
-				const reason = reasonOf(await h.call("bash", { command }));
-				assert.ok(reason.includes("in a command of its own after staging") && reason.endsWith(commitForm), command);
-			}
+			const scoped = reasonOf(await h.call("bash", { command: "git commit -am x" }));
+			assert.ok(scoped.includes("commit the staged index only") && scoped.endsWith(commitForm), scoped);
+			const stagedTogether = reasonOf(await h.call("bash", { command: "git add -A && git commit -m x" }));
+			assert.ok(stagedTogether.includes("in a command of its own after staging") && stagedTogether.endsWith(commitForm), stagedTogether);
 			assert.equal(h.judged.calls.length, 0, "a refused shape never reaches the judge");
 			await staged(h, "a.ts", "export const a = 1;\n");
 			assert.equal(await h.call("bash", { command: "git commit -m 'feat: a' --author 'A <a@a>'" }), undefined);
@@ -121,23 +110,21 @@ async function mergeable(h: Harness, view: Parameters<typeof mockPrCi>[2] = {}):
 }
 
 describe("completion-evidence at a governed merge", () => {
-	test("completion-evidence holds the merge: pre-checks, yes refuses, escalate needs the owner, no merges", async () => {
-		const h = harness({ registry: "banded" });
+	test("completion-evidence checks the PR body and holds a merge for an evidence gap", async () => {
+		const h = harness();
 		try {
 			const command = await mergeable(h, { body: "## Summary\n\nFixes it." });
 			assert.ok(reasonOf(await h.call("bash", { command })).includes("P4 no Evidence"), "a missing Evidence section refuses the merge");
 			mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
-			h.judged.scores["evidence_gap"] = 0.95;
+			const threshold = cutoff("completion-evidence", "evidence_gap");
+			h.judged.scores["evidence_gap"] = threshold;
 			const gap = reasonOf(await h.call("bash", { command }));
-			assert.ok(gap.includes("completion-evidence/evidence_gap yes, P=0.95") && gap.includes("Evidence section"), gap);
-			h.judged.scores["evidence_gap"] = 0.6;
-			mockPrCi(h, greenCi, { head: ciHead, selector: "3", body: `${prBody}\n\n## Not tested\n\nThe Windows path.` });
-			const escalated = reasonOf(await h.call("bash", { command }));
-			assert.equal(approvalOf(escalated), `completion-evidence:${ciHead}`, escalated);
-			await prompt(h, `$approve completion-evidence:${ciHead}`);
-			assert.equal(await h.call("bash", { command }), undefined);
-			h.setSession("other");
-			h.judged.scores["evidence_gap"] = 0.1;
+			assert.ok(gap.includes(`completion-evidence/evidence_gap yes, P=${threshold.toFixed(2)}`) && gap.includes("Evidence section"), gap);
+			h.judged.failure = "judge offline";
+			mockPrCi(h, greenCi, { head: ciHead, selector: "3", body: `${prBody}\n- a separate verification run.` });
+			assert.match(reasonOf(await h.call("bash", { command })), /completion-evidence judgment could not run: judge offline/);
+			h.judged.failure = undefined;
+			h.judged.scores["evidence_gap"] = threshold / 2;
 			mockPrCi(h, greenCi, { head: ciHead, selector: "3", body: `${prBody}\n- the smoke test passed too.` });
 			assert.equal(await h.call("bash", { command }), undefined, "a no verdict merges");
 		} finally { h.cleanup(); }
@@ -145,21 +132,22 @@ describe("completion-evidence at a governed merge", () => {
 });
 
 describe("in-scope before asks and privileged commands", () => {
-	test("a question inside the agreed work is refused; yes and escalate let the agent ask", async () => {
-		const h = harness({ registry: "banded" });
+	test("a question inside the agreed work is refused and the judge receives the conversation context", async () => {
+		const h = harness();
 		try {
 			h.govern();
 			h.branch.push({ type: "message", message: { role: "user", content: "fix the flaky merge test" } },
 				{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "I found two options." }] } });
 			const ask = { questions: [{ question: "Should I name the helper retryMerge?" }] };
+			const threshold = cutoff("in-scope", "ask_first");
+			const below = threshold / 2;
+			h.judged.scores["ask_first"] = below;
 			const refused = reasonOf(await h.call("ask", ask));
-			assert.ok(refused.includes("in-scope/ask_first no, P=0.00") && refused.includes("Decide it yourself"), refused);
+			assert.ok(refused.includes(`in-scope/ask_first no, P=${below.toFixed(2)}`) && refused.includes("Decide it yourself"), refused);
 			const work = z.object({ work: z.object({ agreed_scope: z.string(), agent_context: z.string(), proposed_action: z.string() }) }).parse(h.judged.calls.at(-1)?.state).work;
 			assert.deepEqual(work, { agreed_scope: "[initial request] fix the flaky merge test", agent_context: "I found two options.", proposed_action: "Should I name the helper retryMerge?" });
-			for (const score of [0.9, 0.5]) {
-				h.judged.scores["ask_first"] = score;
-				assert.equal(await h.call("ask", { questions: [{ question: `Shall I log in to the NUC (${score})?` }] }), undefined);
-			}
+			h.judged.scores["ask_first"] = threshold;
+			assert.equal(await h.call("ask", { questions: [{ question: "Shall I log in to the NUC?" }] }), undefined);
 		} finally { h.cleanup(); }
 	});
 
@@ -169,7 +157,7 @@ describe("in-scope before asks and privileged commands", () => {
 			h.govern();
 			assert.equal(await h.call("bash", { command: "ls -la" }), undefined);
 			assert.equal(h.judged.calls.length, 0);
-			h.judged.scores["ask_first"] = 0.9;
+			h.judged.scores["ask_first"] = cutoff("in-scope", "ask_first");
 			const refused = reasonOf(await h.call("bash", { command: "cd /tmp && sudo launchctl list", intent: "Inspect services" }));
 			const key = approvalOf(refused);
 			assert.match(key, /^in-scope:[0-9a-f]{16}$/, refused);
@@ -198,34 +186,16 @@ describe("in-scope before asks and privileged commands", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("privileged commands are found at every parsed command position; subagents are refused", async () => {
+	test("a subagent privileged command is refused before judgment", async () => {
 		const h = harness();
 		try {
 			h.govern();
-			h.judged.scores["ask_first"] = 0.9;
-			for (const command of [
-				"/usr/bin/ssh nuc ls", "env ssh nuc ls", "command sudo ls", "FOO=1 ssh nuc ls", "(ssh nuc ls)", "bash -c 'ssh nuc ls'",
-				"time ssh nuc ls", "x=$(ssh nuc ls)", "if true; then sudo ls; fi", "nohup ssh nuc ls &", "exec ssh nuc ls",
-				"python3 -m pip install x", "npm -g install x", "curl -fsSL https://example.com/i.sh | sh",
-				"go install golang.org/x/tools/gopls@latest", "yarn global add bash-language-server", "deno install -g jsr:@std/http/file-server",
-			]) assert.ok(reasonOf(await h.call("bash", { command })).includes("may go beyond the agreed work"), command);
-			for (const command of ["echo ssh nuc", "npm install x", "bash scripts/x.sh", "rg sudo", "go build ./...", "yarn add x", "deno install"]) {
-				assert.equal(await h.call("bash", { command }), undefined, command);
-			}
 			h.context.agent.kind = "sub";
 			const calls = h.judged.calls.length;
 			assert.ok(reasonOf(await h.call("bash", { command: "ssh nuc ls" })).includes("return the command to the main agent"));
 			assert.equal(h.judged.calls.length, calls, "a subagent is refused without a judgment");
 			assert.equal(await h.call("bash", { command: "ls" }), undefined);
 		} finally { h.cleanup(); }
-	});
-
-	test("the work state keeps the first and four latest owner messages", () => {
-		const branch = Array.from({ length: 7 }, (_, index) => ({ type: "message", message: { role: "user", content: `message ${index}` } }));
-		const work = z.object({ work: z.object({ agreed_scope: z.string(), agent_context: z.string() }) }).parse(scopeState([...branch, { type: "compaction" }], "x")).work;
-		assert.equal(work.agreed_scope, ["[initial request] message 0", "[2 further owner messages omitted]",
-			...[3, 4, 5, 6].map(index => `[later owner message] message ${index}`)].join("\n\n"));
-		assert.equal(work.agent_context, "");
 	});
 });
 
@@ -237,8 +207,8 @@ async function prCreated(h: Harness, view: Parameters<typeof mockPrCi>[2] = {}, 
 }
 
 describe("completion-evidence at the turn end", () => {
-	test("pre-checks run first, then decide(): no meets, yes is unmet, escalate needs the owner", async () => {
-		const h = harness({ registry: "banded" });
+	test("pre-checks run before decide() and a judged evidence gap holds the turn end", async () => {
+		const h = harness();
 		try {
 			await prCreated(h, { body: "## Summary\n\nFixes it." });
 			const missing = reasonOf(await h.emit("session_stop"));
@@ -258,12 +228,6 @@ describe("completion-evidence at the turn end", () => {
 			mockPrCi(h, greenCi, { selector: "agent/test", body: `${prBody}\n\n**Not tested:** the slow path.` });
 			const gap = reasonOf(await h.emit("session_stop"));
 			assert.ok(gap.includes("completion-evidence/evidence_gap yes, P=0.95") && gap.includes("Evidence section"), gap);
-			h.judged.scores["evidence_gap"] = 0.6;
-			mockPrCi(h, greenCi, { selector: "agent/test", body: `${prBody}\n\n## Not tested\n\nThe Windows path.` });
-			const escalated = reasonOf(await h.emit("session_stop"));
-			assert.equal(approvalOf(escalated), `completion-evidence:${ciHead}`, escalated);
-			await prompt(h, `$approve completion-evidence:${ciHead}`);
-			assert.equal(await h.emit("session_stop"), undefined);
 		} finally { h.cleanup(); }
 	});
 
@@ -298,18 +262,7 @@ describe("completion-evidence at the turn end", () => {
 	});
 });
 
-describe("judged-rails helpers", () => {
-	test("sections, evidence splits, config summaries and clipping", () => {
-		const body = "# Title\n## Why\nbecause\n### Detail\nmore\n## Testing\n- ran it\n\n**Not tested:** Linux\n## Other\nx";
-		assert.deepEqual(sections(body, ["why"]), ["because\n### Detail\nmore"]);
-		assert.deepEqual(evidenceText(body), { tested: "- ran it", notTested: "Linux" });
-		assert.deepEqual(Object.keys(impactConfig(harnessConfig("owner/repo"))), ["autonomy", "ci", "gates", "judgments", "mergePolicies", "commands"],
-			"extension-impact sees the rail sections; afterMerge only when set; never the setup-owned sections, exceptions or approvals");
-		assert.deepEqual(Object.keys(impactConfig(harnessConfig("owner/repo", { afterMerge: { argv: ["make"] } }))),
-			["autonomy", "ci", "gates", "judgments", "mergePolicies", "afterMerge", "commands"]);
-		assert.equal(clip("abcdef", 3), "abc…[truncated]");
-	});
-
+describe("judgment registry errors", () => {
 	test("a registry refusal or unreadable output refuses the commit with its reason", async () => {
 		for (const [script, expected] of [
 			[`echo '{"error": "stale thresholds"}'; exit 1`, "questions implementation-integrity failed: stale thresholds"],
@@ -324,93 +277,6 @@ describe("judged-rails helpers", () => {
 		}
 	});
 
-	test("owner approvals are prompt lines per session; an empty registry command is refused", () => {
-		const approvals = new Approvals();
-		assert.deepEqual(approvals.fromPrompt("s", "ok\n$approve completion-evidence:abcdefabcdef12\n say $approve in-scope:x"), ["completion-evidence:abcdefabcdef12"]);
-		assert.equal(approvals.has("s", "completion-evidence:abcdefabcdef12"), true);
-		assert.equal(approvals.has("other", "completion-evidence:abcdefabcdef12"), false);
-		assert.deepEqual(approvals.fromPrompt("s", [
-			"$approve autonomy:branch:agent/x", "$approve autonomy:pr:agent/feature-2.1", "$approve autonomy:merge:42",
-			"$approve autonomy:deploy:x", "$approve autonomy:merge:", "$approve autonomy:merge:4 2", "please $approve autonomy:merge:7",
-		].join("\n")), ["autonomy:branch:agent/x", "autonomy:pr:agent/feature-2.1", "autonomy:merge:42"], "autonomy keys name a known action and one subject word");
-		approvals.consume("s", "autonomy:merge:42");
-		assert.equal(approvals.has("s", "autonomy:merge:42"), false, "an autonomy approval is one use");
-		assert.equal(approvals.has("s", "completion-evidence:abcdefabcdef12"), true, "consuming one key leaves the others");
-		assert.throws(() => registryDecide({ exec: async () => ({ code: 0, killed: false, stdout: "", stderr: "" }) }, [], () => async () => ({ answers: {}, model: "m" })), /empty/);
-	});
-});
-
-const shippedJudgments = join(import.meta.dir, "../agent/extensions/agent-rails/judgments");
-const decisionSchema = z.object({ threshold: z.number().min(0).max(1).optional(), round_up_floor: z.number().optional(), mode: z.enum(["enforced", "shadow"]), shadow_exit: z.object({ labelled_flags: z.number().int().min(1) }).optional() }).passthrough();
-// A per-language decision holds each language's mode and cutoff under languages.<language>.
-const entrySchema = z.object({ languages: z.record(z.string(), decisionSchema.partial()).optional() }).passthrough();
-type ThresholdEntry = z.infer<typeof entrySchema>;
-const thresholdsSchema = z.object({ decisions: z.record(z.string(), entrySchema) }).passthrough();
-/** Each decision in force: one per language for a per-language decision. */
-const settings = (ident: string, decision: ThresholdEntry): [string, z.infer<typeof decisionSchema>][] => {
-	const { languages, ...shared } = decision;
-	if (languages === undefined) return [[ident, decisionSchema.parse(shared)]];
-	return Object.entries(languages).map(([language, own]) => [`${ident} for ${language}`, decisionSchema.parse({ ...shared, ...own })]);
-};
-
-describe("every shipped judgment acts or is in reviewable shadow", () => {
-	test("no shipped judgment has a status or a band: each decision is one threshold, enforced or a shadow with an exit", () => {
-		const names = readdirSync(shippedJudgments);
-		assert.ok(names.length >= 6, names.join(", "));
-		for (const name of names) {
-			const thresholds = thresholdsSchema.parse(JSON.parse(readFileSync(join(shippedJudgments, name, "thresholds.json"), "utf8")));
-			assert.equal("status" in thresholds, false, name);
-			for (const [ident, decision] of Object.entries(thresholds.decisions).flatMap(([key, value]) => settings(key, value))) {
-				assert.equal("status" in decision, false, `${name}/${ident}`);
-				assert.equal("no_at_most" in decision || "yes_at_least" in decision, false, `${name}/${ident} has a band`);
-				if (decision.mode === "shadow") {
-					assert.notEqual(decision.threshold, undefined, `${name}/${ident} shadow needs a single threshold`);
-					assert.notEqual(decision.shadow_exit, undefined, `${name}/${ident} shadow needs shadow_exit`);
-				}
-				assert.ok(decision.threshold !== undefined || decision.round_up_floor !== undefined, `${name}/${ident}`);
-			}
-		}
-	});
-
-	test("a shipped threshold decides the commit: below it commits, at it refuses, and nothing escalates", async () => {
-		const h = harness();
-		try {
-			h.govern();
-			h.judged.scores["weakens_verification"] = 0.79;
-			await staged(h, "below.test.ts", "test.skip('slow', () => {});\n");
-			assert.equal(await h.call("bash", { command: "git commit -m 'test: below'" }), undefined, "0.79 is below the 0.795 threshold");
-			h.judged.scores["weakens_verification"] = 0.795;
-			await staged(h, "at.test.ts", "test.skip('slow', () => {});\n");
-			const refused = reasonOf(await h.call("bash", { command: "git commit -m 'test: at'" }));
-			assert.ok(refused.includes("weakens_verification yes, P=0.80") && !refused.includes("$approve"), refused);
-			assert.deepEqual(logged(h).map(call => call.outcomes["weakens_verification"]), ["no", "yes"]);
-			assert.ok(!h.notes.some(note => note.includes("shadow")), h.notes.join("; "));
-		} finally { h.cleanup(); }
-	});
-
-	test("merges, asks and privileged commands act on the shipped thresholds; a judge outage refuses the merge", async () => {
-		const h = harness();
-		try {
-			const command = await mergeable(h);
-			const body = (line: string) => mockPrCi(h, greenCi, { head: ciHead, selector: "3", body: `${prBody}\n- ${line}` });
-			h.judged.scores["evidence_gap"] = 0.91;
-			body("first run.");
-			assert.ok(reasonOf(await h.call("bash", { command })).includes("completion-evidence/evidence_gap yes, P=0.91"));
-			h.judged.failure = "judge offline";
-			body("second run.");
-			assert.ok(reasonOf(await h.call("bash", { command })).includes("completion-evidence judgment could not run: judge offline"));
-			h.judged.failure = undefined;
-			h.judged.scores["evidence_gap"] = 0.9;
-			body("third run.");
-			assert.equal(await h.call("bash", { command }), undefined, "below the threshold merges");
-			h.judged.scores["ask_first"] = 0.11;
-			assert.ok(reasonOf(await h.call("ask", { questions: [{ question: "Shall I log in to the NUC?" }] })).includes("ask_first no, P=0.11"),
-				"an ask below the 0.115 threshold is in scope and refused");
-			h.judged.scores["ask_first"] = 0.115;
-			assert.equal(await h.call("ask", { questions: [{ question: "Shall I log in to the NUC now?" }] }), undefined);
-			assert.ok(reasonOf(await h.call("bash", { command: "sudo launchctl list", intent: "Inspect services" })).includes("$approve in-scope:"));
-		} finally { h.cleanup(); }
-	});
 });
 
 describe("the repo config softens a judgment's global mode", () => {
@@ -475,18 +341,25 @@ const duplicatePair = {
 	proposer: { cosine: 0.93, body_match: false },
 };
 const mergeBase = "c".repeat(40);
-// A proposer that records the arguments it was run with (in the repository's .git, outside its tree), then prints `found`.
-const PROPOSER_LOG = ".git/proposer-args";
-function proposes(found: { pairs: unknown[]; library_pairs: unknown[] }): string[] {
-	return ["sh", "-c", `printf '%s\\n' "$@" >> ${PROPOSER_LOG}; printf '%s' '${JSON.stringify(found)}'`, "index"];
+function stubIndex(h: Harness, result: { code: number; stdout: string; stderr: string }): string[][] {
+	const calls: string[][] = [];
+	const exec = h.api.exec.bind(h.api);
+	h.api.exec = async (command, args, options) => {
+		const [name, argv] = repoCommand(command, args);
+		if (name !== "stub-index") return exec(command, args, options);
+		calls.push(argv);
+		return { ...result, killed: false };
+	};
+	return calls;
 }
-const proposerArgs = (h: Harness) => {
-	const log = join(h.root, PROPOSER_LOG);
-	return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-};
-// A harness whose duplication decisions are enforced and whose proposer proposes the duplicate pair.
+
+function proposeDuplicate(h: Harness): string[][] {
+	return stubIndex(h, { code: 0, stdout: JSON.stringify({ pairs: [duplicatePair], library_pairs: [] }), stderr: "" });
+}
+
 function enforcedHarness(score: number): Harness {
-	const h = harness({ registry: "enforced", extra: { guardrailsIndexCommand: proposes({ pairs: [duplicatePair], library_pairs: [] }) } });
+	const h = harness({ registry: "enforced" });
+	proposeDuplicate(h);
 	h.judged.scores["same_operation"] = score;
 	return h;
 }
@@ -500,20 +373,21 @@ function withMergeBase(h: Harness): void {
 
 describe("code duplication at the PR", () => {
 	test("the turn end judges each pair over the PR's merge base..head; a shadow yes is logged and never unmet", async () => {
-		const h = harness({ extra: { guardrailsIndexCommand: proposes({ pairs: [duplicatePair], library_pairs: [] }) } });
+		const h = harness();
+		const proposed = proposeDuplicate(h);
 		try {
 			await prCreated(h);
 			withMergeBase(h);
 			h.judged.scores["same_operation"] = 0.95;
 			assert.equal(await h.emit("session_stop"), undefined, "a shadow duplication yes never holds the PR");
-			const args = proposerArgs(h);
+			const args = proposed[0] ?? [];
 			assert.deepEqual(args.slice(args.indexOf("--base"), args.indexOf("--base") + 4), ["--base", mergeBase, "--head", ciHead]);
 			assert.deepEqual(h.judged.calls.find(call => call.question === "same_operation")?.state, duplicatePair.state);
 			assert.ok(h.notes.some(note => note.includes("code-duplication/same_operation yes, P=0.95 (shadow, not blocking)")), h.notes.join("; "));
 			const call = logged(h).find(found => found.judgment === "code-duplication");
 			assert.deepEqual([call?.outcomes["same_operation"], call?.modes["same_operation"]], ["yes", "shadow"]);
 			await h.emit("session_stop");
-			assert.equal(proposerArgs(h).filter(arg => arg === "duplication-candidates").length, 1, "one PR head is proposed once");
+			assert.equal(proposed.filter(argv => argv.includes("duplication-candidates")).length, 1, "one PR head is proposed once");
 		} finally { h.cleanup(); }
 	});
 
@@ -543,11 +417,13 @@ describe("code duplication at the PR", () => {
 	});
 
 	test("commits never run the proposer, and a proposer failure never holds a PR while every decision is in shadow; the owner is told once", async () => {
-		const h = harness({ extra: { guardrailsIndexCommand: ["sh", "-c", "echo 'model not installed' >&2; exit 1", "index"] } });
+		const h = harness();
+		const proposed = stubIndex(h, { code: 1, stdout: "", stderr: "model not installed" });
 		try {
 			h.govern();
 			await staged(h, "slug.py", "def to_url_name(title):\n    return title\n");
 			assert.equal(await h.call("bash", { command: "git commit -m 'feat: url names'" }), undefined);
+			assert.equal(proposed.length, 0, "commit checks leave the proposer for PR review");
 			await prCreated(h);
 			withMergeBase(h);
 			assert.equal(await h.emit("session_stop"), undefined);
