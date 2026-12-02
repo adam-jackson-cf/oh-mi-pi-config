@@ -104,6 +104,7 @@ tests/*
 !tests/extension-health.test.ts
 !tests/orca-terminal-themes.test.ts
 !tests/vitest-reporter.test.ts
+!tests/jest-reporter.test.ts
 !tests/anti-slop-rules-seams.test.ts
 !tests/anti-slop-rule-messages.test.ts
 !tests/oxlint-config-seams.test.ts
@@ -134,6 +135,8 @@ tests/*
 !tests/test_go_adapter.py
 !tests/test_go_adapter_seams.py
 !tests/test_go_adapter_syntax.py
+!tests/test_jest_adapter.py
+!tests/test_jest_adapter_seams.py
 !tests/test_go_evidence.py
 !tests/test_guard_run.py
 !tests/test_guard_run_seams.py

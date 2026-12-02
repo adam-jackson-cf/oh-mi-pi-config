@@ -82,12 +82,14 @@ def source_files(repo: Path, paths: list[str]) -> list[str]:
 @dataclass(frozen=True)
 class Vocabulary:
     """A runner's names from javascript-patterns.json: the calls that mock, the
-    registration flags that evade and the registrars that skip."""
+    registration flags that evade, the registrars that skip or focus and the calls
+    that retry."""
 
     adapter: str
     mock_calls: frozenset[str]
     evasion_flags: frozenset[str]
     skipping_registrars: frozenset[str]
+    retry_calls: frozenset[str]
 
 
 def runner_vocabulary(adapter: str) -> Vocabulary:
@@ -100,6 +102,7 @@ def runner_vocabulary(adapter: str) -> Vocabulary:
         ),
         frozenset(runner["evasion_flags"]),
         frozenset(runner["skipping_registrars"]),
+        frozenset(runner["retry_calls"]),
     )
 
 
@@ -401,7 +404,10 @@ def evasion_violation(node: SgNode, site: Site) -> str | None:
         return skipped
     name = api_name(node.field("function"), site.aliases)
     vocabulary = site.vocabulary
-    if name.split(".")[0] in vocabulary.skipping_registrars:
+    if (
+        name.split(".")[0] in vocabulary.skipping_registrars
+        or name in vocabulary.retry_calls
+    ):
         return name
     if name.split(".")[0] not in {"test", "it", "describe", "suite"}:
         return None

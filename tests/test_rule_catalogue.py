@@ -53,6 +53,8 @@ ENGINE_TESTS = (
     "test_guard_run_seams.py",
     "test_init.py",
     "test_init_language_servers.py",
+    "test_jest_adapter.py",
+    "test_jest_adapter_seams.py",
     "test_kind_candidates.py",
     "test_name_pair_candidates.py",
     "test_name_pair_extract.py",

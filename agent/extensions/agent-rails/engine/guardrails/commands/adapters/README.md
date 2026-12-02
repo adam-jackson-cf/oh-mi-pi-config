@@ -105,7 +105,7 @@ It includes, for example:
   shared conformance run), `marker_bindings.py` (marker-read inlining for
   lint, from constant bindings the syntax tree holds), `hook_vocabulary.py` (the
   shared test-marker vocabulary and hook-phrase matcher) and `javascript/`
-  (the Vitest and Bun case collector, lint, Stryker
+  (the Vitest, Jest and Bun case collector, lint, Stryker
   normaliser and `node_guard/` runtime). Source patterns are run-time data in
   `engine/data/<name>-patterns.json`.
 - The harness runs the adapter against the target from outside its tree; JUnit
