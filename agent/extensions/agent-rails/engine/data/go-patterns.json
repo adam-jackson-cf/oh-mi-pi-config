@@ -1,5 +1,5 @@
 {
-  "about": "The go adapter's vocabulary for TEST.no-self-mocking, TEST.no-evasion, TEST.property-seed, TEST.no-test-hooks and the static TEST.fast-tier-isolation guard (fast_tier: a T1 test file and the repository packages it imports reach none of imports, nor any package under import_trees). Packages are import paths; a call is [package import path, function]. The test-marker names, values and hook phrases are shared with the other adapters in test-hook-patterns.json.",
+  "about": "The go adapter's vocabulary for TEST.no-self-mocking, TEST.no-evasion, TEST.property-seed, TEST.no-test-hooks and the static TEST.t1-isolation guard (t1_isolation: a T1 test file and the repository packages it imports reach none of imports, nor any package under import_trees). Packages are import paths; a call is [package import path, function]. The test-marker names, values and hook phrases are shared with the other adapters in test-hook-patterns.json.",
   "skip_calls": ["Skip", "Skipf", "SkipNow"],
   "patch_packages": [
     "github.com/agiledragon/gomonkey",
@@ -29,7 +29,7 @@
   ],
   "value_reads": [["os", "Getenv"]],
   "flag_marker": "^test\\.\\w+$",
-  "fast_tier": {
+  "t1_isolation": {
     "imports": ["net", "os/exec", "syscall"],
     "import_trees": ["net/http"],
     "source": "agent/extensions/agent-rails/skills/setup-repo-proofs/references/language-packs.md#test-evidence"
@@ -39,6 +39,6 @@
     "TEST.no-evasion": "make the test run and pass, or record an owner-approved exception",
     "TEST.property-seed": "give quick.Config a Rand built from a fixed seed",
     "TEST.no-test-hooks": "remove the hook; tests must exercise the production path unchanged",
-    "TEST.fast-tier-isolation": "put the process or network boundary behind an owned interface the T1 test fakes, or tag the test file for the tier that allows it"
+    "TEST.t1-isolation": "put the process or network boundary behind an owned interface the T1 test fakes, or tag the test file for the tier that allows it"
   }
 }

@@ -2070,7 +2070,7 @@
         "guard_location_source": "config_tests_guards_process_and_network",
         "ci_mechanism": "network_denied_test_container",
         "local_mechanism": "adapter_guard_hook",
-        "limits": "Go adds a static guard at commit (go-patterns.json fast_tier) that follows imports only through the repository's own packages; a third-party or unlisted standard package that reaches a process or socket is caught by the run-time syscall guard alone"
+        "limits": "Go adds a static guard at commit (go-patterns.json t1_isolation) that follows imports only through the repository's own packages; a third-party or unlisted standard package that reaches a process or socket is caught by the run-time syscall guard alone"
       },
       "summary": "Fail any T1 test that starts a process or opens a network connection.",
       "remediation": {

@@ -74,8 +74,8 @@ class JestGuardSetupTests(unittest.TestCase):
         }
         reasons = [item["reason"] for item in found["events"][1:]]
         assert reasons == [
-            "TEST.fast-tier-isolation: blocked child_process.spawnSync",
-            "TEST.fast-tier-isolation: blocked fetch",
+            "TEST.t1-isolation: blocked child_process.spawnSync",
+            "TEST.t1-isolation: blocked fetch",
         ]
         assert found["failures"] == ["\n".join(reasons)]
 
