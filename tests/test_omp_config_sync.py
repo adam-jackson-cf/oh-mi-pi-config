@@ -85,6 +85,15 @@ def test_cli_rejects_staging_runtime_before_writes(home: Path) -> None:
     assert not (home / "state").exists()
 
 
+def test_cli_defaults_source_to_script_checkout(home: Path) -> None:
+    assert sync.__file__ is not None
+    with (
+        patch.object(sync.sys, "argv", ["sync"]),
+        patch.object(sync.socket, "gethostname", return_value="omarchy"),
+    ):
+        assert sync.arguments()[0] == Path(sync.__file__).resolve().parent.parent
+
+
 @pytest.mark.parametrize(
     ("argv", "expected"), [([], "omarchy"), (["--host", "mac-cf3"], "mac-cf3")]
 )
