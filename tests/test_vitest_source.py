@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
-import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
+from unittest.mock import patch
 
 import pytest
+from test_agentrails_fixture import fixture_inventory
 
 from guardrails.checker.growth import Snapshot, duplicate_findings, growth_findings
 from guardrails.commands.adapters.entry_points import entry_points
 from guardrails.commands.adapters.javascript import cases, lint
 from guardrails.commands.adapters.owned_source import Source
+from guardrails.commands.adapters.vitest import lint as vitest_lint
 from guardrails.commands.adapters.vitest.lint import VITEST
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.source import tree
@@ -734,6 +732,96 @@ class PatternContract(unittest.TestCase):
             "TEST.property-seed",
         }
         assert all("rule" in rule.config for rule in rules)
+
+
+class VitestInventoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(
+            patch(
+                "guardrails.foundation.inventory.listed_paths",
+                side_effect=fixture_inventory,
+            )
+        )
+
+    def test_inventory_filters_binary_assets_and_reports_unreadable_owned_source(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            paths = ["shop/broken.ts", "assets/image.png", "unowned/video.ts"]
+            for path in paths:
+                destination = repo / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(b"\xff\xfe\x00")
+            found = vitest_lint.lint(repo, REPO_CONFIG, [])
+            assert len(found) == 1
+            assert found[0].path == "shop/broken.ts"
+            assert found[0].rule_id == "TEST.no-test-hooks"
+            assert "cannot read source" in found[0].message
+
+    def test_workspace_names_resolve_to_owned_source_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            sources = {
+                "packages/shop/package.json": '{"name":"@shop/core","exports":{".":"./src/index.ts"}}',
+                "packages/shop/src/index.ts": "export function publicApi(testOnly: boolean) { return testOnly; }",
+                "tests/case.test.ts": "vi.mock('../packages/shop/src/index'); vi.mock('@shop/core');",
+            }
+            for path, source in sources.items():
+                destination = repo / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(source)
+            repo_config = {
+                **REPO_CONFIG,
+                "tests": {
+                    **REPO_CONFIG.get("tests", {}),
+                    "public_entry_points": {"@shop/core": ["@shop/core:publicApi"]},
+                },
+            }
+            found = vitest_lint.lint(repo, repo_config, [])
+            assert sum(item.rule_id == "TEST.no-self-mocking" for item in found) == 2
+            assert any(
+                item.rule_id == "TEST.no-test-hooks"
+                and item.path == "packages/shop/src/index.ts"
+                for item in found
+            )
+
+    def test_a_package_json_that_does_not_parse_is_a_finding_not_a_crash(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "shop").mkdir()
+            (repo / "shop/core.ts").write_text("export function checkout() {}")
+            (repo / "shop/package.json").write_text('{"name": "shop",')
+            found = vitest_lint.lint(repo, REPO_CONFIG, [])
+            assert [(item.rule_id, item.path) for item in found] == [
+                ("TEST.no-test-hooks", "shop/package.json")
+            ]
+            assert "cannot read package.json" in found[0].message
+
+    def test_public_entry_points_in_another_form_are_a_config_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            repo_config = {
+                "tests": {
+                    **REPO_CONFIG["tests"],
+                    "public_entry_points": {"shop": ["checkout"]},
+                }
+            }
+            (found,) = vitest_lint.lint(repo, repo_config, [])
+            assert found.rule_id == "CONFIG.complete"
+            assert "'<module>:<symbol>'" in found.message
+
+    def test_invalid_owned_syntax_is_a_finding_not_a_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "shop").mkdir()
+            (repo / "shop/core.ts").write_text("export function broken( {")
+            found = vitest_lint.lint(repo, REPO_CONFIG, [])
+            assert len(found) == 1
+            assert found[0].rule_id == "TEST.no-test-hooks"
+            assert "cannot parse source" in found[0].message
 
 
 if __name__ == "__main__":

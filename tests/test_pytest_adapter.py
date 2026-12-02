@@ -1,35 +1,37 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
-import os
 import re
-import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 import pytest
-from test_agentrails_fixture import config, write_config
+from test_agentrails_fixture import (
+    approval,
+    config,
+    fixture,
+    fixture_inventory,
+    write_config,
+)
 
 from guardrails.commands import cli
 from guardrails.commands.adapters import pytest as adapter
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
 from guardrails.commands.adapters.entry_points import entry_points
 from guardrails.commands.adapters.owned_source import Source
-from guardrails.commands.adapters.pytest import guards, mutation, symbol_usage
+from guardrails.commands.adapters.pytest import guards, mutation, plugin, symbol_usage
 from guardrails.commands.adapters.pytest.cases import (
     CollectionError,
     collect as collect_cases,
 )
+from guardrails.commands.adapters.pytest.conformance import run_conformance
 from guardrails.commands.adapters.pytest.dialect import DIALECT
 from guardrails.commands.test_evidence import propagation
 from guardrails.foundation.findings import Finding
@@ -100,32 +102,6 @@ def run_cli(*argv: str) -> tuple[int, str]:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         code = cli.main(args)
     return code, out.getvalue()
-
-
-class RequiredExtraTests(unittest.TestCase):
-    def test_a_missing_pytest_extra_never_turns_the_adapter_seams_into_skips(
-        self,
-    ) -> None:
-        path = Path(__file__).with_name("test_pytest_adapter_seams.py")
-        spec = importlib.util.spec_from_file_location("adapter_seams_probe", path)
-        assert spec is not None
-        assert spec.loader is not None
-        seams = importlib.util.module_from_spec(spec)
-        environment = dict(os.environ)
-        with (
-            mock.patch.object(importlib.util, "find_spec", return_value=None),
-            mock.patch.dict(os.environ, environment, clear=True),
-        ):
-            spec.loader.exec_module(seams)
-        skipped = [
-            f"{owner.__name__}.{name}"
-            for owner in vars(seams).values()
-            if isinstance(owner, type) and issubclass(owner, unittest.TestCase)
-            for name in dir(owner)
-            if name.startswith("test")
-            and getattr(getattr(owner, name), "__unittest_skip__", False)
-        ]
-        assert skipped == []
 
 
 class PinnedExtraTests(unittest.TestCase):
@@ -208,7 +184,12 @@ class StandardLibraryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             home = Path(scratch, "home")
             project = home / "project"
-            self.addCleanup(guards.configure, None, [])
+            self.addCleanup(
+                setattr, guards.STATE, "protected_root", guards.STATE.protected_root
+            )
+            self.addCleanup(
+                setattr, guards.STATE, "allowed_roots", guards.STATE.allowed_roots
+            )
             guards.configure(str(home), [str(project)])
             assert guards.is_protected(str(home / ".config/app.json"))
             assert not guards.is_protected(str(project / "out.txt"))
@@ -614,6 +595,242 @@ class ConformanceRunTests(unittest.TestCase):
         found = conformance.findings(harness, results)
         assert [(item.rule_id, item.fix) for item in found] == [
             (conformance.PREREQUISITE, "install the runner")
+        ]
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] not in RUNTIME_EVIDENCE],
+)
+def test_source_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id])
+    assert result.passed, result.detail
+
+
+def test_parallel_workers_inherit_the_run_s_protected_home(tmp_path: Path) -> None:
+    home = tmp_path / "real-home"
+    config = SimpleNamespace(
+        stash={plugin.SESSION_KEY: SimpleNamespace(protected_home=str(home))}
+    )
+    workerinput: dict[str, str] = {}
+    node = SimpleNamespace(config=config, workerinput=workerinput)
+    plugin.pytest_configure_node(cast(Any, node))
+    worker = cast(pytest.Config, SimpleNamespace(workerinput=workerinput))
+    assert plugin.real_home(worker) == str(home)
+
+
+class CollectionOptionTests(unittest.TestCase):
+    def test_an_invalid_collect_timeout_is_a_finding(self) -> None:
+        from guardrails.commands.adapters.pytest.tiers import list_tiers
+
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            repo_config = {
+                **SHOP_REPO_CONFIG,
+                "checkers": {"adapter_pytest": {"collect_timeout_s": 0}},
+            }
+            (found,) = list_tiers(repo, repo_config, ["t1"], Path(scratch) / "out")
+        assert found.rule_id == "TEST.failure-propagation"
+        assert "collect_timeout_s must be a positive finite number" in found.message
+
+
+class MarkerReadTests(unittest.TestCase):
+    def test_cli_lint_reports_marker_reads_but_not_marker_shaped_data(self) -> None:
+        reads = [
+            'os.getenv("SHOP_TESTING")',
+            'os.environ.get("PYTEST_CURRENT_TEST")',
+            'os.environ.pop("TEST_MODE", None)',
+            'os.environ.setdefault("UNDER_TEST", "1")',
+            'os.environ["TESTING"]',
+            '"TESTING" in os.environ',
+            'environ.get("SHOP_TESTING")',
+            '"pytest" in sys.modules',
+            'sys.modules.get("unittest")',
+            'sys.modules["pytest"]',
+        ]
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            (repo / "shop").mkdir()
+            (repo / "shop/flags.py").write_text(
+                "import os\nimport sys\nfrom os import environ\n\n\n"
+                "def flags():\n    return [\n"
+                + "".join(f"        {read},\n" for read in reads)
+                + "    ]\n"
+            )
+            (repo / "shop/indirect.py").write_text(
+                "import importlib.util\nimport os\n\n"
+                'MARKER = "PYTEST_CURRENT_TEST"\n'
+                "ENV = os.environ\n"
+                'MODE = "SHOP_MODE"\n\n\n'
+                "def flags():\n    return [\n"
+                "        os.environ.get(MARKER),\n"
+                '        ENV.get("PYTEST_CURRENT_TEST"),\n'
+                '        importlib.util.find_spec("pytest"),\n'
+                "        os.environ.get(MODE),\n"
+                "    ]\n"
+            )
+            (repo / "shop/runners.py").write_text(
+                'RUNNERS = ("pytest", "unittest")\n'
+                'ARTIFACTS = {"TESTS_INVENTORY": "tests.json"}\n\n\n'
+                "def known(name):\n    return name in RUNNERS and ARTIFACTS[name]\n"
+            )
+            with (
+                mock.patch(
+                    "guardrails.foundation.inventory.listed_paths",
+                    side_effect=fixture_inventory,
+                ),
+                mock.patch(
+                    "guardrails.commands.cli.load_config",
+                    return_value=config(**SHOP_REPO_CONFIG),
+                ),
+            ):
+                code, out = run_cli(
+                    "adapter",
+                    "--repo",
+                    str(repo),
+                    "pytest",
+                    "lint",
+                    "shop/flags.py",
+                    "shop/indirect.py",
+                    "shop/runners.py",
+                )
+        assert code == 1
+        assert marker_lines(out, "shop/flags.py") == list(range(8, 8 + len(reads)))
+        assert marker_lines(out, "shop/indirect.py") == [11, 12, 13]
+        assert "shop/runners.py" not in out
+        assert "remediation TEST.no-test-hooks: root cause: " in out
+
+
+def marker_lines(out: str, path: str) -> list[int]:
+    return sorted(
+        int(line.split(": line ")[1].split(":")[0])
+        for line in out.splitlines()
+        if line.startswith(f"{path}: TEST.no-test-hooks: line ")
+    )
+
+
+class StandardLibraryCliTests(unittest.TestCase):
+    def test_cli_prints_tier_arguments_and_mutation_tool(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            mock.patch("guardrails.commands.cli.load_config", return_value=config()),
+        ):
+            repo = Path(scratch)
+            report = Path(scratch).parent / "reports/t1.xml"
+            code, out = run_cli(
+                "adapter",
+                "--repo",
+                str(repo),
+                "pytest",
+                "junit-args",
+                "--tier",
+                "t1",
+                "--out",
+                str(report),
+            )
+            assert code == 0
+            assert "--guardrails-guard=fast-tier,user-data" in out
+            assert "--guardrails-tier=t1" in out
+            assert f"--junitxml={report}" in out
+            for inside in ("reports/t1.xml", str(Path(scratch) / "t1.xml")):
+                code, out = run_cli(
+                    "adapter",
+                    "--repo",
+                    str(repo),
+                    "pytest",
+                    "junit-args",
+                    "--tier",
+                    "t1",
+                    "--out",
+                    inside,
+                )
+                assert code == 1
+                assert "GUARDRAILS.output-outside-repo" in out
+            code, out = run_cli(
+                "adapter", "--repo", str(repo), "pytest", "mutation-tool"
+            )
+            assert code == 0
+            assert out.startswith("mutmut ")
+
+
+SHOP_REPO_CONFIG: dict[str, Any] = {
+    "tests": {
+        "adapters": [
+            {
+                "name": "pytest",
+                "tiers": {
+                    "t1": {"selector": "fast", "location": "tests"},
+                    "t2": {"selector": "slow", "location": "tests"},
+                },
+            }
+        ],
+        "public_entry_points": {"shop": ["shop.core:Basket"]},
+        "tiers": {
+            "t1": {"command": "pytest -m fast"},
+            "t2": {"command": "pytest -m slow"},
+            "t3": {"none": True},
+        },
+        "layout": {"test_file_patterns": ["test_*.py"]},
+    },
+    "checkers": {},
+    "houseStyle": {"version": 1},
+    "exceptions": [],
+    "approvals": [
+        *fixture()["approvals"],
+        approval("exemption", "tiers.t3", "no exploratory tier"),
+    ],
+}
+
+
+def stage_mutation_fixture(repo: Path) -> Path:
+    source = FIXTURES / "mutmut-run"
+    core = repo / "src/ledger/core.py"
+    core.parent.mkdir(parents=True, exist_ok=True)
+    core.write_text((source / "core.py.txt").read_text())
+    meta = repo / "mutants/src/ledger/core.py.meta"
+    meta.parent.mkdir(parents=True, exist_ok=True)
+    meta.write_bytes((source / "core.py.meta").read_bytes())
+    return meta
+
+
+class MutationReportTests(unittest.TestCase):
+    def test_mutmut_results_normalise_to_function_spans(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            meta = stage_mutation_fixture(repo)
+            report_path = repo / "report.json"
+            assert meta.is_file()
+            assert mutation.write_report(repo, report_path) == []
+            report = json.loads(report_path.read_text())
+        spans = {
+            (m["id"].rsplit(".", 1)[1], m["start_line"], m["end_line"], m["status"])
+            for m in report["mutants"]
+        }
+        assert spans == {
+            ("x_total__mutmut_1", 1, 2, "killed"),
+            ("x_clamp__mutmut_1", 5, 10, "survived"),
+            ("x_clamp__mutmut_2", 5, 10, "survived"),
+            ("xǁAccountǁdeposit__mutmut_1", 14, 15, "killed"),
+        }
+        assert {m["path"] for m in report["mutants"]} == {"src/ledger/core.py"}
+
+    def test_missing_mutmut_results_are_a_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            report = repo / "report.json"
+            (finding,) = mutation.write_report(repo, report)
+            assert "no mutmut results" in finding.message
+            assert not report.exists()
+
+    def test_exit_codes_map_to_shared_statuses(self) -> None:
+        assert [mutation.status(code) for code in (1, 0, 33, 36, None, 2, 34)] == [
+            "killed",
+            "survived",
+            "no_tests",
+            "timeout",
+            "incomplete",
+            "incomplete",
+            "incomplete",
         ]
 
 

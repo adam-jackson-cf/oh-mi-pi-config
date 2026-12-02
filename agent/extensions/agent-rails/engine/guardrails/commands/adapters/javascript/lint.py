@@ -716,6 +716,8 @@ def lint(
     config: dict[str, Any],
     paths: list[str],
     vocabulary: Vocabulary,
+    *,
+    inventory: list[str] | None = None,
 ) -> list[Finding]:
     points = owned_source.configured_entry_points(config)
     if isinstance(points, Finding):
@@ -724,7 +726,7 @@ def lint(
     def is_test_file(path: str) -> bool:
         return is_test(path, config, vocabulary.adapter)
 
-    repo_files = owned_source.repository_paths(repo)
+    repo_files = owned_source.repository_paths(repo, inventory)
     selected = set(source_files(repo, paths or repo_files))
     found = scan(repo, repo_files, points, is_test_file)
     findings = [item for item in found.unreadable if item.path in selected]

@@ -71,22 +71,13 @@ def is_pytest_test_file(path: str, suite: Suite) -> bool:
     return conventions.test_support_file(path) or in_suite(path, suite)
 
 
-def python_files(repo: Path, argv: list[str]) -> list[str]:
-    """The Python files that run (a stub holds no hooks, markers or test-only code)."""
+def python_files(paths: list[str]) -> list[str]:
     runs = conventions.runtime_extensions("python")
-    if argv:
-        return sorted({path for path in argv if path.endswith(runs)})
-    return sorted(
-        path for path in owned_source.repository_paths(repo) if path.endswith(runs)
-    )
+    return sorted({path for path in paths if path.endswith(runs)})
 
 
-def pyproject_files(repo: Path) -> list[str]:
-    return sorted(
-        path
-        for path in owned_source.repository_paths(repo)
-        if PurePosixPath(path).name == PYPROJECT
-    )
+def pyproject_files(paths: list[str]) -> list[str]:
+    return sorted(path for path in paths if PurePosixPath(path).name == PYPROJECT)
 
 
 def resolve(node: SgNode, imports: dict[str, str]) -> str | None:
@@ -191,18 +182,25 @@ def file_findings(
     return findings
 
 
-def lint(repo: Path, config: dict[str, Any], paths: list[str]) -> list[Finding]:
+def lint(
+    repo: Path,
+    config: dict[str, Any],
+    paths: list[str],
+    *,
+    inventory: list[str] | None = None,
+) -> list[Finding]:
     points = owned_source.configured_entry_points(config)
     if isinstance(points, Finding):
         return [points]
     suite = adapter_suite(config, NAME)
-    every = python_files(repo, [])
+    inventory = owned_source.repository_paths(repo, inventory)
+    every = python_files(inventory)
     owned = owner(points, every)
 
     def is_test(path: str) -> bool:
         return is_pytest_test_file(path, suite)
 
-    selected = set(python_files(repo, paths)) if paths else set(every)
+    selected = set(python_files(paths)) if paths else set(every)
     read = [path for path in every if is_test(path) or owned.owns(path)]
     sources, unreadable = owned_source.load_all(repo, read, is_test)
     findings = [item for item in unreadable if item.path in selected]
@@ -215,7 +213,7 @@ def lint(repo: Path, config: dict[str, Any], paths: list[str]) -> list[Finding]:
         scoped = [item for item in patterns if item.scope == scope]
         findings.extend(file_findings(sources[path], scoped, owned.packages))
     if production:
-        manifests = pyproject_files(repo)
+        manifests = pyproject_files(inventory)
         findings.extend(
             test_only_findings(
                 sources,

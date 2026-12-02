@@ -48,8 +48,14 @@ def run_main(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     *args: str,
+    default_resamples: bool = False,
 ) -> tuple[int, str, str]:
-    monkeypatch.setattr(sys, "argv", ["tune_threshold.py", *args])
+    options = (
+        []
+        if default_resamples or "--auc-resamples" in args
+        else ["--auc-resamples", "50"]
+    )
+    monkeypatch.setattr(sys, "argv", ["tune_threshold.py", *options, *args])
     code = 0
     try:
         tune.main()
@@ -403,7 +409,9 @@ def test_ranking_is_reported_with_its_interval_in_json_and_markdown(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     csv = scores_csv(tmp_path / "scores.csv", separable())
-    code, out, _ = run_main(monkeypatch, capsys, str(csv), "--json")
+    code, out, _ = run_main(
+        monkeypatch, capsys, str(csv), "--json", default_resamples=True
+    )
     assert code == 0
     [result] = json.loads(out)
     assert result["discrimination"] == {

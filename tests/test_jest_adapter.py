@@ -1,19 +1,16 @@
 from __future__ import annotations
 
-import sys
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
-
 import pytest
 
-from guardrails.commands.adapters.conformance import load_cases
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
 from guardrails.commands.adapters.javascript import lint
+from guardrails.commands.adapters.jest.conformance import run_conformance
 from guardrails.commands.adapters.owned_source import Source
 from guardrails.context.config.adapter_declarations import installed
 from guardrails.context.config.section_schema import CHECKER_SECTIONS
@@ -53,11 +50,13 @@ class JestAdapterTests(unittest.TestCase):
         assert "adapter_jest" in CHECKER_SECTIONS
         from guardrails.commands.adapters import jest
 
-        parser = jest.parser()
-        choices = next(
-            action.choices for action in parser._actions if action.dest == "action"
-        )
-        assert set(choices or {}) == {
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            pytest.raises(SystemExit) as caught,
+        ):
+            jest.run(Path.cwd(), {}, ["--help"])
+        assert caught.value.code == 0
+        actions = {
             "lint",
             "tiers",
             "junit-args",
@@ -67,6 +66,13 @@ class JestAdapterTests(unittest.TestCase):
             "mutation-report",
             "conformance",
         }
+        listed = next(
+            line for line in out.getvalue().splitlines() if line.strip().startswith("{")
+        )
+        assert (
+            set(listed.strip().removeprefix("{").partition("}")[0].split(","))
+            == actions
+        )
 
     def test_jest_idioms_for_evasion_and_self_mocking_are_findings(self) -> None:
         header = "import { test, expect, jest } from '@jest/globals';\n"
@@ -119,6 +125,15 @@ class JestAdapterTests(unittest.TestCase):
             ]
             with pytest.raises(ValueError, match="array of paths"):
                 tiers.listed_ids(repo, {}, None)
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] not in RUNTIME_EVIDENCE],
+)
+def test_source_conformance(case_id: str, tmp_path: Path) -> None:
+    (result,) = run_conformance([case_id], repo=tmp_path, config={})
+    assert result.passed, result.detail
 
 
 if __name__ == "__main__":

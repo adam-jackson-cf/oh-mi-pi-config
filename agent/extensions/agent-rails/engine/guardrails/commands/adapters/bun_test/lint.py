@@ -12,5 +12,11 @@ from guardrails.foundation.findings import Finding
 BUN = runner_vocabulary("bun_test")
 
 
-def lint(repo: Path, config: dict[str, Any], paths: list[str]) -> list[Finding]:
-    return shared_lint(repo, config, paths, BUN)
+def lint(
+    repo: Path,
+    config: dict[str, Any],
+    paths: list[str],
+    *,
+    inventory: list[str] | None = None,
+) -> list[Finding]:
+    return shared_lint(repo, config, paths, BUN, inventory=inventory)

@@ -8,17 +8,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-
-from guardrails.host.process import run_text
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -36,6 +29,7 @@ from guardrails.commands.adapters.vitest.dialect import (
     guard_evidence,
     junit_arguments,
 )
+from guardrails.host.process import run_text
 from guardrails.test_report.junit import parse_text
 
 pytestmark = pytest.mark.fast

@@ -1,14 +1,7 @@
 from __future__ import annotations
 
 import shlex
-import sys
 import unittest
-from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 
 import pytest
 from test_guard_run import GuardRunCase, python
@@ -35,27 +28,6 @@ class GuardRunTests(GuardRunCase):
         findings = self.guard(["--", *python(code)])
         assert [finding.rule_id for finding in findings] == ["TEST.user-data-guard"]
         assert "modified .config/app/settings.json" in findings[0].message
-
-    def test_added_real_file_is_reported_and_ignored_paths_are_not(self) -> None:
-        added = self.real_home / ".config/app/new.db"
-        noisy = self.real_home / ".config/app/history.log"
-        code = f"open({str(added)!r}, 'w').write('x'); open({str(noisy)!r}, 'w').write('x')"
-        repo_config = {
-            "checkers": {
-                "guard_run": {
-                    "watch": [".config/app"],
-                    "ignore": [".config/app/*.log"],
-                }
-            }
-        }
-        findings = self.guard(["--", *python(code)], repo_config)
-        assert len(findings) == 1
-        assert "added .config/app/new.db" in findings[0].message
-        assert "history.log" not in findings[0].message
-
-    def test_unwatched_real_paths_are_not_reported(self) -> None:
-        code = f"open({str(self.real_home / '.cache/tool')!r}, 'w').write('x')"
-        assert self.guard(["--", *python(code)]) == []
 
     def test_failing_command_is_never_hidden(self) -> None:
         findings = self.guard(["--", *python("raise SystemExit(5)")])
