@@ -4,10 +4,7 @@
 Apply mode also provisions the judge key into each device's omp credential store
 (Infisical -> builder -> `omp auth import -`, streamed over stdin only), runs a
 `omp find` canary per device, fails a device whose `omp --version` differs from the
-package.json pin of @oh-my-pi/pi-coding-agent (both modes), and writes
-each device's `<omp base>/ci-runners.json` from the registry's `ciRunners` roles.
-The registry's `infisical` project and environment serve both the judge key and the
-`ci-gate` runner commands, which pass them to ci_gate.py as CI_GATE_INFISICAL_* settings.
+package.json pin of @oh-my-pi/pi-coding-agent (both modes).
 """
 
 import argparse
@@ -27,7 +24,7 @@ OMP_PACKAGE = "@oh-my-pi/pi-coding-agent"
 # `omp --version` prints one line such as `omp/19.0.1`.
 OMP_VERSION_LINE = re.compile(r"^omp/(\d+\.\d+\.\d+)$", re.MULTILINE)
 # Configuration keys in the registry that are not hosts.
-SETTINGS = ("local", "infisical", "judgeKey", "findCanary", "ciRunners")
+SETTINGS = ("local", "infisical", "judgeKey", "findCanary")
 # Reads the secret named by argv[1] from the environment and prints an
 # `omp auth export` document for provider argv[2]; the key never reaches argv.
 CREDENTIAL_BUILDER = (
@@ -37,47 +34,6 @@ CREDENTIAL_BUILDER = (
     "    sys.exit(3)\n"
     "json.dump({'version': 1, 'credentials': [{'provider': sys.argv[2],"
     " 'credential': {'type': 'api_key', 'key': key}}]}, sys.stdout)\n"
-)
-
-
-# Runs on the target device: argv[1] check|apply, argv[2] path, argv[3] runner document.
-# Expands home-relative argv elements there, then reports current, missing, stale or written.
-RUNNERS_WRITER = (
-    "import json, os, sys, tempfile\n"
-    "mode, path, document = sys.argv[1], os.path.expanduser(sys.argv[2]), json.loads(sys.argv[3])\n"
-    "for role in document['runners'].values():\n"
-    "    for name, argv in role.items():\n"
-    "        if isinstance(argv, list):\n"
-    "            role[name] = [os.path.expanduser(a) if a.startswith('~/') else a for a in argv]\n"
-    "text = json.dumps(document, indent=2, sort_keys=True) + '\\n'\n"
-    "try:\n"
-    "    with open(path) as stream:\n"
-    "        current = stream.read()\n"
-    "except FileNotFoundError:\n"
-    "    current = None\n"
-    "if current == text:\n"
-    "    print('current')\n"
-    "elif mode == 'check':\n"
-    "    print('missing' if current is None else 'stale')\n"
-    "else:\n"
-    "    handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.ci-runners.')\n"
-    "    with os.fdopen(handle, 'w') as stream:\n"
-    "        stream.write(text)\n"
-    "    os.chmod(temporary, 0o644)\n"
-    "    os.replace(temporary, path)\n"
-    "    print('written')\n"
-)
-CI_GATE_ARGS = {
-    "submit": ["submit", "{repo}", "{sha}"],
-    "wait": ["wait", "{repo}", "{sha}", "--timeout", "{timeout}"],
-    "status": ["status", "{repo}", "{sha}"],
-    "logs": ["logs", "{repo}", "{sha}", "--tail", "{tail}"],
-}
-# Failed-job logs of every GitHub Actions run for the SHA; placeholders arrive as positional args.
-GITHUB_LOGS = (
-    'gh run list --repo "$1" --commit "$2" --json databaseId --jq \'.[].databaseId\' '
-    '| while read -r id; do gh run view "$id" --repo "$1" --log-failed; done '
-    '| tail -n "$3"'
 )
 
 
@@ -91,94 +47,6 @@ def omp_pin(checkout: Path) -> str:
     if not isinstance(pin, str) or not re.fullmatch(r"\d+\.\d+\.\d+", pin):
         raise ValueError(f"package.json must pin {OMP_PACKAGE} to an exact version")
     return pin
-
-
-def infisical_settings(infisical: dict[str, Any] | None) -> list[str]:
-    """Return ci_gate.py's CI_GATE_INFISICAL_* assignments from the registry's `infisical` setting."""
-    project, environment = (
-        (infisical or {}).get("project"),
-        (infisical or {}).get("environment"),
-    )
-    if not all(
-        isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", value)
-        for value in (project, environment)
-    ):
-        raise ValueError(
-            "ci-gate runners need the registry's infisical project and environment"
-        )
-    return [
-        "CI_GATE_INFISICAL_PROJECT=" + str(project),
-        "CI_GATE_INFISICAL_ENV=" + str(environment),
-    ]
-
-
-def runner_document(
-    definition: dict[str, Any],
-    device: str,
-    base: str,
-    infisical: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Return the ci-runners.json document for `device`, whose omp base directory is `base`."""
-    remote_base = definition["remoteBase"]
-    if not re.fullmatch(r"~/[A-Za-z0-9_./-]+", remote_base):
-        raise ValueError("ciRunners.remoteBase must be a ~/ path of safe characters")
-    runners: dict[str, dict[str, Any]] = {}
-    for role, spec in sorted(definition["roles"].items()):
-        if spec["kind"] == "ci-gate":
-            host = spec["host"]
-            if not re.fullmatch(r"[A-Za-z0-9_.-]+", host):
-                raise ValueError("ciRunners ci-gate host must be an ssh alias")
-            settings = infisical_settings(infisical)
-            commands: dict[str, list[str] | None]
-            if device == host:
-                commands = {
-                    name: [
-                        "env",
-                        *settings,
-                        "python3",
-                        base + "/scripts/ci_gate.py",
-                        *args,
-                    ]
-                    for name, args in CI_GATE_ARGS.items()
-                }
-            else:
-                script = remote_base + "/scripts/ci_gate.py"
-                commands = {
-                    name: [
-                        "ssh",
-                        "-o",
-                        "BatchMode=yes",
-                        host,
-                        'bash -lc "'
-                        + " ".join(settings)
-                        + " python3 "
-                        + script
-                        + " "
-                        + " ".join(args)
-                        + '"',
-                    ]
-                    for name, args in CI_GATE_ARGS.items()
-                }
-        elif spec["kind"] == "github-actions":
-            commands = {
-                "submit": None,
-                "wait": None,
-                "status": None,
-                "logs": ["sh", "-c", GITHUB_LOGS, "sh", "{repo}", "{sha}", "{tail}"],
-            }
-        else:
-            raise ValueError("unknown ciRunners kind " + repr(spec["kind"]))
-        timeout = spec.get("timeout")
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or timeout <= 0
-        ):
-            raise ValueError(
-                "ciRunners role " + repr(role) + " needs a positive timeout in seconds"
-            )
-        runners[role] = {**commands, "timeout": timeout}
-    return {"schemaVersion": 1, "runners": runners}
 
 
 class CommandError(Exception):
@@ -220,17 +88,16 @@ def run_pipeline(producer: list[str], consumer: list[str]) -> tuple[int, int, st
         )
     except OSError:
         return 127, 127, f"cannot start {producer[0]}"
-    try:
-        sink = subprocess.run(
-            consumer, stdin=source.stdout, capture_output=True, check=False
-        )
-        code, reason = sink.returncode, failure_line(sink.stderr)
-    except OSError:
-        code, reason = 127, f"cannot start {consumer[0]}"
-    finally:
-        if source.stdout is not None:
-            source.stdout.close()
-    return source.wait(), code, reason
+    with source:
+        try:
+            sink = subprocess.run(
+                consumer, stdin=source.stdout, capture_output=True, check=False
+            )
+            code, reason = sink.returncode, failure_line(sink.stderr)
+        except OSError:
+            code, reason = 127, f"cannot start {consumer[0]}"
+    assert source.returncode is not None
+    return source.returncode, code, reason
 
 
 def shell_path(path: str) -> str:
@@ -243,16 +110,12 @@ def shell_path(path: str) -> str:
 
 @dataclass(frozen=True)
 class Machine:
-    """Where the rollout runs and how it runs commands; tests replace each part.
-
-    `base` is the rollout source: the local omp checkout whose ci-runners.json is written.
-    """
+    """Where the rollout runs and how it runs commands; tests replace each part."""
 
     runner: Runner = run_command
     pipeline: Pipeline = run_pipeline
     home: Path = field(default_factory=Path.home)
     hostname: str = field(default_factory=socket.gethostname)
-    base: Path = Path(__file__).resolve().parents[1]
 
 
 class Rollout:
@@ -276,7 +139,6 @@ class Rollout:
         self.infisical = hosts.get("infisical")
         self.judge_key = hosts.get("judgeKey")
         self.canary = hosts.get("findCanary")
-        self.ci_runners = hosts.get("ciRunners")
         self.machine = machine
         self.check = check
         self.rows: list[list[str]] = []
@@ -463,51 +325,6 @@ class Rollout:
             )
         self.rows.append([device, "omp-version", reported, self.pin, "-", state])
 
-    def runners(self, device: str, start: int, host: str | None = None) -> None:
-        """Check or write the device's ci-runners.json and record it as a row."""
-        if not self.ci_runners:
-            return
-        if any(row[5] == "unreachable" for row in self.rows[start:]):
-            state = "unreachable"
-        else:
-            if host:
-                base = self.ci_runners["remoteBase"]
-                python = "python3"
-            else:
-                base = str(self.machine.base)
-                python = sys.executable
-            try:
-                document = json.dumps(
-                    runner_document(self.ci_runners, device, base, self.infisical),
-                    sort_keys=True,
-                )
-                result = self.command(
-                    [
-                        python,
-                        "-c",
-                        RUNNERS_WRITER,
-                        "check" if self.check else "apply",
-                        base + "/ci-runners.json",
-                        document,
-                    ],
-                    host,
-                )
-                state = result.stdout.strip()
-                state = (
-                    "current"
-                    if state in ("current", "written")
-                    else (state if state in ("missing", "stale") else "failed")
-                )
-            except CommandError as error:
-                state = error.state
-            except (ValueError, KeyError, TypeError):
-                state = "failed"
-        if state in ("missing", "stale") and self.check:
-            self.notes.append(
-                f"{device}: ci-runners.json {state}; run device_rollout.py without --check"
-            )
-        self.rows.append([device, "ci-runners", "-", "-", "-", state])
-
     def deployment(
         self, host: str, config: dict[str, Any], *, local_ready: bool
     ) -> None:
@@ -592,7 +409,6 @@ class Rollout:
         self.checkout(self.local, "agents", agents)
         self.finish_device(self.local, 0)
         self.omp_version(self.local, 0)
-        self.runners(self.local, 0)
         for host, config in self.hosts.items():
             start = len(self.rows)
             self.checkout(host, "agents", config["agents"], host)
@@ -603,7 +419,6 @@ class Rollout:
             self.finish_device(host, start, host, omp="omp" in config)
             if "omp" in config:
                 self.omp_version(host, start, host)
-            self.runners(host, start, host)
         return int(any(row[5] != "current" for row in self.rows))
 
     def report(self) -> str:

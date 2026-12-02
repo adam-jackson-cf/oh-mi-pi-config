@@ -32,7 +32,7 @@ const RUNNER_KEYS = ["github-actions", "ci-gate", "none"] as const;
 type Runner = typeof RUNNER_KEYS[number];
 const RUNNERS = {
 	"github-actions": { name: "GitHub Actions", detail: "a workflow job's check run" },
-	"ci-gate": { name: "ci-gate", detail: "the NUC runner, which runs the gate .devcontainer/devcontainer.json declares and posts a commit status" },
+	"ci-gate": { name: "ci-gate", detail: "the NUC service, which reads its repos.toml registry and the repository devcontainer, runs CI, and posts a commit status" },
 	none: { name: "None", detail: "merges do not wait for CI" },
 } satisfies Record<Runner, { name: string; detail: string }>;
 const GATE_KEYS = ["commitChecks", "pathCheck", "localReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
@@ -89,7 +89,7 @@ function intro(env: QaEnv): string[] {
 		list(autonomyChoices(env).map(entry => meaning(entry.name, entry.detail))),
 		`<p><strong>Required CI</strong>: the status that must be green on a pull request's latest commit before it merges. ${seen}</p>`,
 		list(RUNNER_KEYS.map(runner => meaning(RUNNERS[runner].name, RUNNERS[runner].detail))),
-		"<p>Set the ci-gate budget in <code>.devcontainer/devcontainer.json</code> under <code>customizations.ci-gate.budgetSeconds</code>, or set the GitHub Actions budget in the CI workflow.</p>",
+		"<p>Set <code>budget_seconds</code> in the ci-gate service registry (<code>repos.toml</code>), or set the GitHub Actions timeout in the CI workflow.</p>",
 		"<p><strong>Gates</strong>: checks the rails run themselves. Keep these on unless one cannot run in this repository.</p>",
 		list(GATE_KEYS.map(key => meaning(GATES[key].name, GATES[key].detail))),
 		`<p><strong>Code-check rules</strong>: the harness's code checks for this repository's language packs. Review after submit lists each of the ${env.rules.length} to switch on or off. ` +

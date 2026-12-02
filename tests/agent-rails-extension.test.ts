@@ -7,14 +7,12 @@ import { z } from "@oh-my-pi/pi-coding-agent";
 import { bucketRules } from "@oh-my-pi/pi-coding-agent/capability/rule-buckets";
 import { loadCapability, type Rule } from "@oh-my-pi/pi-coding-agent/discovery";
 import { TtsrManager } from "@oh-my-pi/pi-coding-agent/export/ttsr";
-import { CI_RUNNER } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
+import { CI_GATE_CLI } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 
-const ciRunner = resolve(import.meta.dir, "../scripts/ci_runner.py");
-
-test("ci-runner commands come from the extension's own location, never a host literal", async () => {
-	const source = readFileSync(join(import.meta.dir, "../agent/extensions/agent-rails/index.ts"), "utf8");
-	assert.equal(CI_RUNNER, ciRunner, "the rails name the checkout's own scripts/ci_runner.py");
-	for (const literal of [homedir(), "/Users/", "ssh ", "BatchMode", "--timeout", "ci_gate.py"]) {
+test("CI commands use the standalone client from PATH", () => {
+	const source = readFileSync(join(import.meta.dir, "../agent/extensions/agent-rails/lib/pr-checks.ts"), "utf8");
+	assert.equal(CI_GATE_CLI, "ci-gate");
+	for (const literal of [homedir(), "/Users/", "ssh ", "BatchMode", "python3"]) {
 		assert.equal(source.includes(literal), false, `rails source must not hold ${literal}`);
 	}
 });

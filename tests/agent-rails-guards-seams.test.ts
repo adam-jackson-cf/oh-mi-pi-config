@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { test } from "bun:test";
-import { harnessConfig, askAutonomy, execute, railsConfig, harness, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, ciRunner, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
+import { harnessConfig, askAutonomy, execute, railsConfig, harness, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
 
 	test("inspection and look-alikes pass, and the writes the rails cannot check are refused outright", async () => {
 		const h = harness();
@@ -333,14 +333,24 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 		]) assert.equal(await h.call("bash", { command }), undefined, command);
 		const commitTier = join(import.meta.dir, "../scripts/run-ci-quality-gates.sh");
 		assert.equal(isBlocked(await h.call("bash", { command: `bash ${commitTier} --tier commit` })), false, "the repository's own gate script parses");
-		for (const verb of ["submit", "wait", "status", "logs"]) {
-			const command = `python3 ${ciRunner} ${verb} ci-gate owner/repo ${ciHead}`;
-			assert.equal(await h.call("bash", { command }), undefined, `the rails' own CI runner, as their merge refusal names it: ${command}`);
+		const client = join(h.root, "ci-gate");
+		writeFileSync(client, "#!/usr/bin/env python3\nprint('ci-gate fixture')\n", { mode: 0o755 });
+		for (const [verb, args] of [
+			...["submit", "wait", "status", "logs", "cancel"].map(action => [action, ` owner/repo ${ciHead}`]),
+			["health", ""], ["jobs", ""],
+		]) {
+			for (const executable of ["ci-gate", `"${client}"`]) {
+				const command = `${executable} ${verb}${args}`;
+				assert.equal(await h.call("bash", { command }), undefined, command);
+			}
 		}
-		writeFileSync(join(h.root, "ci_runner.py"), readFileSync(ciRunner, "utf8"));
-		for (const command of [`python3 ci_runner.py submit ci-gate owner/repo ${ciHead}`, `python3 ${ciRunner} gh-anything`]) {
+		writeFileSync(client, "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['git', 'push', 'origin', 'main'])\n");
+		for (const command of [`./ci-gate submit owner/repo ${ciHead}`, `python3 ./ci-gate submit owner/repo ${ciHead}`, "ci-gate unknown git"]) {
 			assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
 		}
+		writeFileSync(client, "#!/bin/sh\ngit commit --no-verify -m x\n");
+		assertBlocked(await h.call("bash", { command: "./ci-gate health" }), "where the rails cannot check it");
+		assertBlocked(await h.call("bash", { command: "sh ./ci-gate health" }), "pre-commit hook");
 		const testTier = join(import.meta.dir, "../scripts/run-test-tier.sh");
 		for (const command of [`bash ${testTier} t1`, "# it's only a note\ngit status", "git status # it's clean", "cat <<'EOF'\nit's data, not $(gh pr merge 5)\nEOF\ngit status",
 			"cat <<-EOF\n\tit's indented\n\tEOF\ngit status", "python3 - <<'EOF'\nprint('no process here')\nEOF\ngit status", "git log 2>&1 | head"]) {

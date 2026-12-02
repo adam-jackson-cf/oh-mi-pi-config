@@ -492,13 +492,8 @@ async function goSource(names: string[], cwd: string | undefined): Promise<strin
 	return texts.includes(undefined) ? undefined : texts.join("\n");
 }
 
-const CI_RUNNER = resolve(import.meta.dir, "../../../../scripts/ci_runner.py");
-const CI_RUNNER_VERBS = ["submit", "wait", "status", "logs"];
-async function ciRunnerCall(path: string, args: string[]): Promise<boolean> {
-	if (!CI_RUNNER_VERBS.includes(args[0] ?? "")) return false;
-	const [script, runner] = await Promise.all([realpath(path), realpath(CI_RUNNER)].map(found => found.catch(() => undefined)));
-	return script !== undefined && script === runner;
-}
+const CI_GATE_CLI = "ci-gate";
+const CI_GATE_VERBS = ["submit", "wait", "status", "logs", "cancel", "health", "jobs"];
 
 type PythonTarget = { kind: "inline" | "script" | "module" | "stdin"; name: string; args: string[] };
 type PythonOption = { next: number; target?: PythonTarget | undefined };
@@ -832,6 +827,7 @@ class ShellScan {
 		else if (["cd", "pushd", "popd"].includes(executable)) await this.changeDirectory(executable);
 		else if (executable === "git") await this.git();
 		else if (executable === "gh") this.gh();
+		else if (executable === CI_GATE_CLI && CI_GATE_VERBS.includes(this.words[0] ?? "")) await this.ciGateCommand(word);
 		else await this.other(word, executable);
 	}
 
@@ -851,6 +847,21 @@ class ShellScan {
 		else if (runner) await this.interpreter(executable, runner);
 		else this.program(name, executable);
 		if (word.includes("/") && !runner) await this.scriptFile(word, true, true);
+	}
+
+	async ciGateCommand(word: string): Promise<void> {
+		if (!word.includes("/")) return;
+		// Give an explicit path the same trust as the bare command only for the installed CLI.
+		const target = this.scriptTarget(word);
+		const installed = Bun.which(CI_GATE_CLI);
+		if (target && installed) {
+			const [actual, trusted] = await Promise.all([target, installed].map(path => realpath(path).catch(() => undefined)));
+			if (actual !== undefined && actual === trusted) return;
+		}
+		const source = await interpreterScript(target, this.cwd);
+		if (source !== undefined && mentionsGit(source)) throw unseen(word);
+		this.program(CI_GATE_CLI, CI_GATE_CLI);
+		await this.scriptFile(word, true, true);
 	}
 
 	program(name: string, executable: string): void {
@@ -922,7 +933,6 @@ class ShellScan {
 		const target = pythonTarget(this.words);
 		if (this.pythonWithoutFile(executable, target.kind)) return;
 		const path = await this.pythonFile(target);
-		if (path && await ciRunnerCall(path, target.args)) return;
 		const called = `${executable} ${target.kind === "module" ? `-m ${target.name}` : target.name}`;
 		if (target.args.some(isProcessWord)) throw unseen(called);
 		const text = path ? await interpreterScript(path, this.cwd) : undefined;
@@ -1203,7 +1213,7 @@ async function activateRailTools(pi: RailToolsApi): Promise<void> {
 	const missing = RAIL_TOOLS.filter(name => !active.includes(name));
 	if (missing.length) await pi.setActiveTools([...active, ...missing]);
 }
-export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools, CI_RUNNER };
+export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools, CI_GATE_CLI };
 export { loadMapping, recordRead, SUBPROCESS_TIMEOUT_MS, mappingSchema, detailsSchema, policyEvent, absolute, canonicalPath, worktreeTarget, absentFile, repoRoot, pathArguments, paths, subagentPathReason, matches, gitActions, commitBypass, note };
 export { fileErrorSchema };
 export type { Mapping, GitAction, State, ToolEvent, RailToolsApi };

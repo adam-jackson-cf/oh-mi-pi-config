@@ -73,7 +73,7 @@ describe("end-of-turn obligations", () => {
 			await bashResult(h, "gh pr create --head agent/other --fill");
 			mockPrCi(h, [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: null }], { selector: "agent/other" });
 			const pending = reasonOf(await h.emit("session_stop"));
-			assert.ok(pending.includes("[pr:agent/other]") && pending.includes('required CI context "test" is IN_PROGRESS') && pending.includes(`ci_runner.py wait github-actions owner/repo ${ciHead} --context test --pr 3`),
+			assert.ok(pending.includes("[pr:agent/other]") && pending.includes('required CI context "test" is IN_PROGRESS') && pending.includes("gh pr ready 3") && pending.includes("gh pr checks 3 --watch"),
 				`running CI holds the turn with the wait command: ${pending}`);
 			mockPrCi(h, greenCi, { selector: "agent/other" });
 			assert.ok(reasonOf(await h.emit("session_stop")).includes("finish babysitting, then ship the qualified head"), "green CI asks for the merge");
@@ -88,7 +88,7 @@ describe("end-of-turn obligations", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("pending required CI holds the turn end with the ci_runner submit and wait commands", async () => {
+	test("pending required CI holds the turn end with the ci-gate submit and wait commands", async () => {
 		const h = harness();
 		try {
 			h.govern();
@@ -96,7 +96,7 @@ describe("end-of-turn obligations", () => {
 			await bashResult(h, "gh pr create --fill");
 			mockPrCi(h, [{ __typename: "StatusContext", context: "gate", state: "PENDING" }], { selector: "agent/test" });
 			const reason = reasonOf(await h.emit("session_stop"));
-			assert.ok(reason.includes("[pr:agent/test]") && reason.includes("ci_runner.py") && reason.includes(" submit ci-gate owner/repo ") && reason.includes(" wait ci-gate owner/repo "), reason);
+			assert.ok(reason.includes("[pr:agent/test]") && reason.includes(`ci-gate submit owner/repo ${ciHead}`) && reason.includes(`ci-gate wait owner/repo ${ciHead}`), reason);
 		} finally { h.cleanup(); }
 	});
 

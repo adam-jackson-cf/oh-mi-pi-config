@@ -49,8 +49,11 @@ $approve approval <budget|skip|exemption> <target> -- <reason>
 $revoke approval <kind> <target>
 ```
 
-The NUC `ci-gate` runner reads nothing from this config: a repository declares its gate in
-`.devcontainer/devcontainer.json` under `customizations.ci-gate` (see the repository readme).
+The standalone NUC service configures gates in `repos.toml` and uses the repository's devcontainer
+to provision the environment. For `ci-gate`, run `ci-gate submit OWNER/REPO SHA` and
+`ci-gate wait OWNER/REPO SHA`. Use `ci-gate status OWNER/REPO SHA` and `ci-gate logs OWNER/REPO SHA`
+to inspect the run. For `github-actions`, use `gh pr checks <number> --watch` and confirm the
+required context on the exact head.
 
 Run the engine with `UV_PROJECT_ENVIRONMENT=<checkout>/.venv-engine uv run --project engine
 guardrails --help`, as the rails do (`lib/engine-run.ts`); each subcommand has its own `--help`.

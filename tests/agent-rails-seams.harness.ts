@@ -581,12 +581,11 @@ function forbidGh(h: PrCiHarness) {
 	};
 }
 
-// CI routed to the NUC ci-gate runner: an exact-head required context and the commands.ci it runs.
+// CI routed to the standalone NUC service, with the required context checked on the exact head.
 const ciGate: ConfigPatch = { ci: { enabled: true, runner: "ci-gate", requiredContext: "gate" }, commands: { ci: ["make", "ci"] } };
-const ciRunner = resolve(import.meta.dir, "../scripts/ci_runner.py");
 async function originRemote(h: { origin(url: string): Promise<void> }, remote = defaultOrigin) {
 	await h.origin(remote);
 }
 
-export { commitForm, configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, directEngineCommand, guardrails, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, kernelScript, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, ciRunner, originRemote };
+export { commitForm, configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, directEngineCommand, guardrails, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, kernelScript, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, originRemote };
 export type { ConfigPatch, Input, Details, Event, Result, Handler, FixtureContext, Tool, ToolParams, Command, ExecuteOptions, ExtensionOptions, CommandChoices, JudgeStub, Registry, Harness, PrCiHarness, PrView };

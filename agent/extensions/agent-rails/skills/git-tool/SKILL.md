@@ -29,7 +29,8 @@ Follow [branch and integrate](references/branch-and-integrate.md).
 
 1. Babysit the open PR until GitHub reviews, local GPT-6.1 Sol review and enforced Jev judgments are clean.
    Fix findings and recheck the new head after each push.
-2. With GitHub Actions, mark the final draft ready once. With ci-gate, submit the final head once.
-   Wait for the declared context on that SHA.
+2. With GitHub Actions, mark the final draft ready and watch with `gh pr checks <number> --watch`.
+   With ci-gate, use `ci-gate submit OWNER/REPO SHA` if polling has yet to start a run, then
+   `ci-gate wait OWNER/REPO SHA`. Confirm the declared context on that SHA.
 3. Merge with the configured method and an exact head match, verify the merged state, and clean up the worktree
    and agent-created branch. Follow [merge and recover](references/merge-and-recover.md) for the full contract and recovery.
