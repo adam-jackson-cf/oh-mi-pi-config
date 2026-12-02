@@ -10,8 +10,6 @@ from guardrails.checker.coverage import (
     PackCoverage,
     harness_packs,
     pack_coverage,
-    proofs_floor,
-    proofs_packs,
     revision_reader,
 )
 from guardrails.context.changes import (
@@ -148,23 +146,14 @@ def pack_findings(
     config: dict[str, Any],
     diff: DiffRange,
     pack: str,
-    proofs: frozenset[str],
 ) -> list[Finding]:
     readers = [revision_reader(repo, diff.base), revision_reader(repo, diff.head)]
     base, head = (
         pack_coverage(repo, config, pack, revision, read)
         for revision, read in zip((diff.base, diff.head), readers, strict=True)
     )
-    floors = []
-    for coverage, read in zip((base, head), readers, strict=True):
-        found = list(coverage.floors)
-        if pack in proofs:
-            declared, problems = proofs_floor(read)
-            found += [declared] if declared is not None else []
-            coverage.problems.extend(problems)
-        floors.append(found)
     findings = problem_findings(head)
-    findings += floor_findings(floors[0], floors[1])
+    findings += floor_findings(base.floors, head.floors)
     findings += exclusion_findings(base, head)
     excluded = as_list(checker_settings(config, "check").get("exclude"))
     changes = changed_files(repo, diff)
@@ -185,11 +174,10 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
     try:
         diff = parse_range(argv)
         judged = harness_packs(repo, config, RULE)
-        proofs = proofs_packs(repo, config)
         found = [
             finding
             for pack in judged
-            for finding in pack_findings(repo, config, diff, pack, proofs)
+            for finding in pack_findings(repo, config, diff, pack)
         ]
     except DiffError as error:
         return [range_finding(RULE, error)]

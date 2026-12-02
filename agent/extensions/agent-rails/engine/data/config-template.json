@@ -1,5 +1,11 @@
 {
   "commands": {},
+  "ci": {
+    "enabled": true,
+    "runner": "ci-gate",
+    "requiredContext": "nuc-ci",
+    "budgetSeconds": 300
+  },
   "gates": { "localReview": true },
   "checkers": {},
   "structure": {

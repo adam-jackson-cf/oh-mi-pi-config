@@ -83,7 +83,7 @@ RULE_FACTS = {
         (
             "one line floor",
             "catalogue minimum",
-            "proofs.toml [coverage] floor",
+            "tests.coverage.floor",
             "owner exception with check minimum",
         ),
     ),

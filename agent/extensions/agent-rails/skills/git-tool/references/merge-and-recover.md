@@ -18,13 +18,12 @@ Use this runbook for governed repositories. The owner merges the bootstrap PR wh
 
 After babysitting clears, record the 40-hex final head. With CI enabled, wait for the configured `requiredContext` on that SHA.
 
-| Runner | Trigger once for the qualified head | Wait for the existing run |
-| --- | --- | --- |
-| GitHub Actions | `gh pr ready <number>` for the draft | `gh pr checks <number> --required --watch`, then verify the configured context and SHA |
-| ci-gate | `ci_runner.py submit ci-gate OWNER/REPO SHA` | `ci_runner.py wait ci-gate OWNER/REPO SHA --context CONTEXT` |
+- GitHub Actions. Run `gh pr ready <number>` to trigger `ready_for_review` for a draft PR. Pushing a fix to a ready PR emits
+  `synchronize` and runs Actions on the new SHA. During multi-commit repairs, use `gh pr ready <number> --undo` to return to draft,
+  then run `gh pr ready <number>` when the new head is qualified.
+- ci-gate. Submit once for the qualified head if it has no run.
+- For either runner, wait on the configured context and head using the command below. Reuse any existing run for that head.
 
-GitHub Actions workflows using this contract run on `ready_for_review` for drafts and ignore draft iterations.
-If the PR was already ready and a run exists for the same head, watch that run.
 With CI disabled, proceed once babysitting is clean and the PR is ready.
 
 ### Declared CI contract
@@ -35,14 +34,14 @@ For ci-gate, use the omp base directory and the repository's exact final head.
 
 ```sh
 python3 <omp base>/scripts/ci_runner.py submit ci-gate OWNER/REPO SHA
-python3 <omp base>/scripts/ci_runner.py wait ci-gate OWNER/REPO SHA --context CONTEXT
+python3 ~/.omp/scripts/ci_runner.py wait <runner> OWNER/REPO <head> --context <requiredContext>
 python3 <omp base>/scripts/ci_runner.py status ci-gate OWNER/REPO SHA --context CONTEXT
 python3 <omp base>/scripts/ci_runner.py logs ci-gate OWNER/REPO SHA
 ```
 
 - Pending or in progress. Keep watching the existing run.
 - Wait timeout, publication error or unreachable runner. Inspect the same run's status and logs, then escalate the infrastructure failure.
-- A red check. Read its logs, repair the change, and babysit the new head before triggering its first run.
+- A red check. Read its logs, repair the change, and babysit the new head. For Actions, use the ready or draft flow above.
 - A provider that never started jobs. Read the check annotations and escalate with that evidence.
 - An existing repository-documented fallback must publish the required context as `SUCCESS` for the exact head.
 

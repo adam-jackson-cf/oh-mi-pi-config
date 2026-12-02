@@ -434,19 +434,10 @@ class PythonCheckerDraftTests(InitCase):
         assert any("ghost" in line for line in output.splitlines()), output
 
 
-PYTHON_GATE = (
-    ROOT
-    / "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations"
-    / "python/gate/python_quality"
-)
-
-
 class RepoControlTests(InitCase):
     def track_gate(self, home: str, names: tuple[str, ...]) -> None:
         for name in names:
-            self.write(
-                f"{home}/python_quality/{name}", (PYTHON_GATE / name).read_text()
-            )
+            self.write(f"{home}/python_quality/{name}", "# Repository-owned checker.\n")
         self.write("src/target/__init__.py", "")
         git(self.repo, "add", "-A")
 

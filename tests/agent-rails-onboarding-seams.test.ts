@@ -190,7 +190,7 @@ describe("the onboarding Q&A", () => {
 		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
 		for (const fragment of [
 			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "language packs", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.proofs/", "end your turn: the owner's Q&A form opens then",
+			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "language packs", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.agentrails/", "end your turn: the owner's Q&A form opens then",
 		]) assert.ok(text.includes(fragment), fragment);
 		const steps: Record<string, { packs: string[] }> = JSON.parse(readFileSync(join(ENGINE, "data", "check-steps.json"), "utf8")).steps;
 		const packWords = Object.entries(steps).flatMap(([step, entry]) => entry.packs.length ? [step, ...entry.packs] : []);
@@ -209,12 +209,12 @@ describe("/agentrails onboard", () => {
 		assert.ok(s.sent[0]?.includes("still missing: commands, checkers, structure, houseStyle, tests"), s.sent.join("\n"));
 		assert.deepEqual([s.session.onboarding.has(s.root), s.activeTools()], [true, ["agentrails", "agentrails_config", "handoff"]],
 			"onboarding starts, and switches the rails' tools on for the agent");
-		assert.ok(s.exclude().includes("/.agentrails/") && s.exclude().includes("/.proofs/"), s.exclude().join("|"));
+		assert.ok(s.exclude().includes("/.agentrails/") && !s.exclude().includes("/.proofs/"), s.exclude().join("|"));
 
 		const unread = await s.record("commands", { commit: ["make", "gate"] });
 		assert.equal(unread.code, "agentrails-config-write");
 		assert.match(unread.text, /read skill:\/\/setup-repo-proofs in this session before recording commands/);
-		s.session.reads.add("skill://setup-repo-proofs/references/run-state.md");
+		s.session.reads.add("skill://setup-repo-proofs/references/step-0-target-workflow.md");
 		const bad = await s.record("commands", { commit: "make gate" });
 		assert.match(bad.text, /commands.commit: must be a non-empty argv array/);
 		for (const [section, value] of Object.entries({ commands: { commit: ["make", "gate"] }, checkers, structure, houseStyle })) {
@@ -231,14 +231,14 @@ describe("/agentrails onboard", () => {
 		const [first = "", second = ""] = s.forms;
 		const parsed = parseHtmlForm(first);
 		assert.deepEqual(presetOf(first), {
-			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", gates: ["commitChecks", "pathCheck", "localReview"], review_rules: "keep",
+			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", ci_budget_seconds: "", gates: ["commitChecks", "pathCheck", "localReview"], review_rules: "keep",
 		}, "every answer is preset: full autonomy, the CI context seen on main and every gate on");
 		assert.ok(parsed.fields.every(field => field.kind !== "choice" || !field.other), "no free-text Other answer");
 		const long = parsed.fields.flatMap(field => field.kind === "choice" && field.select ? field.options.map(option => spansText(option.label)) : []).filter(label => label.length > 20);
 		assert.deepEqual(long, [], "every select option fits the dialog's 20-character folded pill");
 		assert.ok(parsed.sections.every(section => !section.blocks.some(block => block.kind === "field") || section.blocks.every(block => block.kind === "field")),
 			"no text sits beside a question, so nothing appears or disappears as focus moves; every explanation is in the fixed intro");
-		assert.deepEqual(parsed.fields.map(field => field.name), ["autonomy", "ci_runner", "ci_context", "gates", "review_rules"], "merge settings, approvals and judgments are not asked");
+		assert.deepEqual(parsed.fields.map(field => field.name), ["autonomy", "ci_runner", "ci_context", "ci_budget_seconds", "gates", "review_rules"], "merge settings, approvals and judgments are not asked");
 		assert.match(second, /Fix these, then submit again:.*Required CI: type the status name/s);
 		assert.equal(presetOf(second)["autonomy"], "pr", "a re-shown form keeps what the owner submitted");
 		const config = s.read();
@@ -336,6 +336,41 @@ describe("/agentrails onboard", () => {
 });
 
 describe("/agentrails configure", () => {
+	test("upgrades a cutover config in one submit and preserves the owner's settings", async () => {
+		const s = open();
+		const previous: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/agentrails/valid/full.json"), "utf8"));
+		const wanted: AgentRailsConfig = {
+			...previous,
+			repo: { ...previous.repo, slug: SLUG },
+			ci: { enabled: true, runner: "ci-gate", requiredContext: "nuc-ci", budgetSeconds: 300.5 },
+			gates: { ...previous.gates, pathCheck: false },
+		};
+		const { localReview: _localReview, ...gates } = wanted.gates;
+		const old = {
+			...wanted,
+			onboarding: { ...wanted.onboarding, questionnaireVersion: 2 },
+			commands: { ...wanted.commands, format: ["make", "format"] },
+			gates: { ...gates, prove: true, structureReview: false },
+			mergePolicies: wanted.mergePolicies.map(policy => ({ ...policy, proof: "required" })),
+		};
+		mkdirSync(join(s.root, ".agentrails"));
+		writeFileSync(s.config, JSON.stringify({ ...old, gates: { ...old.gates, localReview: "invalid" } }));
+		assert.match(await s.run("configure"), /gates.localReview: must be true or false/);
+		assert.equal(s.forms.length, 0);
+		writeFileSync(s.config, JSON.stringify(old));
+		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "invalid");
+		assert.match(await s.run("configure"), /has an invalid config/);
+		assert.equal(s.forms.length, 0, "a legacy config with unrelated pack problems must stay closed");
+		writeFileSync(join(s.root, "ledger.py"), "balance = 0\n");
+		git(s.root, "add", "ledger.py");
+		assert.match(await s.run("configure"), /config updated/);
+		assert.equal(s.forms.length, 1);
+		assert.equal(presetOf(s.forms[0] ?? "")["ci_budget_seconds"], "300.5");
+		assert.deepEqual(s.read(), wanted);
+		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
+		assert.equal(existsSync(s.draft()), false);
+	}, TIMEOUT_MS);
+
 	test("rewrites only the Q&A sections, prefilled from the config", async () => {
 		const s = open({ form: preset => ({ ...preset, autonomy: "full", ci_runner: "none" }) });
 		const before: AgentRailsConfig = {

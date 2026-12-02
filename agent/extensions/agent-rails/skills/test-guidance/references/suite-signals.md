@@ -23,8 +23,10 @@ Name the evidence each inventory area needs, the rule group it is judged against
   whose design does not match its tier is a migration candidate, never a separate tier line. A tier has a complete
   command when one invocation selects every test of the tier and nothing else. Judged against: writing-tests `Tiers and assertion owners`.
 - **Commands and checks**: test and static-check commands in every command surface (shell scripts, package scripts,
-  `tox.ini`, `noxfile.py`, a task runner, a Makefile), the commit hook, CI workflows and what they run on pull requests,
-  every scheduled workflow and what it runs, the fix command and the coverage config with its floors.
+  `tox.ini`, `noxfile.py`, a task runner, a Makefile), the commit hook and whether it runs static checks, audit, full T1 and affected T2. Record clean-room CI host,
+  ready-time trigger, full T1 and T2 selection, coverage floor and audit, and the local T1 and CI wall-clock budgets
+  with actual timing evidence or gaps. Record hang timeouts separately. Check that T3 runs only post-merge,
+  on schedules or on release tags and is outside required PR statuses. Record the fix command and coverage config.
   A hook is installed only when `git config core.hooksPath` or `.git/hooks/<name>` holds it; a config file alone is
   `configured`. A benchmark command is not a check. Judged against: index `Every task`.
 - **Public entry points**: package manifest entries (`[project.scripts]`, `exports`, `bin`, `cmd/`), package `__init__` or

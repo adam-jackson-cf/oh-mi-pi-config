@@ -132,13 +132,18 @@ describe("agent-rails extension", () => {
 			assert.equal(await commit(), undefined, "an unconfigured repository is outside the rails");
 			assert.deepEqual(runs(), [], "and its commit runs no check");
 			h.config({ commands: { commit: [script, "commit"] } });
+			await execute("git", ["config", "core.hooksPath", ".githooks"], { cwd: h.root });
+			mkdirSync(join(h.root, ".githooks"));
+			const hook = join(h.root, ".githooks", "pre-commit");
+			assert.match(reasonOf(await commit()), /the pre-commit hook at .*\/\.githooks\/pre-commit is missing or non-executable.*core\.hooksPath/);
+			writeFileSync(hook, `#!/bin/sh\nexec '${script}' commit\n`, { mode: 0o644 });
+			assert.match(reasonOf(await commit()), /the pre-commit hook at .* is missing or non-executable/);
+			assert.deepEqual(runs(), []);
+			await execute("chmod", ["+x", hook], { cwd: h.root });
+			await execute("git", ["add", "existing.ts"], { cwd: h.root });
 			assert.equal(await commit(), undefined);
 			assert.deepEqual(runs(), [`harness --repo ${h.root} AGENT=`],
 				"only the harness runs during preflight, with AGENT unset");
-			await execute("git", ["config", "core.hooksPath", ".githooks"], { cwd: h.root });
-			mkdirSync(join(h.root, ".githooks"));
-			writeFileSync(join(h.root, ".githooks", "pre-commit"), `#!/bin/sh\nexec '${script}' commit\n`, { mode: 0o755 });
-			await execute("git", ["add", "existing.ts"], { cwd: h.root });
 			await execute("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"], { cwd: h.root });
 			assert.deepEqual(runs(), [`harness --repo ${h.root} AGENT=`, "commit  AGENT=set"]);
 			rmSync(log);

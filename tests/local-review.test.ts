@@ -10,6 +10,10 @@ const target = {
 	cwd: "/checkout", repo: "owner/repo", pr: 17, base: "a".repeat(40), head: "b".repeat(40),
 	title: "Restore checkout", body: "Keep the basket when payment is cancelled.",
 };
+const git = { exec: async (_command: string, args: string[]) => ({
+	code: 0, killed: false, stdout: `${args[1]}\n`, stderr: "",
+}) };
+const reviewWith = (path: string, transport: NonNullable<Parameters<typeof localReview>[1]>) => localReview(path, transport, git);
 const pass = { status: "pass", summary: "Checkout and cancellation still work", findings: [] };
 const finding = {
 	file: "src/checkout.ts", line: 18, journey_impact: "Customers lose their basket after cancellation",
@@ -28,7 +32,7 @@ function reviews(path: string) {
 }
 
 test("local review sends the exact diff and objective, persists a pass, and reuses it after restart", () => atStore(async path => {
-	const review = localReview(path, async request => {
+	const review = reviewWith(path, async request => {
 		assert.equal(request.cwd, target.cwd);
 		assert.match(request.prompt, new RegExp(`git diff ${target.base}\\.\\.${target.head} --`));
 		assert.ok(request.prompt.includes(target.title) && request.prompt.includes(target.body));
@@ -42,20 +46,20 @@ test("local review sends the exact diff and objective, persists a pass, and reus
 		repo: target.repo, pr: target.pr, head_sha: target.head, base_sha: target.base,
 		model: "gpt-6.1-sol", status: "pass", summary: pass.summary, findings_json: "[]",
 	}]);
-	const restarted = localReview(path, async () => JSON.stringify(findings));
+	const restarted = reviewWith(path, async () => JSON.stringify(findings));
 	assert.equal(await restarted(target), undefined);
 	assert.match(await restarted({ ...target, repo: "other/repo" }) ?? "", /Fix: Clear the basket only after confirmed payment/);
 	assert.match(await restarted({ ...target, head: "c".repeat(40) }) ?? "", /Customers lose their basket/);
 }));
 
 test("local review persists actionable findings and retries a nonpassing result", () => atStore(async path => {
-	const review = localReview(path, async () => JSON.stringify(findings));
+	const review = reviewWith(path, async () => JSON.stringify(findings));
 	assert.match(await review(target) ?? "", /src\/checkout\.ts:18.*cancellation handler clears/);
 	assert.deepEqual(reviews(path), [{
 		repo: target.repo, pr: target.pr, head_sha: target.head, base_sha: target.base,
 		model: "gpt-6.1-sol", status: "findings", summary: findings.summary, findings_json: JSON.stringify([finding]),
 	}]);
-	assert.equal(await localReview(path, async () => JSON.stringify(pass))(target), undefined);
+	assert.equal(await reviewWith(path, async () => JSON.stringify(pass))(target), undefined);
 	assert.equal(await review(target), undefined);
 }));
 
@@ -65,7 +69,7 @@ test.each([
 	{ name: "pass with findings", transport: async () => JSON.stringify({ ...pass, findings: [finding] }) },
 	{ name: "unexpected fields", transport: async () => JSON.stringify({ ...pass, approval: true }) },
 ])("local review fails closed and records $name", ({ transport }) => atStore(async path => {
-	assert.match(await localReview(path, transport)(target) ?? "", /local gpt-6\.1-sol review.*failed/);
+	assert.match(await reviewWith(path, transport)(target) ?? "", /local gpt-6\.1-sol review.*failed/);
 	assert.deepEqual(reviews(path).map(row => row.status), ["error"]);
 }));
 
@@ -76,6 +80,6 @@ test("the TypeScript store upgrades v3 and keeps existing review-independent rec
 		db.exec("DROP TABLE pr_reviews");
 		db.exec("PRAGMA user_version = 3");
 	}, path);
-	assert.equal(await localReview(path, async () => JSON.stringify(pass))(target), undefined);
+	assert.equal(await reviewWith(path, async () => JSON.stringify(pass))(target), undefined);
 	assert.deepEqual(withStore(db => db.query("SELECT code FROM rail_events").all(), path), [{ code: "merge-ci" }]);
 }));

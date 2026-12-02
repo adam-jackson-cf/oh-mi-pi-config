@@ -80,7 +80,9 @@ export function structureNaming(pi: Pick<ExtensionAPI, "exec">, deps: Deps) {
 		const result = await pi.exec("git", ["merge-base", target.base, target.head], { cwd: root, timeout: SUBPROCESS_TIMEOUT_MS });
 		const base = result.stdout.trim();
 		if (result.code === 0 && !result.killed && /^[0-9a-f]{40}$/.test(base)) return base;
-		report(review, `cannot find the merge base of ${target.base} and ${target.head}. Fetch both revisions`, hasEnforcement(plan));
+		const detail = `cannot find the merge base of ${target.base} and ${target.head}. Fetch both revisions`;
+		if (hasEnforcement(plan)) throw new Error(detail);
+		report(review, detail, false);
 		return undefined;
 	}
 
@@ -140,14 +142,11 @@ export function structureNaming(pi: Pick<ExtensionAPI, "exec">, deps: Deps) {
 		}
 	}
 
-	async function assess(root: string, ctx: ExtensionContext, target: Target, policy: string): Promise<string | undefined> {
+	async function assess(review: Review, policy: string, plan: StructurePlan): Promise<string | undefined> {
+		const { target } = review;
 		const cached = cachedFlags(deps.storePath, target, policy);
 		if (cached) return findingText(target, cached);
-		const plan = await deps.decide.structurePlan(root);
-		if (!plan.length) return undefined;
-		const review: Review = { root, ctx, target, flags: [], errors: [], incomplete: false };
-		const base = await mergeBase(review, plan);
-		if (base) await judgeCandidates(review, base, plan);
+		await judgeCandidates(review, target.base, plan);
 		if (review.errors.length) throw new Error([...review.flags, ...review.errors].join("; "));
 		if (!review.incomplete) saveFlags(deps.storePath, target, policy, hasEnforcement(plan) ? "enforced" : "shadow", review.flags);
 		return findingText(target, review.flags);
@@ -155,6 +154,12 @@ export function structureNaming(pi: Pick<ExtensionAPI, "exec">, deps: Deps) {
 
 	return async (root: string, ctx: ExtensionContext, target: Target): Promise<string | undefined> => {
 		try {
+			const plan = await deps.decide.structurePlan(root);
+			if (!plan.length) return undefined;
+			const review: Review = { root, ctx, target, flags: [], errors: [], incomplete: false };
+			const base = await mergeBase(review, plan);
+			if (!base) return undefined;
+			review.target = { ...target, base };
 			const registry = join(deps.judgmentsDir, "structure-naming");
 			const [config, thresholds, questions] = await Promise.all([
 				deps.configOf(root),
@@ -162,9 +167,10 @@ export function structureNaming(pi: Pick<ExtensionAPI, "exec">, deps: Deps) {
 				readFile(join(registry, "questions.json"), "utf8"),
 			]);
 			const settings = JSON.stringify([config?.judgments, config?.structure, config?.exceptions, config?.checkers, config?.tests]);
-			const policy = `pr-review:${digest({ settings, thresholds, questions })}`;
-			const key = `${target.repo}:${target.head}:${policy}`;
-			const pending = running.get(key) ?? assess(root, ctx, target, policy).finally(() => running.delete(key));
+			// The completion row's item_kind binds the policy to the diff's base.
+			const policy = `pr-review:${base}:${digest({ settings, thresholds, questions })}`;
+			const key = JSON.stringify([target.repo, base, target.head, policy]);
+			const pending = running.get(key) ?? assess(review, policy, plan).finally(() => running.delete(key));
 			running.set(key, pending);
 			return await pending;
 		} catch (error) {

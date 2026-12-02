@@ -142,7 +142,7 @@
         "exclusions": [["exclude"]]
       }
     ],
-    "floor_in_proofs": true,
+    "allow_config_floor": true,
     "pragmas": ["//\\s*coverage-ignore"],
     "reports": ["go-coverprofile"],
     "repo_checkers": {

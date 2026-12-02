@@ -114,7 +114,7 @@
       "marker_flags": ["exclude-line", "exclude-region"]
     },
     "marker_syntax": "text",
-    "floor_in_proofs": true,
+    "allow_config_floor": true,
     "pragmas": ["# :nocov:"],
     "reports": ["cobertura", "bashcov"],
     "repo_checkers": {

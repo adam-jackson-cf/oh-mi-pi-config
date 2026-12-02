@@ -397,9 +397,9 @@ whole repository in the commit tier, with `--locked` so a stale `uv.lock` fails 
 The commit tier runs the hook check, checks for unstaged files, runs the whole-repo static
 checks and dependency audit, runs all T1 and the T2 frameworks reached by staged paths,
 and checks paths. The CI tier checks the hook, runs all T1 and T2 with coverage, and checks
-coverage and paths. Bun and pytest run concurrently in T2 when both are selected. The CI
-tier prints wall times for T1, T2, coverage, paths, and the full run. Coverage floors are
-82% line and 83% branch.
+coverage and paths. T2 runs Bun and pytest sequentially so each can use the CPU allocation without
+competing with the other framework. The CI tier prints wall times for T1, T2, coverage, paths, and
+the full run. Coverage floors are 82% line and 83% branch.
 `scripts/check_coverage.py` joins coverage.py's Python statements with Bun's TypeScript lines
 and the Node V8 lines of owned scripts that a Bun test runs under Node, such as the anti-slop
 oxlint plugin under the real linter, for the line floor and uses Python branches for the branch

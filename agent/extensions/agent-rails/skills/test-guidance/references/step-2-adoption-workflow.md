@@ -21,22 +21,24 @@ Let the owner choose how much of the approach the repository adopts, before any 
    - the recommendation and its reason from [placement](placement.md);
    - every conflict in plain terms (the approach rule, the repository rule, what adopting it changes) with both defaults, every
      migration candidate kept in Step 1, and each optional row with its default;
-   - each tier's budget with its source, marked `default` when the repository sets none and `enforced` when a check
-     applies it (an enforced budget is a fact, not offered for change), and each existing deferral;
+   - the separate local T1 and clean-room CI wall-clock budgets and their sources, marked `default` when absent
+     (at most two minutes local T1 and five minutes for the default CI target) and `enforced` when checked.
+     An enforced budget is a fact, not offered for change. Include the CI host and ready-time trigger, full T1
+     and T2 selection, timing evidence or gaps, and each existing deferral with its approval location;
    - each mechanism gap as a `mechanism_gap_rows` row.
    Write it to `<notes>/adoption.md`. Show no time estimate.
 2. Present the filled template with its conflicts first, then this notice, filling the install command and cache folders from `inventory.md`:
    "After your choice, this skill runs the repository's test commands and checks in place. It installs dependencies with
    `<install command>` and writes caches (`<folder>` from `<cache command>`, one per cache). It changes no tracked file."
 3. Ask exactly: "Choose pointer-only, merge or full, migration breadth none or exemplars, and any conflict, optional row
-   or tier budget you want to differ from its default." **STOP** until the owner replies. Silence or elapsed time is not a choice.
+   or unenforced budget you want to differ from its default." **STOP** until the owner replies. Silence or elapsed time is not a choice.
 4. Resume on the reply:
    - a reply naming an option takes breadth `none`, each conflict's default under that option, and each optional row's
-     and tier budget's default for anything it does not name;
+     and unenforced budget's default for anything it does not name;
    - a question or comment that names no option: answer it and ask the action 3 question again;
    - a rejection of every option: return the rule map as the result, delete `<notes>` and end the run.
 5. Record under `## Decisions` in `inventory.md` the option, the breadth, each conflict decision, each optional row and
-   each tier budget.
+   each budget and its source.
 
 ## Done when
 

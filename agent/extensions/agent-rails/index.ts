@@ -18,7 +18,7 @@ import {
 } from "./lib/rails-runtime.ts";
 import {
 	PUBLISHES, adminMergeReason, autonomyReason, commitHookReason, configWriteReason, hookBypassReason,
-	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, routeReason, worktreeReason, type AutonomyApprovals, type DefaultBranches,
+	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, requiredHookReason, routeReason, worktreeReason, type AutonomyApprovals, type DefaultBranches,
 } from "./lib/guards.ts";
 import {
 	Approvals, defaultReviewsPath, ompJudge, registryDecide, scopeInputSchema, sessionRails, type JudgeTransport, type ObligationSource,
@@ -373,14 +373,19 @@ async function unstagedReason(pi: ExecApi, action: GitAction, root: string): Pro
 function evalToolReason(trust: Trust, event: ToolEvent): Refusal | undefined {
 	return event.toolName === "eval" ? coded("eval-refused", evalReason(event.input.code ?? "", trust.protection)) : undefined;
 }
-function protectedEditReason(map: Mapping, protection: Protection, event: ToolEvent, cwd: string, state: ExtensionState): Refusal | undefined {
-	if (!map.editTools.includes(event.toolName)) return undefined;
+function protectedEditReason(guard: { map: Mapping | undefined; protection: Protection; storeOnly: boolean }, event: ToolEvent, cwd: string, state: ExtensionState): Refusal | undefined {
+	const { map, protection, storeOnly } = guard;
+	if (!map?.editTools.includes(event.toolName)) return undefined;
 	const targets = [...paths(event, map, cwd), ...(event.input.path === map.resolveDevice ? state.proposal : [])];
 	for (const target of targets) {
-		const reason = coded("protected-path", protectedPathReason(target, protection));
+		const reason = coded("protected-path", protectedPathReason(target, protection, storeOnly));
 		if (reason) return reason;
 	}
 	return undefined;
+}
+function toolPolicyError(error: Error): Refusal {
+	return error instanceof OriginError ? unresolvedRefusal(error.message)
+		: refuse(error instanceof RailError ? error.code : "policy-error", `Agent rails: policy could not be evaluated: ${String(error)}`);
 }
 // The rail state a session trusts: each reached repository's origin. The repo's agent-rails config is
 // not snapshotted: agents cannot write it, and the rails re-read it on every action. Whether it was
@@ -439,7 +444,6 @@ function otherToolReason(event: ToolEvent): Refusal | undefined {
 	}
 	return undefined;
 }
-type ScopeInput = Parameters<ReturnType<typeof sessionRails>["judged"]["scopeReason"]>[1];
 
 type AgentRailsOptions = {
 	configPath: string; configRoot: string; guardrailsCommand: string[]; guardrailsConfigCheckCommand: string[];
@@ -731,7 +735,8 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (scope.kind === "onboarding") ctx.ui.notify(`Agent rails: ${scope.slug} is onboarding; commit checks run once .agentrails/config.json exists.`, "info");
 		const root = await repoRoot(action.cwd);
 		if (!root || scope.kind !== "governed") return undefined;
-		return committedTreeReason(action, root, call) ?? (await unstagedReason(pi, action, root)) ?? (await commitChecksReason(root, scope.config)) ??
+		return committedTreeReason(action, root, call) ?? (await unstagedReason(pi, action, root)) ??
+			(await requiredHookReason(pi, root)) ?? (await commitChecksReason(root, scope.config)) ??
 			coded("judged-integrity", await sessionRail.judged.commitReason(root, action, ctx));
 	}
 	// Qualify the same head in order before consuming a merge approval.
@@ -746,6 +751,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		return await sessionRail.pr.beforeJudgments(action.cwd, action.args, head, pr) ??
 			await sessionRail.judged.mergeReason(action.cwd, pr.view, ctx) ??
 			pr.ciReason ??
+			await sessionRail.pr.reviewThreadsReason(action.cwd, pr) ??
 			autonomyReason({ action: "merge", subject: String(pr.number) }, pr.config, autonomyApprovals(ctx, state));
 	}
 	// Publishing: git push (default-branch block, then autonomy.branch), gh pr create (autonomy.pr) and
@@ -818,31 +824,40 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			await actionsReason(actions, state, ctx, { depth: 0, call: { actions, executables: scan.executables }, staged: false, unresolved: drift.unresolved }),
 			drift.unresolved, state, ctx);
 	}
-	async function callReason(event: ToolEvent, scope: ScopeInput, ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
+
+	function storeWriteReason(event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Refusal | undefined {
+		try {
+			if (event.toolName === "bash" && event.input.command !== undefined) {
+				return coded("rail-state-write", shellStateReason(event.input.command, trust.protection, true));
+			}
+			if (event.toolName === "eval") return coded("eval-refused", evalReason(event.input.code ?? "", trust.protection, true));
+			return protectedEditReason({ map, protection: trust.protection, storeOnly: true }, event, ctx.cwd, state);
+		} catch (error) {
+			return toolPolicyError(error instanceof Error ? error : new Error(String(error)));
+		}
+	}
+
+	async function callReason(event: ToolEvent, input: Parameters<typeof policyEvent>[0]["input"], ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
+		if (loadError) return refuse("rails-config", loadError);
+		const scope = scopeInputSchema.parse(input);
 		return (await bashReason(event, ctx, state)) ?? evalToolReason(trust, event) ??
-			protectedEditReason(map, trust.protection, event, ctx.cwd, state) ?? (await subagentReason(map, event, ctx, state)) ??
+			protectedEditReason({ map, protection: trust.protection, storeOnly: false }, event, ctx.cwd, state) ?? (await subagentReason(map, event, ctx, state)) ??
 			(await onboardingEditReason(event, ctx, state)) ?? (await onboardingAskFirstReason(event, ctx)) ??
 			coded("judged-scope", await sessionRail.judged.scopeReason(event, scope, ctx));
 	}
 	pi.on("tool_call", async (runtimeEvent, ctx) => {
 		const event = policyEvent(runtimeEvent);
 		const state = stateFor(ctx);
-		// Opt-in: a call that touches no repository the rails run for passes untouched.
-		if (!await reachesRails(event, ctx, state)) return undefined;
+		// The shared decision store is protected even outside a governed repository.
+		let refusal = storeWriteReason(event, ctx, state);
+		if (!refusal && !await reachesRails(event, ctx, state)) return undefined;
 		state.calls++;
 		state.autonomyUses = [];
-		let refusal: Refusal | undefined;
-		if (loadError) refusal = refuse("rails-config", loadError);
-		else try { refusal = await callReason(event, scopeInputSchema.parse(runtimeEvent.input), ctx, state); }
-		catch (error) {
-			// An origin or config that cannot be resolved refuses the call.
-			refusal = error instanceof OriginError ? unresolvedRefusal(error.message)
-				: refuse(error instanceof RailError ? error.code : "policy-error", `Agent rails: policy could not be evaluated: ${String(error)}`);
-		}
+		refusal ??= await callReason(event, runtimeEvent.input, ctx, state).catch(toolPolicyError);
 		// An owner's autonomy approval covers one allowed action: a refused call leaves it for the retry.
 		if (!refusal) for (const key of state.autonomyUses) approvals.consume(ctx.sessionManager.getSessionId(), key);
 		state.autonomyUses = [];
-		await ledger.call(loadError ? undefined : map, event, ctx, state, refusal);
+		await ledger.call(map, event, ctx, state, refusal);
 		return refusal ? { block: true, reason: refusal.reason } : undefined;
 	});
 	pi.on("tool_result", async (runtimeEvent, ctx) => {

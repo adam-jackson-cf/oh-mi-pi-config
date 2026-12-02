@@ -188,9 +188,8 @@ PACKS = {
         "scripts/run.sh",
         "#!/usr/bin/env bash\necho run\n",
         PRAGMA_WORDS["shell"],
-        lambda floor: {"proofs.toml": f"[coverage]\nfloor = {floor}\n"},
+        lambda _floor: {},
         {
-            "proofs.toml": "[coverage]\nfloor = 97\n",
             "scripts/coverage.sh": f"#!/usr/bin/env bash\n{KCOV} --exclude-path=lib/legacy "
             "out scripts/run.sh\n",
         },
@@ -198,6 +197,11 @@ PACKS = {
     ),
 }
 COVERAGE_REPO_CONFIG: dict[str, Any] = {"checkers": {"check": {"exclude": []}}}
+CONFIG_FLOOR_HOME = ".agentrails/config.json"
+
+
+def with_floor(floor: float) -> dict[str, Any]:
+    return {**COVERAGE_REPO_CONFIG, "tests": {"coverage": {"floor": floor}}}
 
 
 def excepted(rule: str, path: str, check: str) -> dict[str, Any]:
@@ -277,7 +281,8 @@ class CoverageRatchetTests(unittest.TestCase):
     def test_a_lowered_or_removed_floor_is_reported_and_a_raised_one_is_not(
         self,
     ) -> None:
-        for name, pack in PACKS.items():
+        for name in ("python", "typescript", "go"):
+            pack = PACKS[name]
             with self.subTest(pack=name):
                 (home,) = pack.floor("97")
                 lowered = self.ratchet(pack, pack.floor("97"), pack.floor("96"))
@@ -301,7 +306,7 @@ class CoverageRatchetTests(unittest.TestCase):
     def test_an_added_exclusion_setting_is_reported_unless_excepted(self) -> None:
         for name, pack in PACKS.items():
             with self.subTest(pack=name):
-                homes = [path for path in pack.exclusion if path != "proofs.toml"]
+                homes = list(pack.exclusion)
                 found = self.ratchet(pack, pack.floor("97"), pack.exclusion)
                 assert rules(found) == [(RATCHET, home) for home in homes]
                 assert {finding.check for finding in found} == {"exclusion"}
@@ -389,75 +394,90 @@ class CoverageFloorTests(unittest.TestCase):
         for name, pack in PACKS.items():
             with self.subTest(pack=name):
                 argv = self.reported(name)
-                assert (
-                    self.floor(pack, pack.floor("95"), reports=reports, argv=argv) == []
-                )
-                (home,) = pack.floor("90")
-                below = self.floor(pack, pack.floor("90"), reports=reports, argv=argv)
+                if name == "shell":
+                    assert self.floor(pack, {}, with_floor(95), reports, argv) == []
+                    home = CONFIG_FLOOR_HOME
+                    settings = with_floor(90)
+                    files = {}
+                else:
+                    assert (
+                        self.floor(pack, pack.floor("95"), reports=reports, argv=argv)
+                        == []
+                    )
+                    files = pack.floor("90")
+                    (home,) = files
+                    settings = COVERAGE_REPO_CONFIG
+                below = self.floor(pack, files, settings, reports, argv)
                 assert rules(below) == [(FLOOR, home)]
                 assert below[0].check == "minimum"
                 owner = excepted(FLOOR, home, "minimum")
-                assert self.floor(pack, pack.floor("90"), owner, reports, argv) == []
+                assert (
+                    self.floor(pack, files, {**settings, **owner}, reports, argv) == []
+                )
                 other = excepted(RATCHET, home, "floor")
                 assert rules(
-                    self.floor(pack, pack.floor("90"), other, reports, argv)
+                    self.floor(pack, files, {**settings, **other}, reports, argv)
                 ) == [(FLOOR, home)]
 
-    def test_a_floor_in_two_homes_is_reported(self) -> None:
-        for name, pack in PACKS.items():
-            with self.subTest(pack=name):
-                if name == "shell":
-                    continue
-                files = {**pack.floor("95"), "proofs.toml": "[coverage]\nfloor = 95\n"}
-                found = self.floor(pack, files)
-                assert FLOOR in {finding.rule_id for finding in found}
-                assert "proofs.toml" in {finding.path for finding in found}
+    def test_two_native_floor_settings_are_reported(self) -> None:
+        pack = PACKS["python"]
+        files = {**pack.floor("95"), ".coveragerc": "[report]\nfail_under = 95\n"}
+        found = self.floor(pack, files)
+        assert set(rules(found)) == {(FLOOR, "pyproject.toml"), (FLOOR, ".coveragerc")}
 
-    def test_a_proofs_floor_where_the_tool_has_a_setting_is_reported(self) -> None:
-        for name in ("python", "typescript"):
-            with self.subTest(pack=name):
-                found = self.floor(
-                    PACKS[name], {"proofs.toml": "[coverage]\nfloor = 95\n"}
-                )
-                assert any("never read it" in finding.message for finding in found)
+    def test_native_floor_takes_precedence_and_retired_manifest_is_ignored(
+        self,
+    ) -> None:
+        pack = PACKS["go"]
+        assert self.floor(pack, pack.floor("95"), with_floor(20)) == []
+        found = self.floor(pack, {"proofs.toml": "[coverage]\nfloor = 95\n"})
+        assert rules(found) == [(FLOOR, ".testcoverage.yml")]
+        assert "no go coverage floor is set" in found[0].message
 
     def test_a_floor_that_is_not_a_number_literal_is_reported(self) -> None:
         found = self.floor(PACKS["typescript"], PACKS["typescript"].floor("FLOOR"))
         assert rules(found) == [(FLOOR, "vitest.config.ts")]
         assert "not statically readable" in found[0].message
 
-    def test_a_proofs_floor_is_measured_against_the_report(self) -> None:
+    def test_an_owner_config_floor_is_measured_against_the_report(self) -> None:
         go, shell = PACKS["go"], PACKS["shell"]
-        proofs = {"proofs.toml": "[coverage]\nfloor = 95\n"}
+        settings = with_floor(95)
         at_floor = self.floor(
             go,
-            proofs,
+            {},
+            settings,
             reports={"coverage.out": go_profile(19)},
             argv=self.reported("go"),
         )
         assert at_floor == []
         below = self.floor(
             go,
-            proofs,
+            {},
+            settings,
             reports={"coverage.out": go_profile(18)},
             argv=self.reported("go"),
         )
         assert rules(below) == [(FLOOR, "coverage.out")]
         cobertura = {"cobertura.xml": '<coverage line-rate="0.95"/>'}
         assert (
-            self.floor(shell, proofs, reports=cobertura, argv=self.reported("shell"))
+            self.floor(
+                shell, {}, settings, reports=cobertura, argv=self.reported("shell")
+            )
             == []
         )
         bashcov = {".last_run.json": '{"result": {"line": 94.9}}'}
         found = self.floor(
-            shell, proofs, reports=bashcov, argv=["--report", ".last_run.json"]
+            shell, {}, settings, reports=bashcov, argv=["--report", ".last_run.json"]
         )
         assert rules(found) == [(FLOOR, ".last_run.json")]
         for name, pack in (("go", go), ("shell", shell)):
             with self.subTest(pack=name):
-                missing = self.floor(pack, proofs, argv=self.reported(name))
+                missing = self.floor(pack, {}, settings, argv=self.reported(name))
                 assert [finding.rule_id for finding in missing] == [FLOOR]
                 assert "cannot be read" in missing[0].message
+                no_report = self.floor(pack, {}, settings)
+                assert rules(no_report) == [(FLOOR, CONFIG_FLOOR_HOME)]
+                assert "no coverage report" in no_report[0].message
 
     def test_a_pack_whose_coverage_checker_the_repo_tracks_is_left_to_it(self) -> None:
         for name, pack in PACKS.items():

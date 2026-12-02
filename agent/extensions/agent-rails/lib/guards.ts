@@ -1,4 +1,5 @@
-import { stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z, type ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { parseOrigin } from "./git-paths.ts";
@@ -64,6 +65,18 @@ function commitHookReason(action: GitAction): Refusal | undefined {
 	}
 	if (!action.cwd) return refuse("cwd-unresolved", `${CWD_UNRESOLVED} git commit.`);
 	return undefined;
+}
+
+export async function requiredHookReason(pi: ExecApi, root: string): Promise<Refusal | undefined> {
+	const result = await pi.exec("git", ["rev-parse", "--git-path", "hooks/pre-commit"], { cwd: root, timeout: SUBPROCESS_TIMEOUT_MS });
+	const path = result.stdout.trim();
+	const fix = "Run the repository's hook setup command or set core.hooksPath to its installed hooks directory.";
+	if (result.code !== 0 || result.killed || !path) {
+		return refuse("hook-bypass", `Agent rails: cannot resolve the pre-commit hook path in ${root}. ${fix}`);
+	}
+	const hook = resolve(root, path);
+	const executable = await access(hook, constants.X_OK).then(async () => (await stat(hook)).isFile()).catch(() => false);
+	return executable ? undefined : refuse("hook-bypass", `Agent rails: the pre-commit hook at ${hook} is missing or non-executable. ${fix}`);
 }
 
 function hookBypassReason(action: GitAction): Refusal | undefined {

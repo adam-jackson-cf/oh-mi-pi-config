@@ -11,12 +11,11 @@ Record, from files alone, which approach rules the repository states, contradict
    the searches run. Read files and search only; run no test, install or build command in this step.
 2. Read every rule in the runbook templates under `assets/templates/installed/references/` and the index template's
    `Every task` section. Mark each rule `enforced`, `stated`, `contradicted` or `missing` as [placement](placement.md) defines,
-   checking every file `## Homes` lists as stating testing rules. A rule a `proofs.toml` claim or an enforced check (an installed
+   checking every file `## Homes` lists as stating testing rules. A rule an enforced check (an installed
    hook, a CI job whose status branch protection requires, or a host setting, that runs it and fails on breaking it; a lint
-   config counts only through one of these) holds is `enforced`. A claim or check holds a rule only when its check
-   tests every prohibition or requirement in that rule's bullet (cite the check's `path:line`); a tier-selector claim holds
-   no design rule. A rule an enforced check contradicts is a mechanism gap (cite the check). Cite the repository `path:line`
-   for each enforced, stated or contradicted rule.
+   config counts only through one of these) holds is `enforced`. The check must test every requirement in the bullet.
+   A selector alone enforces selection. Record contradictions with enforced checks as mechanism gaps.
+   Cite the repository `path:line` for each enforced, stated or contradicted rule.
 3. Write the rule map under `## Rule map`: one row per rule group with its enforced, stated, contradicted and missing rule counts,
    the practice verdict of each suite-signals area judged against it, and one line of evidence.
 4. Record under `## Conflicts` each contradicted rule, except one [placement](placement.md) records as a mechanism gap:
@@ -29,8 +28,8 @@ Record, from files alone, which approach rules the repository states, contradict
 6. Record under `## Migration candidates` the ranked patterns, counts and exemplars from suite-signals.
    Keep at most one exemplar per pattern and at most three in total, taking the highest-ranked patterns.
 7. Record under `## Tier facts` each repository tier mechanism, the selection it gives, the tier and tag it maps to,
-   whether that tier has a complete command, each tier's budget and its source, each existing deferral and any record of
-   deferral approvals as [tiers](tiers.md) defines them, every scheduled workflow, every test file no tier selects, and
+   whether that tier has a complete command, the local T1 and CI budgets and their sources, each existing deferral and any record of
+   deferral approvals as [tiers](tiers.md) defines them, every later workflow, every test file no tier selects, and
    each mechanism gap, including each contradiction placement records as one (its approach rule and the gate it would change).
 
 ## Done when
