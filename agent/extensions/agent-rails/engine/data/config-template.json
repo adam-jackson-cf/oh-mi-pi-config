@@ -6,6 +6,7 @@
     "requiredContext": "nuc-ci"
   },
   "gates": { "localReview": true },
+  "landing": { "mode": "local" },
   "checkers": {},
   "structure": {
     "owners": {

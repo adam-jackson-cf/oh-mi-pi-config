@@ -1,15 +1,15 @@
 // Session rails: end-of-turn obligations (governed repositories), opt-in device rollout, review on
 // restart and handoffs between sessions. index.ts wires them into the Git rails and the agentrails tool.
 import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { gitActions, matches, policyEvent, RailError, repoRoot, SUBPROCESS_TIMEOUT_MS, type GitAction, type ToolEvent } from "./rails-runtime.ts";
+import { gitActions, policyEvent, RailError, repoRoot, SUBPROCESS_TIMEOUT_MS, type GitAction, type ToolEvent } from "./rails-runtime.ts";
 import { mainCheckout, OriginError, repoSlug, unresolvedText } from "./git-paths.ts";
 import { ObligationBook, ranCommand, shellJoin, type Obligation, type ObligationSource, type ObligationStatus, type Step } from "./obligations.ts";
 import { consumeHandoff, readHandoff, stagedHandoffReason, writeHandoff } from "./handoff.ts";
 import { defaultReviewsPath, extensionDiff, extensionRevision, storedRevision, storeRevision } from "./restart-review.ts";
-import { prMerge } from "./guards.ts";
 import { prChecks, type PrChecks, type PrStatus, type ReviewTransport } from "./pr-checks.ts";
 import { verdictText, type Approvals, type JudgeRegistry, type Verdict } from "./judge.ts";
 import { judgedRails, type Failure, type ImpactInput, type JudgedRails } from "./judged-rails.ts";
+import { branchKey, prLanding, verifiedSubmit, type LandSubmitted, type PrBranch, type PrHandoff } from "./pr-landing.ts";
 
 type SessionApi = Pick<ExtensionAPI, "on" | "exec" | "registerTool">;
 type Run = { code: number; killed: boolean; stdout: string; stderr: string };
@@ -44,7 +44,10 @@ export type SessionDeps = {
 type Review = { slug: string; root: string; common: string; from: string; to: string; checks: Promise<string>; diff: Promise<string | undefined>; impact: Promise<Verdict | Failure> };
 type Handoff = { root: string; content: string; injected: boolean };
 // reviewError: the origin remote could not be read at session start, so the extension review is unknown and Git writes refuse.
-type Session = { book: ObligationBook; review?: Review | undefined; reviewError?: string | undefined; handoff?: Handoff | undefined; started: boolean; discovered: Set<string>; stopCheck?: Promise<StopResult> | undefined };
+type Session = {
+	book: ObligationBook; review?: Review | undefined; reviewError?: string | undefined; handoff?: Handoff | undefined;
+	started: boolean; discovered: Set<string>; handedOff: Map<string, PrHandoff>; stopCheck?: Promise<StopResult> | undefined;
+};
 type StopResult = { decision: "block"; reason: string } | undefined;
 // Bounded under omp's 30 s extension handler budget; a slower check is left for the agent to run.
 const REVIEW_CHECK_MS = 25_000;
@@ -74,7 +77,6 @@ function toolCalls(message: BranchMessage): [string, ReplayCall][] {
 }
 const asksRollout = (message: BranchMessage): boolean =>
 	message.role === "user" && messageTexts(message).some(text => text.split("\n").some(line => ROLLOUT_DIRECTIVE.test(line.trim())));
-const filesSchema = z.object({ files: z.array(z.object({ path: z.string() })) });
 const agentMessage = (content: string) => ({ message: { customType: "agent-rails", content, display: false, attribution: "agent" as const } });
 const sentenceOf = (text: string) => /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 const tail = (text: string) => text.length > OUTPUT_TAIL ? `…${text.slice(-OUTPUT_TAIL)}` : text;
@@ -96,6 +98,7 @@ export type SessionRails = {
 	optInRollout(ctx: ExtensionContext): Promise<string>;
 	acknowledge(ctx: ExtensionContext): Promise<string>;
 	addSource(source: ObligationSource): void;
+	landSubmitted: LandSubmitted;
 	judged: JudgedRails;
 	pr: PrChecks;
 };
@@ -104,7 +107,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	const sessions = new Map<string, Session>();
 	const sessionFor = (ctx: ExtensionContext): Session => {
 		const id = ctx.sessionManager.getSessionId();
-		const found = sessions.get(id) ?? { book: new ObligationBook(), started: false, discovered: new Set<string>() };
+		const found = sessions.get(id) ?? { book: new ObligationBook(), started: false, discovered: new Set<string>(), handedOff: new Map<string, PrHandoff>() };
 		sessions.set(id, found);
 		return found;
 	};
@@ -120,6 +123,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	});
 	// The repository's config when the engine accepted it; any other state, or a failure to resolve it, has none to read.
 	const configOf = (root: string) => deps.configOf(root).catch(() => undefined);
+	const landing = prLanding(pi, { repository, currentBranch, configOf, read: pr.read });
 
 	async function reviewChecks(root: string): Promise<string> {
 		if (!await configOf(root)) return "no valid .agentrails/config.json; review the config against the change by hand.";
@@ -221,11 +225,24 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		return (await pi.exec("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, timeout: SUBPROCESS_TIMEOUT_MS })).stdout.trim();
 	}
 
-	function trackBranch(ctx: ExtensionContext, session: Session, at: { cwd: string; root: string; branch: string }): void {
+	async function remotePrStatus(at: PrBranch, session: Session): Promise<PrStatus> {
+		if (session.handedOff.has(branchKey(at))) return { status: "met" };
+		const view = await pr.read(at.cwd, at.branch).catch(() => undefined);
+		if (view && "head" in view && view.state !== "OPEN") return { status: "met" };
+		return { status: "unmet", reason: `hand off the PR for ${at.branch} to the NUC with \`pr-lander submit\` or \`/land\` from its checkout once ready` };
+	}
+
+	function trackBranch(ctx: ExtensionContext, session: Session, at: PrBranch): void {
 		const { cwd, root, branch } = at;
-		session.discovered.add(`${root}:${branch}`);
+		const key = branchKey(at);
+		session.discovered.add(key);
 		const merged = `the PR for ${branch} is open; finish babysitting, then ship the qualified head (skill://git-tool/references/merge-and-recover.md)`;
 		const obligation: Obligation = { id: `pr:${branch}`, root, text: merged, status: async () => {
+			if (await landing.remote(root)) {
+				const result = await remotePrStatus(at, session);
+				if (result.reason) obligation.text = result.reason;
+				return result.status;
+			}
 			const result = await pr.babysitStatus(cwd, branch).catch((error: Error): PrStatus => ({ status: "unmet", reason: error.message }));
 			obligation.text = result.reason === undefined ? merged
 				: `the PR for ${branch} is open and not mergeable yet: ${sentenceOf(result.reason.replace(/^Agent rails: /, ""))}`;
@@ -240,11 +257,16 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 				return result.status;
 			},
 		};
-		session.book.add(review);
-		const target = { cwd, root, branch };
-		session.book.add(judged.evidenceObligation(ctx, target));
-		session.book.add(judged.duplicationObligation(ctx, target));
-		session.book.add(judged.structureObligation(ctx, target));
+		for (const check of [
+			review, judged.evidenceObligation(ctx, at), judged.duplicationObligation(ctx, at), judged.structureObligation(ctx, at),
+		]) {
+			const status = check.status;
+			check.status = async () => {
+				if (!await landing.remote(root)) return status();
+				return session.handedOff.has(key) ? "met" : "waiting";
+			};
+			session.book.add(check);
+		}
 	}
 
 	// The main checkout of the repository holding cwd. PR and afterMerge obligations belong to the
@@ -259,13 +281,16 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		});
 	}
 
-	async function trackPr(action: GitAction, ctx: ExtensionContext, session: Session): Promise<void> {
+	async function trackPr(action: GitAction, ctx: ExtensionContext, session: Session, live: boolean): Promise<void> {
 		if (!action.cwd) return;
 		const repo = await repository(action.cwd);
 		if (!repo) return;
 		const flag = action.args.findIndex(arg => arg === "--head" || arg === "-H");
 		const branch = flag >= 0 ? action.args[flag + 1] : await currentBranch(action.cwd);
-		if (branch) trackBranch(ctx, session, { cwd: repo, root: repo, branch });
+		if (!branch) return;
+		const target = { cwd: repo, root: repo, branch };
+		if (live) session.handedOff.delete(branchKey(target));
+		trackBranch(ctx, session, target);
 	}
 
 	// A PR this session did not open (earlier session, gh api, another tool): the current branch's open PR, once pushed.
@@ -274,29 +299,41 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		const repo = await repository(ctx.cwd);
 		if (!repo || !await governed(ctx, repo)) return;
 		const branch = await currentBranch(ctx.cwd);
-		if (!branch || session.discovered.has(`${repo}:${branch}`)) return;
+		const target = { cwd: repo, root: repo, branch };
+		if (!branch || session.discovered.has(branchKey(target))) return;
 		const pushed = await pi.exec("git", ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`], { cwd: ctx.cwd, timeout: SUBPROCESS_TIMEOUT_MS });
 		if (pushed.code !== 0 || !await pr.isOpen(ctx.cwd, branch)) return;
-		trackBranch(ctx, session, { cwd: repo, root: repo, branch });
+		trackBranch(ctx, session, target);
+	}
+
+	const landSubmitted: LandSubmitted = async (ctx, cwd, args) => {
+		if (deps.loadError() || ctx.agent.kind !== "main") return;
+		const handoff = await landing.handoff(cwd, args);
+		if (!handoff) return;
+		const session = sessionFor(ctx);
+		session.handedOff.set(branchKey(handoff.target), handoff);
+		trackBranch(ctx, session, handoff.target);
+	};
+
+	async function afterPush(action: GitAction, ctx: ExtensionContext, session: Session): Promise<void> {
+		if (!action.cwd || !session.handedOff.size) return;
+		const root = await repository(action.cwd);
+		for (const [key, handoff] of session.handedOff) {
+			if (handoff.target.root !== root || !await landing.pushedNewHead(handoff)) continue;
+			if (session.handedOff.get(key) !== handoff) continue;
+			session.handedOff.delete(key);
+			trackBranch(ctx, session, handoff.target);
+		}
 	}
 
 	async function afterMergeStep(root: string | undefined) {
 		return root ? (await configOf(root))?.afterMerge : undefined;
 	}
 
-	// A merge needs the step unless the config names paths and the PR's files (when gh lists them) match none.
-	async function mergeMatches(action: GitAction, cwd: string, paths: string[] | undefined): Promise<boolean> {
-		if (!paths) return true;
-		const selector = prMerge(action.args).selectors[0];
-		const view = await pi.exec("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "files"], { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
-		if (view.code !== 0) return true;
-		return filesSchema.parse(JSON.parse(view.stdout)).files.some(item => matches(item.path, paths));
-	}
-
 	async function requireAfterMerge(action: GitAction, session: Session): Promise<void> {
 		const repo = action.cwd ? await repository(action.cwd) : undefined;
 		const step = await afterMergeStep(repo);
-		if (!repo || !step || !action.cwd || !await mergeMatches(action, action.cwd, step.paths)) return;
+		if (!repo || !step || !action.cwd || !await pr.mergeMatches(action.args, action.cwd, step.paths)) return;
 		const command = shellJoin(step.argv);
 		session.book.add({ id: `afterMerge:${repo}`, root: repo, text: `the config's afterMerge step has not exited 0 since the merge; run \`${command}\` in a checkout of ${repo}`,
 			status: async () => "unmet" });
@@ -312,14 +349,26 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		if (checkout && repo && step && ranCommand(command, { argv: step.argv, root: checkout }, cwd)) session.book.satisfy(`afterMerge:${repo}`);
 	}
 
-	async function bashResult(event: ToolEvent, ctx: ExtensionContext, session: Session): Promise<void> {
-		if (event.isError || event.input.command === undefined) return;
-		const cwd = event.input.cwd ?? ctx.cwd;
-		await satisfied(event, cwd, session);
-		for (const action of await gitActions(event.input.command, cwd).catch(() => [])) {
-			if (/^gh pr create\b/.test(action.command)) await trackPr(action, ctx, session);
+	async function gitResults(command: string, cwd: string, ctx: ExtensionContext, session: Session, { live, succeeded }: { live: boolean; succeeded: boolean }): Promise<void> {
+		for (const action of await gitActions(command, cwd).catch(() => [])) {
+			// A push in a compound command can publish a head before a later command fails.
+			if (live && /^git push\b/.test(action.command)) await afterPush(action, ctx, session);
+			if (!succeeded) continue;
+			if (/^gh pr create\b/.test(action.command)) await trackPr(action, ctx, session, live);
 			if (/^gh pr merge\b/.test(action.command)) await requireAfterMerge(action, session);
 		}
+	}
+
+	async function bashResult(event: ToolEvent, ctx: ExtensionContext, session: Session, live = true): Promise<void> {
+		const command = event.input.command;
+		if (command === undefined || (event.isError && !session.handedOff.size)) return;
+		const cwd = event.input.cwd ?? ctx.cwd;
+		if (!event.isError) await satisfied(event, cwd, session);
+		await gitResults(command, cwd, ctx, session, { live, succeeded: !event.isError });
+		// Replay cannot establish what PR head an earlier submit queued.
+		if (!live || event.isError) return;
+		const submitted = await verifiedSubmit(command, cwd);
+		if (submitted) await landSubmitted(ctx, cwd, submitted);
 	}
 
 	async function addRollout(ctx: ExtensionContext, session: Session): Promise<string> {
@@ -335,7 +384,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	}
 
 	async function replayResult(call: ReplayCall, id: string, ctx: ExtensionContext, session: Session): Promise<void> {
-		if (call.name === "bash") await bashResult(policyEvent({ type: "tool_call", toolName: "bash", toolCallId: id, input: call.input }), ctx, session);
+		if (call.name === "bash") await bashResult(policyEvent({ type: "tool_call", toolName: "bash", toolCallId: id, input: call.input }), ctx, session, false);
 		if (call.name === "agentrails" && call.input.rollout) await addRollout(ctx, session);
 	}
 
@@ -368,6 +417,11 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 
 	async function checkTurnEnd(ctx: ExtensionContext, session: Session): Promise<StopResult> {
 		try {
+			for (const [key, handoff] of session.handedOff) {
+				if (await landing.remote(handoff.target.root) || session.handedOff.get(key) !== handoff) continue;
+				session.handedOff.delete(key);
+				trackBranch(ctx, session, handoff.target);
+			}
 			await discoverPr(ctx, session);
 			const extra = (await Promise.all(deps.sources.map(source => source(ctx.sessionManager.getSessionId())))).flat();
 			const reason = await session.book.turnEnd(extra, root => governed(ctx, root), text => ctx.ui.notify(text, "error"));
@@ -444,6 +498,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 			return done;
 		},
 		addSource(source) { deps.sources.push(source); },
+		landSubmitted,
 		judged, pr,
 	};
 	return rails;

@@ -88,9 +88,8 @@ function sameWord(actual: string, expected: string, dir: string, root: string): 
 }
 /** The command's words, or undefined when it is anything but simple commands joined by && (no ;, ||, |, &, comments or substitutions). */
 function andParts(command: string): string[][] | undefined {
-	const normalized = command.trim().replace(/\s+\d*>&\d+(?=\s|$)/g, "").replace(/\$\{HOME\}|\$HOME(?!\w)/g, homedir());
-	const tokens = normalized.match(TOKENS) ?? [];
-	if (tokens.join("").replace(/\s/g, "") !== normalized.replace(/\s/g, "")) return undefined;
+	const tokens = command.match(TOKENS) ?? [];
+	if (tokens.join("").replace(/\s/g, "") !== command.replace(/\s/g, "")) return undefined;
 	const parts: string[][] = [[]];
 	for (const token of tokens) {
 		if (token === "&&") parts.push([]);
@@ -99,6 +98,15 @@ function andParts(command: string): string[][] | undefined {
 	}
 	return parts.every(part => part.length) ? parts : undefined;
 }
+
+/** A single literal command whose exit status is visible in a successful bash tool result. */
+export function directCommandWords(command: string): string[] | undefined {
+	const parts = andParts(command.trim());
+	const words = parts?.[0];
+	if (parts?.length !== 1 || !words || words.some(word => /[<>]/.test(word))) return undefined;
+	return words.map(unquoteWord);
+}
+
 function withoutRedirections(words: string[]): string[] {
 	const kept: string[] = [];
 	for (let index = 0; index < words.length; index++) {
@@ -114,7 +122,8 @@ function withoutRedirections(words: string[]): string[] {
  * output redirections, after any `cd` parts. Words with a path compare as resolved paths.
  */
 export function ranCommand(command: string, step: Step, cwd: string): boolean {
-	const parts = andParts(command);
+	const normalized = command.trim().replace(/\s+\d*>&\d+(?=\s|$)/g, "").replace(/\$\{HOME\}|\$HOME(?!\w)/g, homedir());
+	const parts = andParts(normalized);
 	if (!parts) return false;
 	let dir = cwd;
 	for (const part of parts) {

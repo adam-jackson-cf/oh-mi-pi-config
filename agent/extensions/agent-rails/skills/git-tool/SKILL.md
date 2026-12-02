@@ -27,6 +27,8 @@ Follow [branch and integrate](references/branch-and-integrate.md).
 ## Babysit, trigger CI once, then ship
 
 Use [land a PR](references/land-pr.md) for the bounded local or headless landing loop.
+With `landing.mode: "remote"`, submit the ready PR to the NUC with `pr-lander submit` or `/land`.
+With `landing.mode: "local"` (the default), complete the steps below in the current session.
 
 1. Babysit the open PR until GitHub reviews, local GPT-6.1 Sol review and enforced Jev judgments are clean.
    Fix findings and recheck the new head after each push.

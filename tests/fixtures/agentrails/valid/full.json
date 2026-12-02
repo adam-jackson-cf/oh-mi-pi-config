@@ -341,6 +341,9 @@
       "approvedAt": "2026-11-24T09:00:00Z"
     }
   ],
+  "landing": {
+    "mode": "remote"
+  },
   "afterMerge": {
     "argv": [
       "bash",

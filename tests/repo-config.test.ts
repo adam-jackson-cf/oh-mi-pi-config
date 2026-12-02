@@ -6,7 +6,7 @@ import { describe, test } from "bun:test";
 import { engineEnvironment, engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
 import { RailError } from "../agent/extensions/agent-rails/lib/rails-ledger.ts";
 import { commonDir, configRoot, mainCheckout, originSlug, OutsideRepository, parseOrigin, type ExecApi } from "../agent/extensions/agent-rails/lib/git-paths.ts";
-import { CONFIG_DIR, CONFIG_EXCLUDE, configPathFor, resolveConfig } from "../agent/extensions/agent-rails/lib/repo-config.ts";
+import { CONFIG_DIR, CONFIG_EXCLUDE, configPathFor, effectiveLandingMode, resolveConfig } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 
 type Reply = { code: number; stdout?: string; stderr?: string; killed?: boolean };
 type Call = { command: string; args: string[] };
@@ -30,6 +30,27 @@ const ORIGIN = "git remote get-url origin";
 const root = resolve(import.meta.dir, "..");
 const ENGINE = join(root, "agent/extensions/agent-rails/engine");
 const outside = { code: 128, stderr: "fatal: not a git repository (or any of the parent directories): .git\n" };
+
+test("landing defaults to local and a pr-lander worker always lands locally", () => {
+	const previous = process.env["PR_LANDER_WORKER"];
+	const remote = { landing: { mode: "remote" } } as const;
+	try {
+		delete process.env["PR_LANDER_WORKER"];
+		assert.equal(effectiveLandingMode(), "local");
+		assert.equal(effectiveLandingMode({}), "local");
+		assert.equal(effectiveLandingMode({ landing: { mode: "local" } }), "local");
+		assert.equal(effectiveLandingMode(remote), "remote");
+		for (const worker of ["1", "true"]) {
+			process.env["PR_LANDER_WORKER"] = worker;
+			assert.equal(effectiveLandingMode(remote), "local");
+		}
+		process.env["PR_LANDER_WORKER"] = "false";
+		assert.equal(effectiveLandingMode(remote), "remote");
+	} finally {
+		if (previous === undefined) delete process.env["PR_LANDER_WORKER"];
+		else process.env["PR_LANDER_WORKER"] = previous;
+	}
+});
 
 describe("git paths", () => {
 	test("commonDir and mainCheckout resolve a checkout's .git to its parent", async () => {

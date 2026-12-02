@@ -3,6 +3,13 @@
 Use [merge and recover](merge-and-recover.md) for the configured merge method, review and CI
 requirements. Read [authority and safety](authority-and-safety.md) before Git writes.
 Apply the repository's agent-rails policy and any landing limits supplied with the job.
+
+The owner sets `landing.mode` in `/agentrails merging`. In `"local"` mode (the default), the
+foreground session lands the PR. In `"remote"` mode, prepare the PR and submit it with
+`pr-lander submit` or `/land` from its checkout. A successful submission satisfies the
+foreground landing obligations. If you push a new head afterward, submit it again with
+`pr-lander submit --force` when replacing an existing job. The worker always lands locally.
+
 For a local landing without a supplied `max_rounds`, use three rounds.
 
 1. If agent-rails asks you to review a revision, review it and call

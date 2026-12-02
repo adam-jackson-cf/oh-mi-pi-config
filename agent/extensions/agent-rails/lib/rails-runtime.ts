@@ -494,10 +494,22 @@ async function goSource(names: string[], cwd: string | undefined): Promise<strin
 
 const CI_GATE_CLI = "ci-gate";
 const PR_LANDER_CLI = "pr-lander";
+function isPrLanderWorker(): boolean {
+	const worker = process.env["PR_LANDER_WORKER"];
+	return worker === "1" || worker === "true";
+}
+
 const NUC_CLIENT_VERBS = new Map<string, string[]>([
 	[CI_GATE_CLI, ["submit", "wait", "status", "logs", "cancel", "health", "jobs"]],
 	[PR_LANDER_CLI, ["health", "submit", "wait", "status", "logs", "cancel", "jobs", "inbox"]],
 ]);
+
+function verifyNucClientVerb(name: string, verb: string): void {
+	if (!NUC_CLIENT_VERBS.get(name)?.includes(verb)) throw unseen(name);
+	if (name === PR_LANDER_CLI && verb === "submit" && isPrLanderWorker()) {
+		throw new RailError("git-unseen", "This pr-lander worker lands in its own session. Use /land --local.");
+	}
+}
 
 function installedNucClient(name: string): string {
 	return realpathSync(join(homedir(), ".local/bin", name));
@@ -884,7 +896,7 @@ class ShellScan {
 	}
 
 	nucClientCommand(word: string, name: string): void {
-		if (!NUC_CLIENT_VERBS.get(name)?.includes(this.words[0] ?? "")) throw unseen(name);
+		verifyNucClientVerb(name, this.words[0] ?? "");
 		const bare = word === name;
 		if (bare) (this.scan.bareClients ??= new Set()).add(name);
 		try {
@@ -1267,7 +1279,7 @@ async function activateRailTools(pi: RailToolsApi): Promise<void> {
 	const missing = RAIL_TOOLS.filter(name => !active.includes(name));
 	if (missing.length) await pi.setActiveTools([...active, ...missing]);
 }
-export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools, CI_GATE_CLI, PR_LANDER_CLI, installedNucClient };
+export { codeRunsGit, mentionsGit, shellCommands, commitScopeArgument, INDEX_WRITES, activateRailTools, CI_GATE_CLI, PR_LANDER_CLI, installedNucClient, isPrLanderWorker };
 export { loadMapping, recordRead, SUBPROCESS_TIMEOUT_MS, mappingSchema, detailsSchema, policyEvent, absolute, canonicalPath, worktreeTarget, absentFile, repoRoot, pathArguments, paths, subagentPathReason, matches, gitActions, commitBypass, note };
 export { fileErrorSchema };
 export type { Mapping, GitAction, State, ToolEvent, RailToolsApi };

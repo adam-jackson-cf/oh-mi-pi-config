@@ -1,9 +1,12 @@
 import { accessSync, constants, statSync } from "node:fs";
+import { basename } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { installedNucClient, PR_LANDER_CLI } from "./rails-runtime.ts";
+import { directCommandWords } from "./obligations.ts";
+import { gitActions, installedNucClient, isPrLanderWorker, PR_LANDER_CLI } from "./rails-runtime.ts";
 
 type LandApi = Pick<ExtensionAPI, "exec" | "on" | "registerCommand" | "sendUserMessage">;
 type Command = { verb: string; args: string[]; target: string[] };
+export type LandSubmitted = (ctx: ExtensionContext, cwd: string, target: string[]) => Promise<void>;
 type Options = ReadonlyMap<string, RegExp | null>;
 
 const REPO = /^[a-z\d][a-z\d-]*\/(?!\.{1,2}$)[\w.-]+$/i;
@@ -12,7 +15,7 @@ const DURATION = /^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|[smhd]))+$|^\d+(?:\.\d+)?$/;
 const COST = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const SUBMIT_OPTIONS: Options = new Map<string, RegExp | null>([
 	["--approve-merge", null], ["--force", null], ["--max-rounds", POSITIVE_INT],
-	["--max-time", DURATION], ["--max-cost", COST], ["--model", /^\S+$/], ["--note", /\S/],
+	["--max-time", DURATION], ["--max-cost", COST], ["--model", /^\S+$/], ["--note", /\S/], ["--caller-session", /\S/],
 ]);
 const OPTIONS: ReadonlyMap<string, Options> = new Map([
 	["submit", SUBMIT_OPTIONS],
@@ -49,12 +52,17 @@ function validateTarget(verb: string, target: string[]): void {
 	throw new Error("Expected [OWNER/REPO] [PR] with a positive PR number.");
 }
 
-function parseOptions(verb: string, options: string[]): string[] {
-	const allowed = OPTIONS.get(verb);
-	const tokens = options.values();
+function commandOf(verb: string, argv: string[]): Command {
+	const tokens = argv.values();
+	const target: string[] = [];
 	const args: string[] = [];
+	const allowed = OPTIONS.get(verb);
 	const seen = new Set<string>();
 	for (const token of tokens) {
+		if (!token.startsWith("-")) {
+			target.push(token);
+			continue;
+		}
 		const equal = token.indexOf("=");
 		const flag = equal < 0 ? token : token.slice(0, equal);
 		const pattern = allowed?.get(flag);
@@ -68,7 +76,8 @@ function parseOptions(verb: string, options: string[]): string[] {
 			args.push(...optionValue(flag, value, equal >= 0, pattern));
 		}
 	}
-	return args;
+	validateTarget(verb, target);
+	return { verb, args, target };
 }
 
 function optionValue(flag: string, value: string | undefined, attached: boolean, pattern: RegExp): string[] {
@@ -80,10 +89,18 @@ function parse(input: string): Command {
 	const tokens = words(input);
 	const first = tokens[0] ?? "";
 	const verb = first === "--local" || SUBCOMMANDS.has(first) ? tokens.shift() ?? "" : "submit";
-	const start = tokens.findIndex(token => token.startsWith("-"));
-	const target = start < 0 ? tokens : tokens.slice(0, start);
-	validateTarget(verb, target);
-	return { verb, args: start < 0 ? [] : parseOptions(verb, tokens.slice(start)), target };
+	return commandOf(verb, tokens);
+}
+
+export async function verifiedSubmit(command: string, cwd: string): Promise<string[] | undefined> {
+	const [bin, verb, ...args] = directCommandWords(command) ?? [];
+	if (!bin || basename(bin) !== PR_LANDER_CLI || verb !== "submit") return undefined;
+	try {
+		await gitActions(command, cwd);
+		return commandOf(verb, args).target;
+	} catch {
+		return undefined;
+	}
 }
 
 function installedLander(): string | undefined {
@@ -140,7 +157,11 @@ function reportCommand(ctx: ExtensionContext, verb: string, target: string[], re
 
 type InboxState = { lastPoll: number; pending: string[] };
 
-export function registerLand(pi: LandApi): void {
+export function registerLand(pi: LandApi, submitted?: LandSubmitted): void {
+	async function recordSubmit(ctx: ExtensionContext, verb: string, target: string[], result: Awaited<ReturnType<LandApi["exec"]>>): Promise<void> {
+		if (verb === "submit" && result.code === 0 && !result.killed) await submitted?.(ctx, ctx.cwd, target);
+	}
+
 	pi.registerCommand("land", {
 		description: "Hand a PR to pr-lander, land locally, or check landing jobs",
 		async handler(input, ctx) {
@@ -152,6 +173,10 @@ export function registerLand(pi: LandApi): void {
 						", then follow the bounded landing loop and agent-rails policy.");
 					return;
 				}
+				if (verb === "submit" && isPrLanderWorker()) {
+					ctx.ui.notify("This pr-lander worker lands in its own session. Use /land --local.", "warning");
+					return;
+				}
 				const bin = installedLander();
 				if (!bin) {
 					ctx.ui.notify(MISSING_CLIENT, "warning");
@@ -159,6 +184,7 @@ export function registerLand(pi: LandApi): void {
 				}
 				const result = await pi.exec(bin, [verb, ...target, ...args], { cwd: ctx.cwd, timeout: COMMAND_TIMEOUT_MS });
 				reportCommand(ctx, verb, target, result);
+				await recordSubmit(ctx, verb, target, result);
 			} catch (error) {
 				ctx.ui.notify("/land: " + (error instanceof Error ? error.message : String(error)), "error");
 			}

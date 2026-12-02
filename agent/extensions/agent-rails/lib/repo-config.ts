@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { SUBPROCESS_TIMEOUT_MS, absentFile } from "./rails-runtime.ts";
+import { SUBPROCESS_TIMEOUT_MS, absentFile, isPrLanderWorker } from "./rails-runtime.ts";
 import { mainCheckout, originSlug, OutsideRepository, type ExecApi } from "./git-paths.ts";
 import { engineRun } from "./engine-run.ts";
 
@@ -44,6 +44,8 @@ export type Gates = {
 /** An override for one "<judgment>/<question>"; a question with no override follows its global mode. */
 export type JudgmentOverride = { enabled: false } | { enabled: true; mode: "enforced" | "shadow" };
 export type MergePolicy = { base: string; headPrefix: string; method: "rebase" | "merge" };
+export const LANDING_MODES = ["local", "remote"] as const;
+export type LandingMode = typeof LANDING_MODES[number];
 export type AfterMerge = { argv: Argv; paths?: string[] };
 export type Commands = { commit: Argv; ci?: Argv; audit?: Argv };
 export type ConfigException = { rule: string; path: string; check?: string; reason: string; approvedBy: string; approvedAt: string };
@@ -59,6 +61,7 @@ export type AgentRailsConfig = {
 	gates: Gates;
 	judgments: Record<string, JudgmentOverride>;
 	mergePolicies: MergePolicy[];
+	landing?: { mode: LandingMode };
 	afterMerge?: AfterMerge;
 	commands: Commands;
 	checkers: EngineSection;
@@ -68,6 +71,10 @@ export type AgentRailsConfig = {
 	exceptions: ConfigException[];
 	approvals: Approval[];
 };
+
+export function effectiveLandingMode(config?: Pick<AgentRailsConfig, "landing">): LandingMode {
+	return isPrLanderWorker() ? "local" : config?.landing?.mode ?? "local";
+}
 
 /**
  * A repository's config as the rails see it. outside: a directory in no Git repository, or a

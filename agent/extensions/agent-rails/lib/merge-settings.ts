@@ -1,9 +1,9 @@
 import { z, type ExtensionUIContext, type HtmlFormData } from "@oh-my-pi/pi-coding-agent";
 import { chosen, code, escape, form, multiSelect, select, table, textInput, type Prior } from "./form-html.ts";
-import type { AfterMerge, MergePolicy } from "./repo-config.ts";
+import { LANDING_MODES, type AfterMerge, type LandingMode, type MergePolicy } from "./repo-config.ts";
 
 export type MergeUi = Pick<ExtensionUIContext, "formDialog">;
-export type MergeSettings = { mergePolicies: MergePolicy[]; afterMerge?: AfterMerge };
+export type MergeSettings = { mergePolicies: MergePolicy[]; landing: { mode: LandingMode }; afterMerge?: AfterMerge };
 export type MergeEnv = { slug: string; branch: string; current: MergeSettings; problems: string[] };
 
 const METHODS = ["rebase", "merge"] as const;
@@ -31,6 +31,7 @@ function controls(env: MergeEnv, prior: Prior): string[] {
 	const after = env.current.afterMerge;
 	const indices = policies.map((_, index) => String(index));
 	return [
+		select(prior, "landing_mode", "PR landing mode", [["local", "Local (this session)"], ["remote", "Remote (NUC pr-lander)"]], env.current.landing.mode),
 		...(policies.length ? [multiSelect(prior, "keep", "Policies to keep", indices.map(index => [index, `Policy ${Number(index) + 1}`]), indices)] : []),
 		select(prior, "add", "Add a policy", [["no", "No"], ["yes", "Yes, as below"]], "no"),
 		textInput(prior, "base", "New policy: base branch", env.branch, env.branch),
@@ -42,6 +43,7 @@ function controls(env: MergeEnv, prior: Prior): string[] {
 }
 
 const formFields = z.object({
+	landing_mode: z.enum(LANDING_MODES),
 	add: z.enum(["no", "yes"]),
 	base: z.string().trim(),
 	head_prefix: z.string().trim(),
@@ -85,7 +87,8 @@ function readForm(data: HtmlFormData, env: MergeEnv): { settings: MergeSettings 
 	const kept = new Set(chosen(data["keep"]));
 	const added = addedPolicy(fields);
 	const mergePolicies = [...env.current.mergePolicies.filter((_, index) => kept.has(String(index))), ...(added ? [added] : [])];
-	return { settings: after.afterMerge ? { mergePolicies, afterMerge: after.afterMerge } : { mergePolicies } };
+	const settings = { mergePolicies, landing: { mode: fields.landing_mode } };
+	return { settings: after.afterMerge ? { ...settings, afterMerge: after.afterMerge } : settings };
 }
 
 export async function runMergeSettings(ui: MergeUi, env: MergeEnv): Promise<MergeSettings | undefined> {
