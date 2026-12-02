@@ -168,7 +168,7 @@ test.each(["head mismatch", "red CI", "green CI"])("merge CI gate: %s", async sc
 			const fragment = scenario === "head mismatch" ? `PR head is ${head}, not ${ciHead}; merge the current head` : 'required CI context "test" is FAILURE';
 			assert.equal(reasonOf(result).includes(fragment), true, fragment);
 			if (scenario === "red CI") {
-				assert.ok(reasonOf(result).includes(`wait github-actions owner/repo ${ciHead} --context test --pr 3`));
+				assert.ok(reasonOf(result).includes("gh pr checks 3 --watch"));
 			}
 		}
 	} finally { h.cleanup(); }

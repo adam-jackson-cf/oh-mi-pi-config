@@ -8,7 +8,7 @@ import { z } from "@oh-my-pi/pi-coding-agent";
 const repoRoot = resolve(import.meta.dir, "..");
 const extension = join(repoRoot, "agent/extensions/agent-rails");
 const cli = Bun.resolveSync("@oh-my-pi/pi-coding-agent/cli", import.meta.dir);
-// Git set-up commands get tests/test_ci_gate.py's PROCESS_TIMEOUT. omp gets far longer: under a loaded
+// Git set-up commands get 60 seconds. omp gets longer: under a loaded
 // gate container its start-up alone has run past 110 s. Spawn kills omp at ompTimeout, below the test's
 // own timeout, so the test awaits the exit, reports omp's stderr and log, and leaves no child behind.
 const processTimeout = 60_000;

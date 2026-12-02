@@ -137,8 +137,8 @@ which runs `commands.commit` once. Any finding blocks the commit. Scope exclusio
 the config, and checks run without baselines.
 `guardrails check --all` scans the whole repository only on the owner's request.
 Qualify the PR head before triggering its CI run. A ready GitHub Actions PR runs CI again
-on an update. For `ci-gate`, submit the newly qualified head once. Integrating existing commits
-by merge, rebase, cherry-pick, revert or pull runs no harness check.
+on an update. For `ci-gate`, submit the qualified head if automatic polling has yet to start a run.
+Integrating existing commits by merge, rebase, cherry-pick, revert or pull runs no harness check.
 Rails block hook bypass flags and settings (`--no-verify`,
 `-n`, `core.hooksPath`) on Git commands. They also block standalone executable-shell assignment,
 `export`/`declare`, `unset` and `env -u` of hook-skip variables. Quoted messages are not
@@ -226,8 +226,6 @@ Subcommands that prompt need an interactive omp session.
 Run `python3 scripts/device_rollout.py` from this Mac to fetch and report local
 `~/.omp` and `~/.agents` revisions (never pull either local checkout), fast-forward
 clean remote `~/.agents` checkouts, and start the NUC OMP deployment service.
-It also writes each device's untracked `~/.omp/ci-runners.json` from the runner
-role definitions in `scripts/device-rollout-hosts.json`.
 On each reachable device it also streams the judge key (`TYPESAFE_API_KEY`, for omp's
 direct `typesafe` provider behind the `judge` role) from Infisical into
 `omp auth import -` over stdin, and runs an `omp find` canary whose coverage fills
@@ -238,15 +236,15 @@ preserved; tracked changes block pulls. Use `--check` to fetch and report only, 
 service starts or key provisioning. The table exits nonzero for stale, failed,
 unreachable, dirty-blocked, or behind-`main` deployments, and for `find-blocked`
 devices whose canary coverage is not `complete` (including `key-failed` when key provisioning fails).
-Hosts, paths, the `infisical` project and environment (shared by the judge key
-and the `ci-gate` runner commands), the `judgeKey` secret and the `findCanary` query live in
+Hosts, paths, the judge key's `infisical` project and environment, the `judgeKey`
+secret name, and the `findCanary` query live in
 `scripts/device-rollout-hosts.json`.
 Local rows use the registry's `local` mapping for the lowercase short hostname
 (or that hostname itself when unknown), and the local device is skipped as a remote target.
 
 The NUC OMP runtime is managed only by `~/Projects/tools/omp-nuc-config` on
 `nuc-config` and `omp-config-pull.service`; this command never runs Git in its
-`~/.omp`. The only file it writes there is the untracked `ci-runners.json`. If `nuc-config`
+`~/.omp`. If `nuc-config`
 lacks `main`, sync it with a PR from `agent/nuc-sync-<date>`. The matching policy in
 `/agentrails merging` selects a merge commit. Rerun the command after the PR merges.
 The script never merges or pushes. Oh-mi-pi-config is not deployed to mac-cf2;
@@ -255,134 +253,43 @@ the find canary run only on devices that run omp.
 
 ## CI runners
 
-The repo config's `ci` section declares what must pass, not where it runs:
-`"ci": {"enabled": true, "runner": "ci-gate", "requiredContext": "nuc-ci"}`. Rails
-check only that the required context is green on the exact head, whoever posts
-it. The runner is a role name. Each device's untracked `~/.omp/ci-runners.json`,
-written by `scripts/device_rollout.py`, maps roles to submit, wait, status and logs
-commands. Push an `agent/<slug>` branch, then submit and wait:
+Agent-rails reads the repository's `ci.runner` and `ci.requiredContext` and
+requires that context to pass on the PR's exact head. This repository uses
+`ci-gate` with the required context `nuc-ci`.
+
+### Standalone ci-gate
+
+The NUC daemon runs allowlisted GitHub revisions in a clean room and publishes
+their commit statuses. Install the standalone client with
+`bash scripts/install-client.sh` from the service repository and add
+`~/.local/bin` to PATH. The daemon polls this repository's PRs automatically.
+If the pushed head has no run, submit it using the full 40-character Git SHA.
+[adam-jackson-cf/ci-gate](https://github.com/adam-jackson-cf/ci-gate)
 
 ```sh
-python3 ~/.omp/scripts/ci_runner.py submit ci-gate OWNER/REPO SHA
-python3 ~/.omp/scripts/ci_runner.py wait ci-gate OWNER/REPO SHA
+ci-gate submit OWNER/REPO SHA
+ci-gate wait OWNER/REPO SHA
+ci-gate status OWNER/REPO SHA
+ci-gate logs OWNER/REPO SHA
 ```
 
-Replace `SHA` with the pushed 40-character lowercase commit SHA. `status` prints
-the result; `logs` prints output (`--tail N` limits it). `wait` defaults to the
-role's `timeout` from the tracked role config; `--timeout` overrides it. A role
-without configured `wait`/`status` commands uses a built-in GitHub poller and
-needs `--context` set to the gate's `ci.requiredContext`; its timeout exits 124.
-The `github-actions` role starts on push, so `submit` only reports that. A
-missing role exits 2 and names the device_rollout.py command to run. A repository
-missing from `scripts/ci-gate-repos.json` needs a setup PR, never a CI waiver.
+After the job passes, confirm that GitHub shows `nuc-ci` as successful on that
+SHA. The daemon publishes the commit status asynchronously.
 
-### ci-gate service
+The service's `repos.toml` defines the command, dependency audit, and 300-second
+`budget_seconds` for this repository. The devcontainer supplies the image and
+dependency setup. When the service restores an environment snapshot, its gate
+command configures `core.hooksPath` before running
+`bash scripts/run-ci-quality-gates.sh --tier ci`. The CI tier runs T1 and T2,
+checks coverage, and reports timing. Bun and Pytest T2 run concurrently.
+Pytest reserves three CPUs for the overlap and uses at least one worker.
 
-The `ci-gate` role is `scripts/ci_gate.py` on the owner's Linux NUC, running
-Option A clean-room CI in rootless Podman with gVisor on its KVM platform. Each job
-uses a fresh checkout of the submitted SHA and isolated writable state. This repository
-budgets 300 seconds for the offline CI tier, which runs full T1 and T2 and checks coverage.
-Repositories in `scripts/ci-gate-repos.json` declare the gate in the checked-out commit's
-`.devcontainer/devcontainer.json`, beside the image and `postCreateCommand`.
+### GitHub Actions
 
-```json
-"customizations": {
-  "ci-gate": {
-    "command": [
-      "bash",
-      "-c",
-      "git config core.hooksPath .githooks && exec bash scripts/run-ci-quality-gates.sh"
-    ],
-    "context": "nuc-ci",
-    "audit": ["bash", "scripts/audit-dependencies.sh"],
-    "budgetSeconds": 300
-  }
-}
-```
-
-`command` is required. `context` names the commit status and defaults to `nuc-ci`. `audit` is
-optional. The optional positive `budgetSeconds` turns a passing command into a failed gate
-when its offline wall time exceeds the budget. Missing or malformed declarations produce
-an `error` result on the declared context, or on `nuc-ci` when none can be read. An
-agent-rails repository that routes CI to `ci-gate` keeps `ci.requiredContext` equal to that
-context.
-
-Resubmitting a running SHA does not launch another job. Successful and failed
-gate results stay cached; an infrastructure `error` is retried on resubmission.
-`wait` returns only after final GitHub status publication finishes. It exits 0
-for success, 1 for gate failure/error or status-publication failure, and 2 when its
-wait expires. Publication failures preserve the gate outcome in `result.json`,
-add a `publicationError`, and print the publication error to stderr.
-The runner uses two containers on the same checkout. The first has network and runs setup
-followed by the declared `audit` when present. The second runs the declared `command` with
-`--network=none`. This repository's NUC command sets `core.hooksPath` for each fresh checkout
-before the CI tier checks the hook. A failed audit is a cached `failure` and
-skips the gate command. Bootstrap or install failures before the audit are
-infrastructure `error` results, so normal resubmission recreates the checkout and retries
-them. A phase marker outside the checkout distinguishes them from a nonzero audit result.
-When the image's `USER` is a numeric non-root user, both containers map the checkout owner
-to it with `--userns=keep-id`; a named non-root user is an infrastructure `error`.
-
-The online container mounts isolated, per-repository package caches for uv, Bun and Go
-under `${XDG_CACHE_HOME:-~/.cache}/ci-gate/packages/`. Environment snapshots live in
-`envs/` under the same cache root, keyed by repository, image tag, setup command and its
-tracked inputs, environment paths, and tracked dependency files. On a cache hit the runner
-uses `cp --reflink=auto -a` to restore the snapshot into the fresh checkout. Btrfs reflinks
-make this a copy-on-write clone when the cache and checkout support reflinks.
-The restored environment lets the runner skip `postCreateCommand`.
-The audit runs on hits and misses. With tracked lockfiles, the runner automatically caches
-newly created `.venv`, `.venv-engine`, and `node_modules` directories. Set the optional
-`envCacheDirs` array to name other checkout-relative directories or pass an empty array to
-disable snapshots. A cache copy failure
-falls back to bootstrap or continues with the checkout already bootstrapped. Include any
-required per-checkout setup outside the cached directories in the declared gate command.
-
-Logs and atomic `result.json` files remain under
-`${XDG_STATE_HOME:-~/.local/state}/ci-gate/jobs/<owner>/<repo>/<sha>/`;
-checkouts are removed after completion. Results include bootstrap, audit, and offline gate
-wall times, also summarized in the final commit status. Bare mirrors live under
-`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. The default `CI_GATE_SLOTS=1` gives
-one job all the NUC CPUs. Higher values divide the CPUs evenly among jobs. gVisor reports
-that share as the container's CPU count, so `-n auto` style parallelism fits the slot.
-A job waits up to 1,800 seconds for a slot (`CI_GATE_QUEUE_TIMEOUT`, error `queue timeout`)
-and then runs up to 600 seconds (`CI_GATE_TIMEOUT`, error `timeout`), so queueing never
-eats the gate's own time. The status reads `Queued on NUC` until the job holds a slot, then
-`Running on NUC (slot n)`. The unit's systemd `RuntimeMaxSec` is their sum plus 120 seconds,
-a backstop only. The `ci-gate` role's 2,400-second wait timeout in `scripts/device-rollout-hosts.json`
-covers both. Run other container work on the NUC (a trial gate for a new repository, a
-benchmark) through `ci_gate.py hold -- <command>`, which holds a slot and its CPUs, so it
-never competes with gates. Retained logs, results, images, and host caches need owner-managed
-retention; the service never globally prunes Podman resources.
-
-Infisical injects each allowlisted repository's `tokenEnv` into host-side fetches
-and the status publisher, never the container. It names that owner's secret:
-`NUC_GATE_GITHUB_TOKEN_ADAM_JACKSON_CF` or `NUC_GATE_GITHUB_TOKEN_ADAM_VERSED`.
-Allowlisted public and private repositories are supported, including submissions
-from SSH shells without a token. Grant the NUC identity access to each secret in
-the Infisical project and environment named by the `infisical` setting of
-`scripts/device-rollout-hosts.json`. Each fine-grained
-GitHub token needs access to that owner's opted-in repositories (or **All
-repositories**) with **Contents: read** and **Commit statuses: write** permissions. Missing credentials
-leave local results intact but make publication exit nonzero. Public fetches
-need no token; authenticated fetches use GitHub Basic authentication through
-process-local Git configuration environment variables, never command-line
-arguments or saved mirror configuration.
-
-`CI_GATE_INFISICAL_PROJECT` and `CI_GATE_INFISICAL_ENV` are required, and `submit`
-fails before creating job state when either is unset. `scripts/device_rollout.py`
-writes both into each device's `ci-gate` runner commands from the registry's
-`infisical` setting, which the judge key also uses; rerun it after changing the
-setting. `CI_GATE_REPOS`,
-`CI_GATE_GITHUB_API`, and executable overrides `CI_GATE_GIT`,
-`CI_GATE_PODMAN`, `CI_GATE_SYSTEMD_RUN`, `CI_GATE_INFISICAL` support
-deployment and isolated tests. Runtime flags are JSON arrays:
-`CI_GATE_RUNTIME_FLAGS` defaults to
-`["--runtime", "/usr/local/bin/runsc", "--runtime-flag=ignore-cgroups"]`;
-`CI_GATE_BUILD_RUNTIME_FLAGS` defaults to `[]` (Podman's default build runtime).
-On the NUC, rootless Podman 6.1.4 passes `--no-new-keyring` to its build runtime,
-which runsc rejects. Builds run only the
-repository's own Containerfile from the owner's allowlisted repositories;
-gate execution stays inside gVisor. Images are cached by Dockerfile-content hash.
+For repositories that configure `github-actions`, run `gh pr ready <number>`
+if the PR is a draft. Watch with `gh pr checks <number> --watch` and use
+`gh pr view <number> --json headRefOid,statusCheckRollup` to confirm the
+required check passed on the exact head.
 
 `.github/workflows/ci-quality-gates.yml` runs when a PR is marked ready for review,
 updated, or reopened. Jobs skip draft PRs. The workflow also supports manual dispatch
@@ -462,10 +369,5 @@ floor. The CI image installs uv by hash and the devcontainer setup syncs the loc
 - `agent/lsp.json` — LSP configuration.
 - `scripts/check_paths.py` — repo-owned source allowlist and test-layout checks retained for repo CI.
   Path arguments are relative to the working directory; no arguments checks all tracked files.
-- `scripts/ci_runner.py` — runs a CI runner role's submit, wait, status or logs
-  command from `~/.omp/ci-runners.json`.
-- `scripts/ci_gate.py` and `scripts/ci-gate-repos.json` — `ci-gate` job service and
-  repository/token-name allowlist.
 - `.devcontainer/` — pinned gate image and dependency installation.
-- `tests/test_ci_gate.py` — isolated CLI, container, and GitHub-status contracts.
 - `.gitignore` — canonical-source allowlist and runtime-state boundary.

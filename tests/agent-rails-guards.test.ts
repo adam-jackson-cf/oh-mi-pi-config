@@ -5,14 +5,13 @@ import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { commitHookReason, hookBypassReason, prMerge, prMergeReason } from "../agent/extensions/agent-rails/lib/guards.ts";
 import { prChecks } from "../agent/extensions/agent-rails/lib/pr-checks.ts";
-import { CI_RUNNER, gitActions, loadMapping, shellCommands, subagentPathReason } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
+import { gitActions, loadMapping, shellCommands, subagentPathReason } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 import type { AgentRailsConfig, Ci } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 import { evalReason } from "../agent/extensions/agent-rails/lib/trust.ts";
 
 const cwd = resolve(import.meta.dir, "..");
 const mapping = loadMapping(resolve(cwd, "agent/extensions/agent-rails/rails.yml"));
 const ciHead = "a".repeat(40);
-const ciRunner = resolve(cwd, "scripts/ci_runner.py");
 
 const wrappedPublishing = [
 	"sudo git push", "sudo -u root git push", "env git push", "env -i git push", "env FOO=x git push",
@@ -192,13 +191,9 @@ test("command substitutions expose hook bypasses without executing shell expansi
 	]) assert.equal(await bypassesHook(command), false, command);
 });
 
-test("interpreters and pack runners scan their sources and trust this checkout's CI runner", async () => {
+test("interpreters and package runners scan their sources", async () => {
 	const root = mkdtempSync(join(tmpdir(), "agent-rails-launchers-"));
 	try {
-		for (const command of [`pypy3 ${CI_RUNNER} status ci-gate owner/repo ${ciHead}`, `uv run python3 ${CI_RUNNER} logs ci-gate owner/repo ${ciHead}`,
-			`cd ${resolve(CI_RUNNER, "../..")} && python3 -m scripts.ci_runner wait ci-gate owner/repo ${ciHead}`]) {
-			await assert.doesNotReject(gitActions(command, root), `the CI runner through any Python launcher: ${command}`);
-		}
 		const pushes = "import subprocess\nsubprocess.run(['git', 'push', 'origin', 'main'])\n";
 		mkdirSync(join(root, "app"));
 		for (const file of ["push.py", "pushmod.py", "app/__main__.py"]) writeFileSync(join(root, file), pushes);
@@ -286,7 +281,7 @@ test.each([
 	assert.equal(await ciRefusal(rollup, { enabled: false }), undefined);
 });
 
-const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). After babysitting is clean, submit once if no run exists: python3 ${ciRunner} submit ci-gate base-owner/base-repo ${ciHead}. Wait with python3 ${ciRunner} wait ci-gate base-owner/base-repo ${ciHead} --context gate. see skill://git-tool/references/merge-and-recover.md for failures.`;
+const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). The NUC daemon polls PRs. If no run exists after babysitting is clean, run ci-gate submit base-owner/base-repo ${ciHead}. Wait with ci-gate wait base-owner/base-repo ${ciHead}. See skill://git-tool/references/merge-and-recover.md for failures.`;
 test.each([
 	{ name: "missing among other green checks", rollup: [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], state: "missing" },
 	{ name: "missing with no checks", rollup: [], state: "missing" },

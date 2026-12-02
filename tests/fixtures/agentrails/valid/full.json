@@ -138,7 +138,7 @@
   "structure": {
     "owners": {
       "files": {
-        "scripts/ci_gate.py": "ci-runner",
+        "scripts/run-ci-quality-gates.sh": "quality-gates",
         "readme.md": "repository-documentation"
       },
       "patterns": {

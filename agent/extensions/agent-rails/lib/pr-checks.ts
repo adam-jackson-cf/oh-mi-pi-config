@@ -5,7 +5,7 @@ import { judgedPrFields, prViewSchema, type PrView } from "./judged-rails.ts";
 import { localReview, type ReviewTransport } from "./local-review.ts";
 import { shellJoin, type ObligationStatus } from "./obligations.ts";
 import type { AgentRailsConfig, Ci } from "./repo-config.ts";
-import { CI_RUNNER, SUBPROCESS_TIMEOUT_MS, coded, refuse, repoRoot, type Refusal } from "./rails-runtime.ts";
+import { CI_GATE_CLI, SUBPROCESS_TIMEOUT_MS, coded, refuse, repoRoot, type Refusal } from "./rails-runtime.ts";
 
 type ExecApi = Pick<ExtensionAPI, "exec">;
 export type PrStatus = { status: ObligationStatus; reason?: string | undefined };
@@ -28,18 +28,16 @@ function policyMergeReason(args: string[], head: string, pr: PrState): Refusal |
 		?? (pr.state !== "OPEN" ? refuse("merge-pr-state", `Agent rails: PR #${pr.number} is ${pr.state}; only an open PR can merge.`) : undefined)
 		?? (pr.head !== head ? refuse("merge-head-stale", `Agent rails: PR head is ${pr.head}, not ${head}; merge the current head`) : undefined);
 }
-function requiredCiReason(checks: NonNullable<PrView["statusCheckRollup"]>, required: { requiredContext: string; runner: string }, pr: PrIdentity): Refusal | undefined {
+function requiredCiReason(checks: NonNullable<PrView["statusCheckRollup"]>, required: Extract<Ci, { enabled: true }>, pr: PrIdentity): Refusal | undefined {
 	const { requiredContext, runner } = required;
 	const named = checks.filter(check => check.check === requiredContext);
 	if (named.length && named.every(check => check.result === "SUCCESS")) return undefined;
-	const command = (verb: string) => shellJoin(["python3", CI_RUNNER, verb, runner, pr.repository, pr.head]);
-	const next = runner === "github-actions"
-		? `After babysitting is clean, run gh pr ready ${pr.number} if the PR is draft.`
-		: `After babysitting is clean, submit once if no run exists: ${command("submit")}.`;
-	const waitArgs = ["--context", requiredContext, ...(runner === "github-actions" ? ["--pr", String(pr.number)] : [])];
+	const command = (verb: string) => shellJoin([CI_GATE_CLI, verb, pr.repository, pr.head]);
+	const next = runner === "ci-gate"
+		? `The NUC daemon polls PRs. If no run exists after babysitting is clean, run ${command("submit")}. Wait with ${command("wait")}.`
+		: `After babysitting is clean, run gh pr ready ${pr.number} if the PR is draft. Watch with gh pr checks ${pr.number} --watch and confirm the required context on the exact head.`;
 	return refuse("merge-ci", `Agent rails: required CI context "${requiredContext}" is ${named.find(check => check.result !== "SUCCESS")?.result ?? "missing"} for ${pr.head} in ${pr.repository} (runner ${runner}). ` +
-		`${next} Wait with ${command("wait")} ${shellJoin(waitArgs)}. ` +
-		"see skill://git-tool/references/merge-and-recover.md for failures.");
+		`${next} See skill://git-tool/references/merge-and-recover.md for failures.`);
 }
 // The config's ci decides the merge's CI requirement: the exact-head required context when enabled, none when disabled.
 function ciReason(checks: NonNullable<PrView["statusCheckRollup"]>, ci: Ci | undefined, pr: PrIdentity): Refusal | undefined {

@@ -20,25 +20,26 @@ After babysitting clears, record the 40-hex final head. With CI enabled, wait fo
 - GitHub Actions. Run `gh pr ready <number>` to trigger `ready_for_review` for a draft PR. Pushing a fix to a ready PR emits
   `synchronize` and runs Actions on the new SHA. During multi-commit repairs, use `gh pr ready <number> --undo` to return to draft,
   then run `gh pr ready <number>` when the new head is qualified.
-- ci-gate. Submit once for the qualified head if it has no run.
-- For either runner, wait on the configured context and head using the command below. Reuse any existing run for that head.
+- ci-gate. The NUC daemon polls enrolled PRs. Submit the qualified head if it has no run.
+- Reuse any existing run. Confirm the configured context is successful on the qualified head.
 
 With CI disabled, proceed once babysitting is clean and the PR is ready.
 
 ### Declared CI contract
 
-The repository config names `ci.runner` and `ci.requiredContext`. The machine's `ci-runners.json` in the omp base
-directory maps runner roles to commands. `scripts/device_rollout.py` installs that mapping per device.
-Use the omp base directory and the repository's exact final head. The GitHub Actions wait reads the PR's evaluated checks
-and fails if the PR head has changed.
+The repository config names `ci.runner` and `ci.requiredContext`. For `ci-gate`, use the standalone client on PATH
+with the pushed 40-character SHA. The daemon publishes the commit status asynchronously. Check that GitHub shows
+the configured context as `SUCCESS` on the exact head before merging.
 
 ```sh
-python3 <omp base>/scripts/ci_runner.py submit ci-gate OWNER/REPO SHA
-python3 <omp base>/scripts/ci_runner.py wait ci-gate OWNER/REPO SHA --context CONTEXT
-python3 <omp base>/scripts/ci_runner.py wait github-actions OWNER/REPO SHA --context CONTEXT --pr <number>
-python3 <omp base>/scripts/ci_runner.py status ci-gate OWNER/REPO SHA --context CONTEXT
-python3 <omp base>/scripts/ci_runner.py logs ci-gate OWNER/REPO SHA
+ci-gate submit OWNER/REPO SHA
+ci-gate wait OWNER/REPO SHA
+ci-gate status OWNER/REPO SHA
+ci-gate logs OWNER/REPO SHA
 ```
+
+For `github-actions`, watch with `gh pr checks <number> --watch`. Use
+`gh pr view <number> --json headRefOid,statusCheckRollup` to confirm the head and the required context.
 
 - Pending or in progress. Keep watching the existing run.
 - Wait timeout, publication error or unreachable runner. Inspect the same run's status and logs, then escalate the infrastructure failure.

@@ -37,7 +37,8 @@ record() {
         set -- "$@" "$cwd_marker"
         [ "${FAKE_AUDIT_FAIL-}" != "$cwd_marker" ] || audit_failed=true
     fi
-    printf '%s\000' "$#" "$@" >> "$FAKE_LOG"
+    printf '%s\000' "$#" "$@" > "$FAKE_LOG.$$"
+    cat "$FAKE_LOG.$$" >> "$FAKE_LOG"
 }
 
 audit_failed=false
@@ -103,6 +104,8 @@ def checkout() -> Any:
             (binary / name).chmod(0o755)
         (binary / "python3").write_text("#!/bin/sh\nexit 97\n")
         (binary / "python3").chmod(0o755)
+        (binary / "nproc").write_text('#!/bin/sh\nprintf "%s\\n" "${FAKE_CPUS:-8}"\n')
+        (binary / "nproc").chmod(0o755)
         env = {
             key: value
             for key, value in os.environ.items()
@@ -190,12 +193,18 @@ def test_t1_runs_fast_pytest_under_the_guards_and_bun_files_outside_the_seams(
     ]
 
 
+@pytest.mark.parametrize(("cpus", "workers"), [(2, "1"), (8, "5")])
 def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
-    checkout: Any,
+    checkout: Any, cpus: int, workers: str
 ) -> None:
     root, env = checkout
     code, output, calls = run(
-        root, env, "scripts/run-test-tier.sh", "t2", "--coverage", "/cov"
+        root,
+        {**env, "FAKE_CPUS": str(cpus)},
+        "scripts/run-test-tier.sh",
+        "t2",
+        "--coverage",
+        "/cov",
     )
     assert code == 0, output
     assert ["go", "env", "GOROOT"] in calls
@@ -217,7 +226,7 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
         "-m",
         "seam",
         "-n",
-        "auto",
+        workers,
         "--durations=25",
         "--cov",
         "--cov-append",
@@ -226,43 +235,53 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
     ]
 
 
-@pytest.mark.parametrize("failing", ["none", "bun", "pytest"])
+@pytest.mark.parametrize(
+    ("frameworks", "failing"),
+    [
+        ("both", "none"),
+        ("both", "bun"),
+        ("both", "pytest"),
+        ("bun", "bun"),
+        ("pytest", "pytest"),
+    ],
+)
 def test_t2_frameworks_stream_live_output_and_propagate_failures(
-    checkout: Any, failing: str
+    checkout: Any, frameworks: str, failing: str
 ) -> None:
     root, env = checkout
     log = Path(env["FAKE_LOG"]).with_name("output")
+    selected = ["bun", "pytest"] if frameworks == "both" else [frameworks]
+    flags = [] if frameworks == "both" else ["--framework", frameworks]
     with log.open("wb") as output:
         child = start_logged(
-            ["bash", "scripts/run-test-tier.sh", "t2"],
+            ["bash", "scripts/run-test-tier.sh", "t2", *flags],
             output=output,
             cwd=root,
             env={**env, "FAKE_T2": failing},
         )
 
-    def wait_for(lines: list[str]) -> None:
+    def wait_for(lines: set[str]) -> None:
         deadline = time.monotonic() + PROCESS_TIMEOUT
-        while log.read_text().splitlines() != lines:
+        while not lines.issubset(log.read_text().splitlines()):
             assert child.poll() is None, log.read_text()
             assert time.monotonic() < deadline, log.read_text()
             time.sleep(0.01)
 
     try:
-        wait_for(["bun first"])
-        log.with_name("release-bun").touch()
-        if failing != "bun":
-            wait_for(["bun first", "bun last", "pytest first"])
+        wait_for({f"{framework} first" for framework in selected})
+        if frameworks == "both" and failing != "none":
+            log.with_name(f"release-{failing}").touch()
+            wait_for({f"{failing} last"})
+            assert child.poll() is None, "the tier must wait for the other framework"
     finally:
         for framework in ("bun", "pytest"):
             log.with_name(f"release-{framework}").touch()
         code = child.wait(timeout=PROCESS_TIMEOUT)
     output_text = log.read_text()
     assert code == (0 if failing == "none" else 7), output_text
-    assert output_text.splitlines() == [
-        "bun first",
-        "bun last",
-        *([] if failing == "bun" else ["pytest first", "pytest last"]),
-    ]
+    assert sorted(output_text.splitlines()) == sorted(
+        f"{framework} {phase}" for framework in selected for phase in ("first", "last")
+    )
 
 
 @pytest.mark.parametrize(
@@ -704,12 +723,18 @@ def test_install_quality_gates_refuses_an_unpinned_toolchain_before_installing(
 
 def test_devcontainer_gate_configures_hooks_after_a_cache_hit(checkout: Any) -> None:
     devcontainer = json.loads((SOURCE / ".devcontainer/devcontainer.json").read_text())
-    gate = devcontainer["customizations"]["ci-gate"]
+    assert devcontainer == {
+        "build": {"dockerfile": "Containerfile"},
+        "postCreateCommand": "bash scripts/install-quality-gates.sh",
+    }
     root, env = checkout
     git(root, env, "config", "--unset", "core.hooksPath")
-    shell, *command = gate["command"]
-    assert shell == "bash"
-    code, output, calls = run(root, env, *command)
+    code, output, calls = run(
+        root,
+        env,
+        "-c",
+        "git config --local core.hooksPath .githooks && exec bash scripts/run-ci-quality-gates.sh --tier ci",
+    )
     assert code == 0, output
     assert "Commit hook check passed." in output
     assert "CI timings:" in output

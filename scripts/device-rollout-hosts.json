@@ -15,20 +15,6 @@
     "query": "check that referenced file paths exist",
     "path": "~/.agents/scripts"
   },
-  "ciRunners": {
-    "remoteBase": "~/.omp",
-    "roles": {
-      "ci-gate": {
-        "kind": "ci-gate",
-        "host": "codex-omarchy-nuc",
-        "timeout": 2400
-      },
-      "github-actions": {
-        "kind": "github-actions",
-        "timeout": 1200
-      }
-    }
-  },
   "mac-cf2": {
     "agents": "~/.agents"
   },

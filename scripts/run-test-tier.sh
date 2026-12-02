@@ -71,10 +71,8 @@ settings = {"mode": "run", "tier": sys.argv[2], "journal": sys.argv[3]}
 print(f"import {{ start }} from {json.dumps(pathlib.Path(sys.argv[1]).as_uri())};")
 print(f"start({json.dumps(settings)});")
 EOF
-  # Seam tests run real git, uv and omp subprocesses, so a slower gate machine stretches them;
-  # their per-test timeout matches tests/test_ci_gate.py PROCESS_TIMEOUT, not bun's 5 s default.
-  # They spend that time waiting on those processes, so the seam files run on one isolated
-  # worker each (--parallel defaults to the CPUs this process may use).
+  # Seam tests spend much of their time waiting on real subprocesses. Give each file an
+  # isolated worker and allow up to 60 seconds per test on slower machines.
   if [[ "$tier" == t2 ]]; then
     args+=(--timeout 60000 --parallel)
   fi
@@ -98,6 +96,7 @@ EOF
 }
 
 run_pytest() {
+  local workers="${1:-auto}"
   local args=(-p no:cacheprovider)
   local status=0
   uv run --locked pytest -p no:cacheprovider -q --collect-only \
@@ -111,7 +110,7 @@ run_pytest() {
     args+=(-p guardrails.commands.adapters.pytest.plugin '--guardrails-guard=fast-tier,user-data' -m fast)
   else
     # --durations names the slowest seams, so gate-time growth is traceable from the job log.
-    args+=(-p guardrails.commands.adapters.pytest.plugin '--guardrails-guard=user-data' -m seam -n auto --durations=25)
+    args+=(-p guardrails.commands.adapters.pytest.plugin '--guardrails-guard=user-data' -m seam -n "$workers" --durations=25)
   fi
   if [[ -n "$coverage" ]]; then
     COVERAGE_FILE="$coverage/python.coverage" uv run --locked pytest "${args[@]}" \
@@ -120,6 +119,22 @@ run_pytest() {
     uv run --locked pytest "${args[@]}"
   fi
 }
+
+if [[ "$tier" == t2 ]] && ((${#frameworks[@]} == 2)); then
+  cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1\n')"
+  workers=$((cpus > 3 ? cpus - 3 : 1))
+  (run_bun) &
+  bun_pid=$!
+  (run_pytest "$workers") &
+  pytest_pid=$!
+  bun_status=0 pytest_status=0
+  wait "$bun_pid" || bun_status=$?
+  wait "$pytest_pid" || pytest_status=$?
+  if ((bun_status != 0)); then
+    exit "$bun_status"
+  fi
+  exit "$pytest_status"
+fi
 
 for framework in "${frameworks[@]}"; do
   "run_$framework"

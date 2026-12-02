@@ -35,10 +35,6 @@ scripts/*
 !scripts/run-test-tier.sh
 !scripts/audit-dependencies.sh
 !scripts/install-quality-gates.sh
-!scripts/ci_gate.py
-!scripts/ci-gate-repos.json
-!scripts/ci_runner.py
-# ci-runners.json is machine config written by device_rollout.py; it stays untracked.
 !scripts/device_rollout.py
 !scripts/device-rollout-hosts.json
 
@@ -123,10 +119,6 @@ tests/*
 !tests/test_experiments.py
 !tests/test_experiments_seams.py
 !tests/test_gate_scripts_seams.py
-!tests/test_ci_gate.py
-!tests/test_ci_gate_seams.py
-!tests/test_ci_runner.py
-!tests/test_ci_runner_seams.py
 !tests/test_bun_test_adapter.py
 !tests/test_bun_test_adapter_seams.py
 !tests/test_cli.py

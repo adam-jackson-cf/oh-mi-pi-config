@@ -327,7 +327,7 @@ class SkillCatalogueAlignmentTests(unittest.TestCase):
                 )
         assert (
             self.engine["TEST.budget.ci-time"]["contract"]["configuration"]
-            == ".devcontainer/devcontainer.json#customizations.ci-gate.budgetSeconds"
+            == "ci-gate repos.toml budget_seconds or CI workflow timeout"
         )
 
     def test_tool_rows_keep_the_skill_contract_and_summary(self) -> None:

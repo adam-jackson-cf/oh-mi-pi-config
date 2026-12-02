@@ -4,14 +4,13 @@ import importlib.util
 import io
 import json
 import subprocess
-import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -34,13 +33,6 @@ HOSTS: dict[str, Any] = {
     "infisical": {"project": "test-project", "environment": "test-env"},
     "judgeKey": {"secret": "FIXTURE_JUDGE_KEY", "provider": "typesafe"},
     "findCanary": {"query": "fixture search", "path": "~/.agents/scripts"},
-    "ciRunners": {
-        "remoteBase": "~/.omp",
-        "roles": {
-            "ci-gate": {"kind": "ci-gate", "host": "ci-host", "timeout": 90},
-            "github-actions": {"kind": "github-actions", "timeout": 60},
-        },
-    },
     "archive": {"agents": "~/.agents"},
     "ci-host": {
         "loginShell": True,
@@ -77,11 +69,11 @@ class Runner:
     dirty: bool = False
     behind: bool = False
     service_failed: bool = False
-    malformed: bool = False
+    deployment_state: str | None = None
     pull_failed: bool = False
     coverage: str = "complete"
     find_output: str | None = None
-    runners: str = "current"
+    find_exit: int = 0
     version: str = f"omp/{PIN}"
     commands: list[list[str]] = field(default_factory=list)
 
@@ -99,13 +91,11 @@ class Runner:
         )
 
     def reads(self, text: str) -> tuple[int, str] | None:
-        """Answers for the omp version, the runners writer and the find canary."""
+        """Answers for the omp version and the find canary."""
         if "omp --version" in text:
             return 0, self.version + "\n"
-        if "ci-runners.json" in text:
-            return 0, self.runners + "\n"
         if "omp find" in text:
-            return int(self.coverage == "unavailable"), (
+            return self.find_exit or int(self.coverage == "unavailable"), (
                 self.find_output
                 if self.find_output is not None
                 else json.dumps({"coverage": self.coverage, "hits": []})
@@ -135,9 +125,11 @@ class Runner:
         if "systemctl" in text and "status" in text:
             return 3, "Active: failed (Result: exit-code)\nsecret log not displayed\n"
         if "cat" in text:
-            return 0, "{}" if self.malformed else json.dumps({
-                "revision": OLD if self.stale else CURRENT
-            })
+            return 0, (
+                self.deployment_state
+                if self.deployment_state is not None
+                else json.dumps({"revision": OLD if self.stale else CURRENT})
+            )
         return None
 
 
@@ -160,7 +152,6 @@ def execute(
     check: bool = True,
     hostname: str = "workstation",
     pipeline: Pipeline | None = None,
-    base: Path = Path("/base"),
 ) -> tuple[Any, int]:
     """Run a rollout against the fakes from a local home of /local; the rollout and its exit code."""
     machine = rollout.Machine(
@@ -168,7 +159,6 @@ def execute(
         pipeline=pipeline or Pipeline(),
         home=Path("/local"),
         hostname=hostname,
-        base=base,
     )
     deployment = rollout.Rollout(HOSTS, machine, check=check, pin=PIN)
     return deployment, deployment.execute()
@@ -182,11 +172,11 @@ def row(deployment: Any, device: str, component: str) -> list[str]:
 
 
 def checkouts(deployment: Any, skip: tuple[str, ...] = ()) -> list[list[str]]:
-    """Checkout and deployment rows, without ci-runners, omp-version or skipped devices."""
+    """Checkout and deployment rows, excluding omp-version and skipped devices."""
     return [
         item
         for item in deployment.rows
-        if item[1] not in ("ci-runners", "omp-version") and item[0] not in skip
+        if item[1] != "omp-version" and item[0] not in skip
     ]
 
 
@@ -226,11 +216,9 @@ class DeviceRolloutTests(unittest.TestCase):
         assert [row[0] for row in deployment.rows[:2]] == ["archive"] * 2
         assert [row[:2] for row in deployment.rows[2:]] == [
             ["archive", "omp-version"],
-            ["archive", "ci-runners"],
             ["ci-host", "agents"],
             ["ci-host", "omp"],
             ["ci-host", "omp-version"],
-            ["ci-host", "ci-runners"],
         ]
         assert all(cmd[5] != "archive" for cmd in runner.commands if cmd[0] == "ssh")
 
@@ -249,7 +237,6 @@ class DeviceRolloutTests(unittest.TestCase):
         assert [row[4] for row in checkouts(deployment, ("developer",))] == [
             "unreachable"
         ] * 3
-        assert row(deployment, "developer", "ci-runners")[5] == "current"
         assert "secret" not in deployment.report()
 
     def test_dirty_blocks_pull_in_both_modes(self) -> None:
@@ -304,9 +291,27 @@ class DeviceRolloutTests(unittest.TestCase):
         assert "secret" not in deployment.report()
 
     def test_malformed_deployment_is_failed(self) -> None:
-        deployment, code = execute(Runner(malformed=True))
-        assert code == 1
+        for state in ("{}", json.dumps({"revision": "g" * 40})):
+            deployment, code = execute(Runner(deployment_state=state))
+            assert code == 1
+            assert row(deployment, "ci-host", "omp")[5] == "failed"
+
+    def test_unreadable_local_checkout_stops_nuc_deployment(self) -> None:
+        runner = Mock(side_effect=FileNotFoundError)
+        machine = rollout.Machine(
+            runner=runner,
+            pipeline=Pipeline(),
+            home=Path("/local"),
+            hostname="workstation",
+        )
+        deployment = rollout.Rollout(HOSTS, machine, check=False, pin=PIN)
+        assert deployment.execute() == 1
+        assert row(deployment, "developer", "omp")[5] == "failed"
+        assert row(deployment, "ci-host", "agents")[5] == "unreachable"
         assert row(deployment, "ci-host", "omp")[5] == "failed"
+        assert not any(
+            "systemctl" in " ".join(call.args[0]) for call in runner.call_args_list
+        )
 
     def test_failed_pull_is_failed(self) -> None:
         deployment, code = execute(Runner(pull_failed=True), check=False)
@@ -326,7 +331,6 @@ class DeviceRolloutTests(unittest.TestCase):
                     runner=runner,
                     pipeline=pipeline,
                     hostname="workstation",
-                    base=Path("/base"),
                 )
                 assert rollout.main(["--check"], machine) == expected
             assert "deployed" in output.getvalue()
@@ -401,13 +405,16 @@ class DeviceRolloutTests(unittest.TestCase):
         assert "0123456789abcdef" not in deployment.report()
 
     def test_non_complete_find_keeps_rows_non_current(self) -> None:
-        for coverage, output in (
-            ("partial", None),
-            ("unavailable", None),
-            ("failed", "not json"),
-            ("failed", json.dumps({"coverage": "odd"})),
+        for coverage, output, find_exit in (
+            ("partial", None, 0),
+            ("unavailable", None, 1),
+            ("failed", "not json", 0),
+            ("failed", json.dumps({"coverage": "odd"}), 0),
+            ("failed", None, 2),
         ):
-            deployment, code = execute(Runner(coverage=coverage, find_output=output))
+            deployment, code = execute(
+                Runner(coverage=coverage, find_output=output, find_exit=find_exit)
+            )
             assert code == 1
             assert {row[4] for row in checkouts(deployment, skip=("archive",))} == {
                 coverage
@@ -427,147 +434,21 @@ class DeviceRolloutTests(unittest.TestCase):
         assert all("--json -q" in text for text in finds[1:])
 
 
-class RunnerConfigTests(unittest.TestCase):
-    """ci-runners.json documents, their writer, and the judge key builder and pipeline."""
+def test_rollout_without_a_canary_leaves_find_blank() -> None:
+    runner = Runner()
+    machine = rollout.Machine(
+        runner=runner, home=Path("/local"), hostname="workstation"
+    )
+    deployment = rollout.Rollout(
+        {"local": HOSTS["local"]}, machine, check=True, pin=PIN
+    )
+    assert deployment.execute() == 0
+    assert not any("omp find" in " ".join(cmd) for cmd in runner.commands)
+    assert row(deployment, "developer", "omp")[4:] == ["-", "current"]
 
-    def test_ci_runners_row_per_device_and_check_is_read_only(self) -> None:
-        for state in ("missing", "stale"):
-            runner = Runner(runners=state)
-            deployment, code = execute(runner)
-            assert code == 1
-            rows = [item for item in deployment.rows if item[1] == "ci-runners"]
-            assert [item[0] for item in rows] == [
-                "developer",
-                "archive",
-                "ci-host",
-            ]
-            assert {item[5] for item in rows} == {state}
-            assert (
-                f"archive: ci-runners.json {state}; run device_rollout.py without --check"
-                in deployment.report()
-            )
-            writes = [
-                cmd for cmd in runner.commands if "ci-runners.json" in " ".join(cmd)
-            ]
-            assert len(writes) == 3
-            assert all(
-                " check " in " ".join(cmd) and " apply " not in " ".join(cmd)
-                for cmd in writes
-            )
-        runner = Runner(runners="written")
-        deployment, code = execute(runner, check=False)
-        assert code == 0
-        assert row(deployment, "ci-host", "ci-runners")[5] == "current"
-        local, mac, nuc = [
-            cmd for cmd in runner.commands if "ci-runners.json" in " ".join(cmd)
-        ]
-        assert local[0] == sys.executable
-        assert local[4] == "/base/ci-runners.json"
-        assert mac[:6] == [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "archive",
-        ]
-        assert "python3 -c" in mac[6]
-        assert "~/.omp/ci-runners.json" in mac[6]
-        assert nuc[6].startswith("bash -lc ")
 
-    def test_ci_runners_failure_is_nonzero(self) -> None:
-        deployment, code = execute(Runner(runners="Traceback"))
-        assert code == 1
-        assert row(deployment, "developer", "ci-runners")[5] == "failed"
-
-    def test_runner_document_local_on_ci_gate_host_and_ssh_elsewhere(self) -> None:
-        definition = HOSTS["ciRunners"]
-        host = definition["roles"]["ci-gate"]["host"]
-        infisical = {"project": "test-project", "environment": "test-env"}
-        settings = [
-            "CI_GATE_INFISICAL_PROJECT=test-project",
-            "CI_GATE_INFISICAL_ENV=test-env",
-        ]
-        on_host = rollout.runner_document(definition, host, "~/.omp", infisical)[
-            "runners"
-        ]
-        assert on_host["ci-gate"]["wait"] == [
-            "env",
-            *settings,
-            "python3",
-            "~/.omp/scripts/ci_gate.py",
-            "wait",
-            "{repo}",
-            "{sha}",
-            "--timeout",
-            "{timeout}",
-        ]
-        elsewhere = rollout.runner_document(
-            definition, "developer", "/base", infisical
-        )["runners"]
-        prefix = (
-            'bash -lc "' + " ".join(settings) + " python3 ~/.omp/scripts/ci_gate.py "
-        )
-        assert elsewhere["ci-gate"]["submit"] == [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            host,
-            prefix + 'submit {repo} {sha}"',
-        ]
-        assert (
-            elsewhere["ci-gate"]["logs"][-1]
-            == prefix + 'logs {repo} {sha} --tail {tail}"'
-        )
-        for runners in (on_host, elsewhere):
-            for role, spec in definition["roles"].items():
-                assert runners[role]["timeout"] == spec["timeout"]
-            actions = runners["github-actions"]
-            assert [actions[name] for name in ("submit", "wait", "status")] == [
-                None
-            ] * 3
-            assert "--log-failed" in actions["logs"][2]
-            assert actions["logs"][-3:] == ["{repo}", "{sha}", "{tail}"]
-        for bad, named in (
-            ({**definition, "remoteBase": "/abs; rm"}, "remoteBase"),
-            (
-                {**definition, "roles": {"x": {"kind": "ci-gate", "host": "a b"}}},
-                "ssh alias",
-            ),
-            (
-                {**definition, "roles": {"x": {"kind": "other"}}},
-                "unknown ciRunners kind",
-            ),
-            (
-                {**definition, "roles": {"x": {"kind": "github-actions"}}},
-                "positive timeout",
-            ),
-            (
-                {
-                    **definition,
-                    "roles": {"x": {"kind": "github-actions", "timeout": 0}},
-                },
-                "positive timeout",
-            ),
-        ):
-            with self.subTest(named=named), pytest.raises(ValueError, match=named):
-                rollout.runner_document(bad, "developer", "/base", infisical)
-        for setting in (
-            None,
-            {},
-            {"project": "p"},
-            {"project": "p; rm", "environment": "e"},
-            {"project": "p", "environment": ""},
-        ):
-            with (
-                self.subTest(infisical=setting),
-                pytest.raises(ValueError, match="infisical"),
-            ):
-                rollout.runner_document(definition, "developer", "/base", setting)
-
-    def test_shipped_registry_supplies_valid_runner_and_credential_settings(
-        self,
-    ) -> None:
+class JudgeKeySettingsTests(unittest.TestCase):
+    def test_shipped_registry_supplies_judge_key_settings(self) -> None:
         text = MODULE.with_name("device-rollout-hosts.json").read_text()
         registry = json.loads(text)
         source = registry["infisical"]
@@ -575,34 +456,41 @@ class RunnerConfigTests(unittest.TestCase):
         assert "infisicalProject" not in registry["judgeKey"]
         assert registry["judgeKey"]["secret"]
         assert registry["judgeKey"]["provider"]
-        definition = registry["ciRunners"]
-        roles = definition["roles"]
-        assert roles
-        for spec in roles.values():
-            if spec["kind"] == "ci-gate":
-                assert spec["host"] in registry
-        runners = rollout.runner_document(definition, "fixture-client", "/base", source)
-        assert runners["runners"].keys() == roles.keys()
         assert source["project"] not in MODULE.read_text()
-        assert source["project"] not in MODULE.with_name("ci_gate.py").read_text()
 
-    def test_missing_infisical_setting_fails_key_and_runner_rows(self) -> None:
-        hosts = {key: value for key, value in HOSTS.items() if key != "infisical"}
-        pipeline = Pipeline()
+    def test_incomplete_infisical_settings_prevent_key_provisioning(self) -> None:
+        pipeline = Mock()
         machine = rollout.Machine(
-            runner=Runner(runners="written"),
+            runner=Runner(),
             pipeline=pipeline,
             home=Path("/local"),
             hostname="workstation",
-            base=Path("/base"),
         )
-        deployment = rollout.Rollout(hosts, machine, check=False, pin=PIN)
+        for source in (None, {"project": "test-project"}):
+            deployment = rollout.Rollout(
+                {**HOSTS, "infisical": source}, machine, pin=PIN
+            )
+            assert deployment.execute() == 1
+            assert (
+                "the registry's infisical or judgeKey setting is incomplete"
+                in deployment.report()
+            )
+        pipeline.assert_not_called()
+
+    def test_key_pipeline_launch_failure_marks_the_device_blocked(self) -> None:
+        machine = rollout.Machine(
+            runner=Runner(),
+            pipeline=Mock(side_effect=OSError),
+            home=Path("/local"),
+            hostname="workstation",
+        )
+        deployment = rollout.Rollout(HOSTS, machine, pin=PIN)
         assert deployment.execute() == 1
-        assert pipeline.calls == []
-        assert "judge key provisioning failed" in deployment.report()
-        assert {item[5] for item in deployment.rows if item[1] == "ci-runners"} == {
-            "failed"
-        }
+        assert row(deployment, "developer", "omp")[4:] == ["key-failed", "find-blocked"]
+        assert (
+            "judge key provisioning failed (cannot start the key pipeline)"
+            in deployment.report()
+        )
 
 
 class OmpVersionTests(unittest.TestCase):
