@@ -1,5 +1,5 @@
 {
-  "about": "Framework-agnostic adapter conformance spec. Every adapter implements each case as a fixture in its framework and must classify it as stated. 'evidence' names the layer the adapter produces: source (ast-grep patterns), static-cases (the static test-case collector, checked as if every test function were new), run-report (guarded run plus normalised JUnit report), collection (collect-only IDs per tier) or coverage (the pack's coverage checker over a fixture repository: its floor command for TEST.coverage-floor, its ratchet command with the fixture's base commit for TEST.coverage-ratchet). 'expect' is finding (the rule reports it), clean (the rule does not), or a normalised record or collected IDs the adapter must produce; collected IDs are given per language pack. 'forms' gives the idiom each language pack writes the case with; not_expressible means the language has no such idiom, so the case passes for that pack without a fixture. A case without 'forms' is written in every pack's own idiom.",
+  "about": "Framework-agnostic examples for interpreting native tool output and reviewing design. Evidence identifies the relevant source, test collection, run report or coverage output. Forms illustrate the same behavior in different ecosystems where expressible.",
   "cases": [
     {
       "id": "self-mocking-dotted-target",
@@ -311,28 +311,28 @@
       "id": "deferral-approved-by-file",
       "rule": "TEST.tier-selectors",
       "evidence": "collection",
-      "situation": "a test the deferred selector collects is covered by an owner-approved TEST.tier-selectors exception whose path is its file",
+      "situation": "a test the deferred selector collects is covered by an owner-approved deferral record whose path is its file",
       "expect": "clean"
     },
     {
       "id": "deferral-approved-by-test-id",
       "rule": "TEST.tier-selectors",
       "evidence": "collection",
-      "situation": "a test the deferred selector collects is covered by an owner-approved TEST.tier-selectors exception whose path is its exact test ID",
+      "situation": "a test the deferred selector collects is covered by an owner-approved deferral record whose path is its exact test ID",
       "expect": "clean"
     },
     {
       "id": "deferral-unapproved",
       "rule": "TEST.tier-selectors",
       "evidence": "collection",
-      "situation": "a test the deferred selector collects has no TEST.tier-selectors exception naming its test ID or its file",
+      "situation": "a test the deferred selector collects has no deferral record naming its test ID or its file",
       "expect": "finding"
     },
     {
       "id": "coverage-floor-missing",
       "rule": "TEST.coverage-floor",
       "evidence": "coverage",
-      "situation": "no coverage tool config and no proofs.toml [coverage] table sets a floor",
+      "situation": "no coverage threshold is configured or enforced by the CI invocation",
       "expect": "finding"
     },
     {
@@ -345,7 +345,7 @@
         "python": "pyproject.toml [tool.coverage.report] fail_under = 95",
         "typescript": "vitest.config.ts test: { coverage: { thresholds: { lines: 95 } } }",
         "go": ".testcoverage.yml threshold: { total: 95 }",
-        "shell": "proofs.toml [coverage] floor = 95"
+        "shell": "a pinned threshold tool enforces 95 percent on the kcov report"
       }
     },
     {
@@ -359,14 +359,14 @@
       "id": "coverage-floor-below-minimum-excepted",
       "rule": "TEST.coverage-floor",
       "evidence": "coverage",
-      "situation": "the one floor home sets 90 and an unexpired TEST.coverage-floor exception with check minimum has the floor's file as its path",
+      "situation": "the native floor is 90 with an owner-approved brownfield rollout and a future review date",
       "expect": "clean"
     },
     {
       "id": "coverage-floor-exception-expired",
       "rule": "TEST.coverage-floor",
       "evidence": "coverage",
-      "situation": "the one floor home sets 90 and the only TEST.coverage-floor exception for its file expired yesterday (UTC)",
+      "situation": "the native floor is 90 and the approved interim floor’s review date has passed",
       "expect": "finding"
     },
     {
@@ -380,46 +380,14 @@
       "id": "coverage-floor-two-homes",
       "rule": "TEST.coverage-floor",
       "evidence": "coverage",
-      "situation": "the coverage tool config sets a floor and proofs.toml [coverage] also sets one",
-      "expect": "finding",
-      "forms": {
-        "python": "pyproject.toml fail_under = 95 and proofs.toml [coverage] floor = 95",
-        "typescript": "vitest.config.ts test.coverage.thresholds.lines = 95 and proofs.toml [coverage] floor = 95",
-        "go": ".testcoverage.yml threshold.total = 95 and proofs.toml [coverage] floor = 95",
-        "shell": "not_expressible"
-      }
-    },
-    {
-      "id": "coverage-floor-proofs-only-where-tool-has-a-setting",
-      "rule": "TEST.coverage-floor",
-      "evidence": "coverage",
-      "situation": "only proofs.toml [coverage] sets a floor although the pack's coverage tool has its own floor setting, which never reads it",
-      "expect": "finding",
-      "forms": {
-        "python": "proofs.toml [coverage] floor = 95 and no coverage.py fail_under",
-        "typescript": "proofs.toml [coverage] floor = 95 and no Vitest, Jest or c8 threshold",
-        "go": "not_expressible",
-        "shell": "not_expressible"
-      }
-    },
-    {
-      "id": "coverage-floor-not-literal",
-      "rule": "TEST.coverage-floor",
-      "evidence": "coverage",
-      "situation": "the floor setting's value is an identifier, not a number literal",
-      "expect": "finding",
-      "forms": {
-        "python": "not_expressible",
-        "typescript": "vitest.config.ts test: { coverage: { thresholds: { lines: FLOOR } } }",
-        "go": "not_expressible",
-        "shell": "not_expressible"
-      }
+      "situation": "two threshold settings compete for the same coverage scope",
+      "expect": "finding"
     },
     {
       "id": "coverage-floor-report-at-floor",
       "rule": "TEST.coverage-floor",
       "evidence": "coverage",
-      "situation": "proofs.toml [coverage] floor = 95 and the report passed with --report measures exactly 95% of lines",
+      "situation": "the active threshold is 95 percent and the report measures exactly 95% for the configured metric",
       "expect": "clean",
       "forms": {
         "python": "not_expressible",
@@ -432,7 +400,7 @@
       "id": "coverage-floor-report-below",
       "rule": "TEST.coverage-floor",
       "evidence": "coverage",
-      "situation": "proofs.toml [coverage] floor = 95 and the report passed with --report measures under 95% of lines",
+      "situation": "the active threshold is 95 percent and the report measures under 95% for the configured metric",
       "expect": "finding",
       "forms": {
         "python": "not_expressible",
@@ -445,13 +413,13 @@
       "id": "coverage-floor-report-missing",
       "rule": "TEST.coverage-floor",
       "evidence": "coverage",
-      "situation": "proofs.toml [coverage] floor = 95 and the file passed with --report does not exist",
+      "situation": "the active threshold is 95 percent and the file does not exist",
       "expect": "finding",
       "forms": {
         "python": "not_expressible",
         "typescript": "not_expressible",
-        "go": "--report coverage.out with no such file",
-        "shell": "--report cobertura.xml with no such file"
+        "go": "coverage.out with no such file",
+        "shell": "cobertura.xml with no such file"
       }
     },
     {

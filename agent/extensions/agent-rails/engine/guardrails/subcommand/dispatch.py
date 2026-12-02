@@ -148,7 +148,7 @@ SUBCOMMANDS: dict[str, Subcommand] = {
         ("guardrails.commands.test_evidence.coverage_floor",),
         "TEST.coverage-floor in CI: the line coverage floor of each language pack whose "
         "coverage checker the repository lacks, in its one home, at least the catalogue "
-        "minimum and, for a proofs.toml floor, met by each --report FILE",
+        "minimum and, for a floor set in tests.coverage.floor, met by each --report FILE",
     ),
     "affected": Subcommand(
         ("guardrails.commands.affected",),

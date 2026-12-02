@@ -17,7 +17,7 @@ const prBranchesSchema = z.object({
 });
 type PrIdentity = { head: string; repository: string; number: number };
 type PrState = PrIdentity & {
-	base: string; headRef: string; state: string; view: PrView;
+	root: string; base: string; headRef: string; state: string; view: PrView;
 	config: AgentRailsConfig | undefined; ciReason: Refusal | undefined;
 };
 type PrCi = PrState | { reason: Refusal };
@@ -34,10 +34,10 @@ function requiredCiReason(checks: NonNullable<PrView["statusCheckRollup"]>, requ
 	if (named.length && named.every(check => check.result === "SUCCESS")) return undefined;
 	const command = (verb: string) => shellJoin(["python3", CI_RUNNER, verb, runner, pr.repository, pr.head]);
 	const next = runner === "github-actions"
-		? `After babysitting is clean, run gh pr ready ${pr.number} if the PR is draft, then watch the existing check with gh pr checks ${pr.number} --watch.`
-		: `After babysitting is clean, submit once if no run exists: ${command("submit")}. Wait with ${command("wait")} --context ${shellJoin([requiredContext])}.`;
+		? `After babysitting is clean, run gh pr ready ${pr.number} if the PR is draft.`
+		: `After babysitting is clean, submit once if no run exists: ${command("submit")}.`;
 	return refuse("merge-ci", `Agent rails: required CI context "${requiredContext}" is ${named.find(check => check.result !== "SUCCESS")?.result ?? "missing"} for ${pr.head} in ${pr.repository} (runner ${runner}). ` +
-		`${next} ` +
+		`${next} Wait with ${command("wait")} --context ${shellJoin([requiredContext])}. ` +
 		"see skill://git-tool/references/merge-and-recover.md for failures.");
 }
 // The config's ci decides the merge's CI requirement: the exact-head required context when enabled, none when disabled.
@@ -65,15 +65,15 @@ export function prChecks(pi: ExecApi, deps: Deps) {
 		}
 		const config = await deps.configOf(root);
 		return {
-			...identity, base: branches.baseRefName, headRef: branches.headRefName, state: pr.state, config, view: pr,
+			...identity, root, base: branches.baseRefName, headRef: branches.headRefName, state: pr.state, config, view: pr,
 			ciReason: ciReason(pr.statusCheckRollup ?? [], config?.ci, identity),
 		};
 	}
-	const review = localReview(deps.storePath, deps.reviewTransport);
-	function localReviewReason(cwd: string, pr: PrState): Promise<string | undefined> {
+	const review = localReview(deps.storePath, deps.reviewTransport, pi);
+	function localReviewReason(pr: PrState): Promise<string | undefined> {
 		if (!pr.config || pr.config.gates.localReview === false) return Promise.resolve(undefined);
 		const { baseRefOid, title, body } = pr.view;
-		return review({ cwd, repo: pr.repository, pr: pr.number, head: pr.head, base: baseRefOid, title, body });
+		return review({ cwd: pr.root, repo: pr.repository, pr: pr.number, head: pr.head, base: baseRefOid, title, body });
 	}
 	async function babysitStatus(cwd: string, selector: string): Promise<PrStatus> {
 		const pr = await read(cwd, selector);
@@ -88,11 +88,12 @@ export function prChecks(pi: ExecApi, deps: Deps) {
 		const pr = await read(cwd, selector);
 		if (!("head" in pr)) return { status: "waiting" };
 		if (pr.state !== "OPEN") return { status: "met" };
-		const reason = await localReviewReason(cwd, pr);
+		const reason = await localReviewReason(pr);
 		return reason ? { status: "unmet", reason } : { status: "waiting" };
 	}
 	return {
 		read, babysitStatus, reviewStatus,
+		reviewThreadsReason: (cwd: string, pr: PrState) => reviewThreadsReason(pi, cwd, pr),
 		async isOpen(cwd: string, branch: string): Promise<boolean> {
 			const pr = await read(cwd, branch).catch(() => undefined);
 			return pr !== undefined && "head" in pr && pr.state === "OPEN";
@@ -100,7 +101,7 @@ export function prChecks(pi: ExecApi, deps: Deps) {
 		async beforeJudgments(cwd: string, args: string[], head: string, pr: PrState): Promise<Refusal | undefined> {
 			return policyMergeReason(args, head, pr) ??
 				await reviewThreadsReason(pi, cwd, pr) ??
-				coded("merge-local-review", await localReviewReason(cwd, pr));
+				coded("merge-local-review", await localReviewReason(pr));
 		},
 	};
 }

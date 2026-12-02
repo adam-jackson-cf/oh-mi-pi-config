@@ -6,6 +6,7 @@ the exemption reading the checkers use.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -79,6 +80,7 @@ SCHEMA: dict[str, Any] = {
     "coverage": {
         "scope": "texts",
         "where": "text",
+        "floor?": "positive",
     },
     "guards": {"process": "text", "network": "text", "user_data": "text"},
     "environments": {
@@ -154,7 +156,7 @@ RETIRED_PYTHON_KEYS = {
 }
 COVERAGE_FLOOR_HOME = (
     "the harness reads the coverage floor from its one home, the coverage tool's own "
-    "setting, else proofs.toml [coverage] floor (TEST.coverage-floor); set it there"
+    "setting, else tests.coverage.floor when the tool has no threshold (TEST.coverage-floor); set it there"
 )
 RATCHET_EXCEPTION = (
     "record an exception for TEST.coverage-ratchet on the path with check pragma, "
@@ -450,6 +452,8 @@ def number_problem(value: object, kind: str) -> str | None:
         return "must be a number"
     if kind == "integer" and not isinstance(value, int):
         return "must be an integer"
+    if isinstance(value, float) and not math.isfinite(value):
+        return "must be finite"
     if kind == "positive" and value <= 0:
         return "must be greater than 0"
     return None

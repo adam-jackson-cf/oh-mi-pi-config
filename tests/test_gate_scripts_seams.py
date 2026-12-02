@@ -39,20 +39,20 @@ if name == "uv" and sys.argv[1:5] in (
     os.execv(sys.executable, [sys.executable, *sys.argv[4:]])
 if name == "uv" and "--collect-only" in sys.argv:
     sys.exit(int(os.environ.get("FAKE_COLLECT", "5")))
-if os.environ.get("FAKE_OVERLAP"):
+if os.environ.get("FAKE_T2"):
     framework = None
     if entry[:2] == ["bun", "test"]:
         framework = "bun"
     if entry[:4] == ["uv", "run", "--locked", "pytest"]:
         framework = "pytest"
     if framework:
-        release = pathlib.Path(os.environ["FAKE_LOG"]).with_name("release")
+        release = pathlib.Path(os.environ["FAKE_LOG"]).with_name("release-" + framework)
         stream = sys.stdout if framework == "bun" else sys.stderr
         print(framework + " first", file=stream, flush=True)
         while not release.exists():
             time.sleep(.01)
         print(framework + " last", flush=True)
-        sys.exit(7 if os.environ["FAKE_OVERLAP"] == framework else 0)
+        sys.exit(7 if os.environ["FAKE_T2"] == framework else 0)
 if os.environ.get("FAKE_AUDIT_FAIL") in entry:
     sys.exit(1)
 if sys.argv[1:] in (["--version"], ["env", "GOVERSION"]):
@@ -215,30 +215,36 @@ def test_t2_frameworks_stream_live_output_and_propagate_failures(
 ) -> None:
     root, env = checkout
     log = Path(env["FAKE_LOG"]).with_name("output")
-    release = log.with_name("release")
     with log.open("wb") as output:
         child = start_logged(
             ["bash", "scripts/run-test-tier.sh", "t2"],
             output=output,
             cwd=root,
-            env={**env, "FAKE_OVERLAP": failing},
+            env={**env, "FAKE_T2": failing},
         )
-    try:
+
+    def wait_for(lines: list[str]) -> None:
         deadline = time.monotonic() + 10
-        while set(log.read_text().splitlines()) != {"bun first", "pytest first"}:
+        while log.read_text().splitlines() != lines:
             assert child.poll() is None, log.read_text()
-            assert time.monotonic() < deadline, "T2 output did not stream live"
+            assert time.monotonic() < deadline, log.read_text()
             time.sleep(0.01)
+
+    try:
+        wait_for(["bun first"])
+        log.with_name("release-bun").touch()
+        if failing != "bun":
+            wait_for(["bun first", "bun last", "pytest first"])
     finally:
-        release.touch()
+        for framework in ("bun", "pytest"):
+            log.with_name(f"release-{framework}").touch()
         code = child.wait(timeout=PROCESS_TIMEOUT)
     output_text = log.read_text()
     assert code == (0 if failing == "none" else 7), output_text
-    assert sorted(output_text.splitlines()) == [
+    assert output_text.splitlines() == [
         "bun first",
         "bun last",
-        "pytest first",
-        "pytest last",
+        *([] if failing == "bun" else ["pytest first", "pytest last"]),
     ]
 
 

@@ -13,7 +13,11 @@
         "head_owned_directory_or_module_preserves_term": true,
         "no_exemption_list": true
       },
-      "summary": "Reject retired path and defined names left in a renamed folder or file."
+      "summary": "Reject retired path and defined names left in a renamed folder or file.",
+      "remediation": {
+        "root_cause": "A rename updated the owning path while references still use its retired name",
+        "fix": "Update imports, routes, configuration and documentation together with the renamed owner"
+      }
     },
     {
       "id": "STRUCT.dependency-direction",
@@ -26,7 +30,11 @@
         "event_scope": "added and renamed paths only; content edits do not trigger structure; explicit CLI paths or no-path full scans remain available",
         "diagnostic_names_file_edge_and_fix": true
       },
-      "summary": "Reject dependencies outside the target's declared layer direction."
+      "summary": "Reject dependencies outside the target's declared layer direction.",
+      "remediation": {
+        "root_cause": "A higher responsibility is imported from a layer that should remain independent",
+        "fix": "Move the shared contract lower and depend on it through allowed layers"
+      }
     },
     {
       "id": "STRUCT.folder-placement",
@@ -40,7 +48,11 @@
         "diagnostic_names_file_and_destination": true,
         "grab_bag_folder_words_source": "house_style_banned_words"
       },
-      "summary": "Require files to live under their declared capability owner."
+      "summary": "Require files to live under their declared capability owner.",
+      "remediation": {
+        "root_cause": "Files were placed by technical kind instead of their owning capability",
+        "fix": "Move the files under their declared capability and update references to them"
+      }
     },
     {
       "id": "STRUCT.single-owner-placement",
@@ -64,7 +76,11 @@
           }
         }
       },
-      "summary": "Move a shared-tier module read by exactly one part under that owner."
+      "summary": "Move a shared-tier module read by exactly one part under that owner.",
+      "remediation": {
+        "root_cause": "A module was placed in shared code before it had multiple consumers",
+        "fix": "Move the module below its sole owner and update that owner’s imports"
+      }
     },
     {
       "id": "STRUCT.sibling-isolation",
@@ -88,7 +104,11 @@
           }
         }
       },
-      "summary": "Reject imports between distinct parts on the same tier."
+      "summary": "Reject imports between distinct parts on the same tier.",
+      "remediation": {
+        "root_cause": "A sibling reaches into another capability instead of using a lower contract",
+        "fix": "Extract the common responsibility into a lower shared layer both can import"
+      }
     },
     {
       "id": "NAME.conventions",
@@ -105,12 +125,16 @@
           "match": "the whole nonempty parent token sequence occurs contiguously and in order anywhere in the child directory name or file stem token sequence",
           "tokens": "split on underscores, hyphens, dots, ASCII lowercase-or-digit to uppercase boundaries, and acronym-to-capitalized-word boundaries; discard empty tokens and compare case-insensitively",
           "files": "the final path segment uses its house-style stem (before the first dot, except dotfiles)",
-          "conventions": "language convention packs exempt Python __init__.py and __main__.py and Go package filenames from parent repetition; other exceptions require an owner-approved reason in proofs.toml exceptions; TypeScript role-suffix files (billing/billing.service.ts) are not exempt: name them for the role (billing/service.ts)",
+          "conventions": "Language packs exempt Python __init__.py and __main__.py and Go package filenames. Record other owner-approved exceptions in the owning naming tool. Name a TypeScript role file for the role, such as billing/service.ts.",
           "check": "child-repeats-parent",
           "whole_words_only": "a single-token parent counts as a whole word in a longer child (audit/log_audit), never as a substring (rail/railways); partial or reordered multi-token parents do not count"
         }
       },
-      "summary": "Enforce the target's explicit file, folder, and symbol naming conventions."
+      "summary": "Enforce the target's explicit file, folder, and symbol naming conventions.",
+      "remediation": {
+        "root_cause": "Names drifted from the domain vocabulary or repeat their owning folder",
+        "fix": "Choose names that express the responsibility and apply them consistently across references"
+      }
     },
     {
       "id": "TEST.placement",
@@ -124,27 +148,52 @@
         "fixtures_and_support_under_declared_layout": true,
         "t2_files_map_to_declared_ownership_areas": true
       },
-      "summary": "Place tests with their declared behavior owner and test tier."
+      "summary": "Place tests with their declared behavior owner and test tier.",
+      "remediation": {
+        "root_cause": "Test files or support data were organized separately from their behavior owner",
+        "fix": "Move tests and their data together to the declared owner and tier"
+      }
     },
     {
       "id": "TEST.budget.t1-time",
-      "kind": "bespoke",
+      "kind": "process",
       "applicability": "always",
       "evidence_kind": "git_hook",
       "contract": {
-        "input": "normalised_junit_run_report",
-        "limit_source": "config_tests_fast_tier_budget_machines",
-        "machine_id": "deterministic_local_probe_of_platform_cpu_model_and_runtime_version",
-        "baseline_runs_min": 5,
-        "limit_increase_requires_owner_approval": true,
-        "local_commit_blocks_over_approved_limit": true,
-        "gate": "local_commit_only",
-        "ci_never_measures_or_reports_timing": true,
-        "missing_invalid_or_stale_report_is_failure": true,
-        "measurement": "t1_wall_clock_seconds",
-        "unknown_machine_report_only_with_record_baseline_prompt": true
+        "gate": "local_commit",
+        "scope": "full_t1",
+        "default_max_seconds": 120,
+        "limit_source": "default_or_owner_approved_measured_local_limit",
+        "measurement": "elapsed_wall_clock_seconds_around_full_t1_invocation",
+        "report_elapsed_and_limit": true,
+        "over_budget_fails": true,
+        "hang_timeout_is_separate": true
       },
-      "summary": "Block a local commit when the T1 tier exceeds the machine's recorded wall-clock limit."
+      "summary": "Block a local commit when full T1 exceeds the agreed local wall-clock limit.",
+      "remediation": {
+        "root_cause": "Repeated setup, real waits or excess work increased full T1 elapsed time",
+        "fix": "Profile the full suite and eliminate repeated work, contention and real waits"
+      }
+    },
+    {
+      "id": "TEST.budget.ci-time",
+      "kind": "process",
+      "applicability": "always",
+      "evidence_kind": "local_ci",
+      "contract": {
+        "gate": "--tier ci",
+        "limit_source": "owner_approved_per_repository",
+        "default_target_max_seconds": 300,
+        "measurement": "CI wall-clock time from job start through pinned environment setup and all checks, excluding queue time",
+        "report_elapsed_and_limit_even_on_failure": true,
+        "over_budget_fails": true,
+        "hang_timeout_is_separate": true
+      },
+      "summary": "Measure and report clean-room CI wall-clock time and enforce the approved repository budget.",
+      "remediation": {
+        "root_cause": "Environment preparation or unnecessary test work pushed CI beyond its approved duration",
+        "fix": "Profile the clean job, streamline locked setup and remove redundant suite work"
+      }
     },
     {
       "id": "TEST.growth.justified",
@@ -174,7 +223,11 @@
         "diagnostic_names_test_and_rename_or_remove_fix": true,
         "truthfulness_judged_outside_check": true
       },
-      "summary": "Require every added test function to name the behavior it proves."
+      "summary": "Require every added test function to name the behavior it proves.",
+      "remediation": {
+        "root_cause": "New tests were named for implementation details or added without a behavior",
+        "fix": "Name each observable behavior and reuse parameter rows for equivalent paths"
+      }
     },
     {
       "id": "TEST.duplicate-path",
@@ -192,7 +245,11 @@
         "duplicate_fingerprint_is_failure": true,
         "diagnostic_names_both_tests_and_merge_or_remove_fix": true
       },
-      "summary": "Reject new tests duplicating an existing call path and assertion."
+      "summary": "Reject new tests duplicating an existing call path and assertion.",
+      "remediation": {
+        "root_cause": "Several tests exercise equivalent inputs and assertions along the same public path",
+        "fix": "Combine equivalent cases and retain assertions for distinct behavior and input classes"
+      }
     },
     {
       "id": "GATE.enforced",
@@ -200,22 +257,42 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "configuration": "proofs.toml claim enforced_by and canary",
-        "every_claim_names_a_deterministic_blocking_point": true,
-        "blocking_points": [
-          "installed_git_hook",
-          "ci_status_required_by_host_protection",
-          "host_setting",
-          "later_job_blocking_only_what_it_gates"
-        ],
-        "instructions_documentation_and_agent_rules_never_count": true,
-        "point_reference_present_in_the_point_file": true,
-        "canary_runs_through_the_check_entrypoint": true,
-        "hook_points_need_installation_check_in_every_clone": true,
+        "model": "Option A Clean-Room CI",
+        "commit": {
+          "invocation": "--tier commit",
+          "trigger": "installed Git commit hook",
+          "checks": [
+            "linters",
+            "formatters",
+            "typecheckers",
+            "structure and naming",
+            "dependency audit",
+            "full T1 within TEST.budget.t1-time",
+            "affected T2 (full T2 if impact is unknown)"
+          ]
+        },
+        "ci": {
+          "invocation": "--tier ci",
+          "trigger": "once per ready PR revision",
+          "checks": [
+            "full T1",
+            "full T2",
+            "coverage floor",
+            "dependency audit"
+          ],
+          "environment": "clean checkout with pinned runtime, tools and locked dependencies",
+          "host": "owner chooses local container runner such as ci-gate or GitHub Actions Draft to Ready",
+          "budget_rule": "TEST.budget.ci-time"
+        },
+        "check_only": true,
         "nonzero_exit_blocks": true,
-        "check_only": true
+        "t3": "post-merge, scheduled or release-tag only and never merge-blocking"
       },
-      "summary": "Bind every verification claim to a deterministic point that runs it and blocks on failure."
+      "summary": "Enforce Option A through the installed commit hook and the required clean-room CI status.",
+      "remediation": {
+        "root_cause": "Native checks were configured but the hook or required CI omitted them",
+        "fix": "Wire the commit and clean-room tiers to blocking entrypoints and exercise both"
+      }
     },
     {
       "id": "GATE.parity",
@@ -223,34 +300,22 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "configuration": "proofs.toml claim enforced_by",
-        "points_enforcing_one_claim_invoke_the_same_command": true,
-        "ci_runs_every_check_the_local_point_runs": "except git_hook-only rules (TEST.budget.*), which CI never runs",
-        "parallel_jobs_use_one_runner_with_tier_selectors_only": true,
-        "parallel_aggregate_depends_on_every_tier_job": true,
-        "parallel_aggregate_always_runs": true,
-        "parallel_aggregate_fails_on_failed_cancelled_or_skipped_tiers": true,
-        "scope": "full_t1_and_t2_suite_except_deferred_t2_on_every_push_and_pull_request",
-        "nonzero_exit_propagates": true,
-        "every_ci_runner_calls_the_check_entrypoint": true,
-        "runner_holds_registration_and_the_entrypoint_call_only": true
+        "model": "Option A Clean-Room CI",
+        "commit_tier": "--tier commit",
+        "ci_tier": "--tier ci",
+        "same_entrypoint_for_hook_and_ci": true,
+        "shared_checks_use_same_native_configs_and_pins": true,
+        "commit_scope": "static checks, dependency audit, budgeted full T1 and affected T2",
+        "ci_scope": "full T1 and T2, coverage floor and dependency audit in a clean pinned environment at PR readiness",
+        "ci_host": "local container runner or GitHub Actions Draft to Ready, approved at setup",
+        "preserve_existing_required_ci_checks": true,
+        "nonzero_exit_propagates": true
       },
-      "summary": "Make every point that enforces a claim run the same command, with CI running the full set."
-    },
-    {
-      "id": "GATE.self-check",
-      "kind": "process",
-      "applicability": "always",
-      "evidence_kind": "local_ci",
-      "contract": {
-        "configuration": "the proofs.toml claim covering GATE.self-check, with a ci point",
-        "validator_runs_in_its_own_ci_job": true,
-        "job_status_is_its_claims_ci_status": true,
-        "status_required_by_host_protection": "GIT.required-checks",
-        "validator_runs_from_the_repo_without_the_skill": true,
-        "ci_run_compares_claims_with_the_base_commit": "the CI validator job passes --base; a rule pattern a claim held at the base commit and no claim holds now fails unless a [[not_applicable]] entry or an unexpired check = \"claim\" exception names it"
-      },
-      "summary": "Run the repo's proofs validator as its own required CI status so removing it blocks merges."
+      "summary": "Use one entrypoint and shared native commands with deliberate tier selection.",
+      "remediation": {
+        "root_cause": "The hook and CI evolved their own commands and diverged in selection",
+        "fix": "Route both enforcement points through one entrypoint using shared native configurations"
+      }
     },
     {
       "id": "GIT.required-checks",
@@ -259,13 +324,17 @@
       "evidence_kind": "host_query",
       "contract": {
         "protected_branch": "resolved_default_branch",
-        "required_status_checks": "every_ci_status_named_by_a_proofs_claim",
+        "required_status_checks": "clean-room CI status on the tested revision plus existing required statuses",
         "merge_blocked_until_required_checks_pass": true,
         "proof": "live_host_query_naming_every_required_status",
         "auto_merge_enabled_where_supported": true,
         "rebase_merge_enabled_where_supported": true
       },
-      "summary": "Require every claim's CI status, the validator's included, before merging into the protected branch."
+      "summary": "Require the clean-room CI status before merging into the protected branch.",
+      "remediation": {
+        "root_cause": "The branch rules permit merge before the tested revision earns its status",
+        "fix": "Require the stable clean-room CI status from the approved publishing source"
+      }
     },
     {
       "id": "FANOUT.general",
@@ -277,11 +346,10 @@
         "max_non_stdlib_dependencies": 10
       },
       "summary": "Bound non-stdlib architectural imports.",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/fanout.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "A module imports collaborators across too many responsibilities and dependency layers",
+        "fix": "Move cohesive work to its owner and narrow the imported contracts"
+      }
     },
     {
       "id": "FANOUT.large-module",
@@ -294,11 +362,10 @@
         "max_non_stdlib_dependencies": 3
       },
       "summary": "Use a tighter fan-out limit for large modules.",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/fanout.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "A large module accumulated unrelated operations with independent sets of dependencies",
+        "fix": "Split the module by responsibility and keep each dependency with its owner"
+      }
     },
     {
       "id": "MYPY.SETTING.exclude",
@@ -309,7 +376,11 @@
         "target_exclusions_with_non_maintained_path_rationales_required": true,
         "maintained_source_must_not_be_excluded": true
       },
-      "summary": "Preserve or deliberately adapt mypy setting exclude."
+      "summary": "Preserve or deliberately adapt mypy setting exclude.",
+      "remediation": {
+        "root_cause": "The active mypy configuration or invocation lets SETTING.exclude drift from the repository policy",
+        "fix": "Apply the catalogue setting for SETTING.exclude in the active mypy configuration and confirm it is used"
+      }
     },
     {
       "id": "MYPY.SETTING.mypy_path",
@@ -320,7 +391,11 @@
         "target_maintained_source_roots_required": true,
         "all_maintained_import_roots_must_be_covered": true
       },
-      "summary": "Preserve or deliberately adapt mypy setting mypy_path."
+      "summary": "Preserve or deliberately adapt mypy setting mypy_path.",
+      "remediation": {
+        "root_cause": "The active mypy configuration or invocation lets SETTING.mypy_path drift from the repository policy",
+        "fix": "Apply the catalogue setting for SETTING.mypy_path in the active mypy configuration and confirm it is used"
+      }
     },
     {
       "id": "MYPY.SETTING.python_version",
@@ -330,7 +405,11 @@
       "contract": {
         "target_supported_python_version_required": true
       },
-      "summary": "Preserve or deliberately adapt mypy setting python_version."
+      "summary": "Preserve or deliberately adapt mypy setting python_version.",
+      "remediation": {
+        "root_cause": "The active mypy configuration or invocation lets SETTING.python_version drift from the repository policy",
+        "fix": "Apply the catalogue setting for SETTING.python_version in the active mypy configuration and confirm it is used"
+      }
     },
     {
       "id": "MYPY.SETTING.show_error_codes",
@@ -340,7 +419,11 @@
       "contract": {
         "value": "True"
       },
-      "summary": "Preserve or deliberately adapt mypy setting show_error_codes."
+      "summary": "Preserve or deliberately adapt mypy setting show_error_codes.",
+      "remediation": {
+        "root_cause": "The active mypy configuration or invocation lets SETTING.show_error_codes drift from the repository policy",
+        "fix": "Apply the catalogue setting for SETTING.show_error_codes in the active mypy configuration and confirm it is used"
+      }
     },
     {
       "id": "MYPY.follow_imports",
@@ -355,7 +438,11 @@
         "untyped_third_party": "follow_untyped_imports",
         "in_repo_third_party_stubs_forbidden": true
       },
-      "summary": "Follow every import: report errors in first-party modules, keep third-party types but hide their errors (installed packages are silent by default; vendored copies need a named silent override); never skip imports. Third-party types come from upstream: the package's own annotations (follow_untyped_imports for a named package without py.typed) or a published stub package; never stubs or shims maintained in the repo."
+      "summary": "Follow every import: report errors in first-party modules, keep third-party types but hide their errors (installed packages are silent by default; vendored copies need a named silent override); never skip imports. Third-party types come from upstream: the package's own annotations (follow_untyped_imports for a named package without py.typed) or a published stub package; never stubs or shims maintained in the repo.",
+      "remediation": {
+        "root_cause": "Imports are skipped or first-party errors are silenced by overly broad overrides",
+        "fix": "Follow first-party imports normally and scope third-party typing policy to named dependencies"
+      }
     },
     {
       "id": "MYPY.module-overrides",
@@ -368,7 +455,11 @@
         "published_stub_package_before_ignore_missing_imports": true,
         "unscoped_exceptions_forbidden": true
       },
-      "summary": "Scope missing-import and decorator exceptions to named modules. ignore_missing_imports only for a package with no annotations and no published stub package."
+      "summary": "Scope missing-import and decorator exceptions to named modules. ignore_missing_imports only for a package with no annotations and no published stub package.",
+      "remediation": {
+        "root_cause": "An unscoped override hides missing types across unrelated first-party or typed packages",
+        "fix": "Narrow overrides to the named untyped dependency after checking for published types"
+      }
     },
     {
       "id": "MYPY.package-coverage",
@@ -380,7 +471,11 @@
         "all_maintained_packages_must_be_checked": true,
         "package_list_drift_is_failure": true
       },
-      "summary": "Type-check every maintained package and fail on package-list drift."
+      "summary": "Type-check every maintained package and fail on package-list drift.",
+      "remediation": {
+        "root_cause": "A maintained package was added without updating the configured type-check roots",
+        "fix": "Include every maintained package in the mypy invocation and check discovery"
+      }
     },
     {
       "id": "MYPY.strict",
@@ -390,7 +485,11 @@
       "contract": {
         "value": "True"
       },
-      "summary": "Enforce strict typing behavior."
+      "summary": "Enforce strict typing behavior.",
+      "remediation": {
+        "root_cause": "The active mypy configuration or invocation lets strict drift from the repository policy",
+        "fix": "Apply the catalogue setting for strict in the active mypy configuration and confirm it is used"
+      }
     },
     {
       "id": "MYPY.warn_unused_ignores",
@@ -400,7 +499,11 @@
       "contract": {
         "value": "True"
       },
-      "summary": "Enforce warn_unused_ignores typing behavior."
+      "summary": "Enforce warn_unused_ignores typing behavior.",
+      "remediation": {
+        "root_cause": "The active mypy configuration or invocation lets warn_unused_ignores drift from the repository policy",
+        "fix": "Apply the catalogue setting for warn_unused_ignores in the active mypy configuration and confirm it is used"
+      }
     },
     {
       "id": "PARITY.lock-version",
@@ -412,7 +515,11 @@
         "version_sync": true,
         "applies_when": "a manifest whose own version its lock records: package.json with its manager's lock, or pyproject.toml with uv.lock; go.sum records no module version, so Go has none"
       },
-      "summary": "Fail when package metadata and lockfile versions drift."
+      "summary": "Fail when package metadata and lockfile versions drift.",
+      "remediation": {
+        "root_cause": "Package metadata was edited independently of the dependency tool’s lockfile update",
+        "fix": "Regenerate the lockfile with the pinned manager and commit it with metadata"
+      }
     },
     {
       "id": "PRETTIER.version",
@@ -425,7 +532,11 @@
         "tracked_markdown_yaml": true,
         "tracked_javascript_typescript_source": "unless a kept Biome or dprint config already formats it"
       },
-      "summary": "In a repo with a JavaScript or TypeScript toolchain, pin and invoke Prettier for maintained Markdown, YAML and JavaScript or TypeScript source."
+      "summary": "In a repo with a JavaScript or TypeScript toolchain, pin and invoke Prettier for maintained Markdown, YAML and JavaScript or TypeScript source.",
+      "remediation": {
+        "root_cause": "Different environments resolve different formatter versions from an unpinned tool declaration",
+        "fix": "Pin one exact Prettier version and run its check command on maintained files"
+      }
     },
     {
       "id": "PYQ200",
@@ -436,11 +547,10 @@
         "max_lines": 700
       },
       "summary": "Class length at most 700 lines",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "One class accumulated behaviors that belong to several independently named responsibilities",
+        "fix": "Extract cohesive responsibilities into smaller collaborators reached through the public interface"
+      }
     },
     {
       "id": "PYQ203",
@@ -451,11 +561,10 @@
         "max_attributes": 12
       },
       "summary": "Instance attributes at most 12",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "The class holds state for multiple responsibilities and unrelated operation stages",
+        "fix": "Group related state with its owning collaborator and pass operation inputs directly"
+      }
     },
     {
       "id": "PYQ220",
@@ -467,11 +576,10 @@
         "languages": "python only; Go subprocess calls are GOLANGCI forbidigo exec.Command, and TypeScript has no counterpart"
       },
       "summary": "Subprocess calls stay in approved seam wrappers",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "Product logic starts processes directly and duplicates responsibility for process lifecycle",
+        "fix": "Route calls through the approved production runner with bounded waits and explicit results"
+      }
     },
     {
       "id": "PYQ221",
@@ -483,11 +591,10 @@
         "languages": "python only; Go has no dynamic imports, and TypeScript has no dynamic-import rule"
       },
       "summary": "Dynamic imports stay in adapter modules",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "Feature modules load implementations dynamically instead of taking dependencies through their interface",
+        "fix": "Keep dynamic loading in its owning adapter and pass the dependency explicitly"
+      }
     },
     {
       "id": "PYQ230",
@@ -498,11 +605,10 @@
         "named_callable_aliases_required": true
       },
       "summary": "Contract callables use named aliases",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "Several inline callable annotations obscure a repeated contract between collaborating modules",
+        "fix": "Define a named callable alias at the contract owner and reuse it"
+      }
     },
     {
       "id": "PYQ231",
@@ -513,11 +619,10 @@
         "prohibit_any_collaborator_boundary": true
       },
       "summary": "Collaborator contracts do not use Any",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "A collaborator accepts unrestricted values because its interface omits their actual shape",
+        "fix": "Declare the concrete type or a protocol that captures the required behavior"
+      }
     },
     {
       "id": "PYQ299",
@@ -528,11 +633,10 @@
         "parse_error_is_failure": true
       },
       "summary": "Undecodable source fails closed",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/code_rules.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "Source encoding is invalid or an input was saved in the wrong format",
+        "fix": "Save maintained source in the supported encoding and rerun native checks"
+      }
     },
     {
       "id": "PYS000",
@@ -543,11 +647,10 @@
         "parse_error_is_failure": true
       },
       "summary": "Unparsable source fails closed",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/scalability.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "Source contains syntax the declared Python runtime cannot parse or execute",
+        "fix": "Correct the syntax for the supported runtime and rerun static checks"
+      }
     },
     {
       "id": "PYS250",
@@ -558,11 +661,10 @@
         "max_loop_depth": 2
       },
       "summary": "Nested loop and comprehension depth at most 2",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/scalability.py"
-        }
-      ]
+      "remediation": {
+        "root_cause": "Nested iteration combines traversal, filtering and transformation in one growing routine",
+        "fix": "Extract independent transformations and index repeated lookups to reduce nesting"
+      }
     },
     {
       "id": "RUFF.FORMAT.indent-style",
@@ -572,7 +674,11 @@
       "contract": {
         "value": "space"
       },
-      "summary": "Enforce the indent-style formatting behavior."
+      "summary": "Enforce the indent-style formatting behavior.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets FORMAT.indent-style drift from the repository policy",
+        "fix": "Apply the catalogue setting for FORMAT.indent-style in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.FORMAT.line-ending",
@@ -582,7 +688,11 @@
       "contract": {
         "value": "auto"
       },
-      "summary": "Enforce the line-ending formatting behavior."
+      "summary": "Enforce the line-ending formatting behavior.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets FORMAT.line-ending drift from the repository policy",
+        "fix": "Apply the catalogue setting for FORMAT.line-ending in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.FORMAT.quote-style",
@@ -592,7 +702,11 @@
       "contract": {
         "value": "double"
       },
-      "summary": "Enforce the quote-style formatting behavior."
+      "summary": "Enforce the quote-style formatting behavior.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets FORMAT.quote-style drift from the repository policy",
+        "fix": "Apply the catalogue setting for FORMAT.quote-style in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.IGNORES",
@@ -621,7 +735,11 @@
           ]
         }
       },
-      "summary": "Carry only justified lint exceptions; detect added suppressions."
+      "summary": "Carry only justified lint exceptions; detect added suppressions.",
+      "remediation": {
+        "root_cause": "An unscoped ignore hides more lint findings than the approved exception needs",
+        "fix": "Remove blanket ignores and narrow approved exceptions to the smallest owned scope"
+      }
     },
     {
       "id": "RUFF.ISORT.combine-as-imports",
@@ -631,7 +749,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Enforce the combine-as-imports import-order behavior."
+      "summary": "Enforce the combine-as-imports import-order behavior.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ISORT.combine-as-imports drift from the repository policy",
+        "fix": "Apply the catalogue setting for ISORT.combine-as-imports in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.ISORT.force-single-line",
@@ -641,7 +763,11 @@
       "contract": {
         "value": false
       },
-      "summary": "Enforce the force-single-line import-order behavior."
+      "summary": "Enforce the force-single-line import-order behavior.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ISORT.force-single-line drift from the repository policy",
+        "fix": "Apply the catalogue setting for ISORT.force-single-line in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.ISORT.known-first-party",
@@ -652,7 +778,11 @@
         "target_maintained_first_party_package_names_required": true,
         "equivalent": "Ruff src lists every maintained import root, so its packages are first-party by default; known-first-party names only import roots src cannot list, read from the kept config or the owner, never guessed"
       },
-      "summary": "Enforce the known-first-party import-order behavior."
+      "summary": "Enforce the known-first-party import-order behavior.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ISORT.known-first-party drift from the repository policy",
+        "fix": "Apply the catalogue setting for ISORT.known-first-party in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.ISORT.split-on-trailing-comma",
@@ -662,7 +792,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Enforce the split-on-trailing-comma import-order behavior."
+      "summary": "Enforce the split-on-trailing-comma import-order behavior.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ISORT.split-on-trailing-comma drift from the repository policy",
+        "fix": "Apply the catalogue setting for ISORT.split-on-trailing-comma in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.LIMIT.max-args",
@@ -673,7 +807,11 @@
         "selector": "PLR0913",
         "value": 5
       },
-      "summary": "Enable the Ruff PLR0913 rule with the max-args limit."
+      "summary": "Enable the Ruff PLR0913 rule with the max-args limit.",
+      "remediation": {
+        "root_cause": "The PLR0913 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for PLR0913 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.LIMIT.max-branches",
@@ -684,7 +822,11 @@
         "selector": "PLR0912",
         "value": 12
       },
-      "summary": "Enable the Ruff PLR0912 rule with the max-branches limit."
+      "summary": "Enable the Ruff PLR0912 rule with the max-branches limit.",
+      "remediation": {
+        "root_cause": "The PLR0912 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for PLR0912 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.LIMIT.max-locals",
@@ -695,7 +837,11 @@
         "selector": "PLR0914",
         "value": 15
       },
-      "summary": "Enable the Ruff PLR0914 rule with the max-locals limit."
+      "summary": "Enable the Ruff PLR0914 rule with the max-locals limit.",
+      "remediation": {
+        "root_cause": "The PLR0914 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for PLR0914 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.LIMIT.max-positional-args",
@@ -706,7 +852,11 @@
         "selector": "PLR0917",
         "value": 5
       },
-      "summary": "Enable the Ruff PLR0917 rule with the max-positional-args limit."
+      "summary": "Enable the Ruff PLR0917 rule with the max-positional-args limit.",
+      "remediation": {
+        "root_cause": "The PLR0917 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for PLR0917 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.LIMIT.max-public-methods",
@@ -717,7 +867,11 @@
         "selector": "PLR0904",
         "value": 20
       },
-      "summary": "Enable the Ruff PLR0904 rule with the max-public-methods limit."
+      "summary": "Enable the Ruff PLR0904 rule with the max-public-methods limit.",
+      "remediation": {
+        "root_cause": "The PLR0904 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for PLR0904 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.LIMIT.max-returns",
@@ -728,7 +882,11 @@
         "selector": "PLR0911",
         "value": 6
       },
-      "summary": "Enable the Ruff PLR0911 rule with the max-returns limit."
+      "summary": "Enable the Ruff PLR0911 rule with the max-returns limit.",
+      "remediation": {
+        "root_cause": "The PLR0911 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for PLR0911 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.LIMIT.max-statements",
@@ -739,7 +897,11 @@
         "selector": "PLR0915",
         "value": 50
       },
-      "summary": "Enable the Ruff PLR0915 rule with the max-statements limit."
+      "summary": "Enable the Ruff PLR0915 rule with the max-statements limit.",
+      "remediation": {
+        "root_cause": "The PLR0915 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for PLR0915 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.ROOT.exclude",
@@ -765,7 +927,11 @@
         "target_additional_exclusions_with_non_maintained_path_rationales_required": true,
         "maintained_source_must_not_be_excluded": true
       },
-      "summary": "Preserve or deliberately adapt Ruff root setting exclude."
+      "summary": "Preserve or deliberately adapt Ruff root setting exclude.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ROOT.exclude drift from the repository policy",
+        "fix": "Apply the catalogue setting for ROOT.exclude in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.ROOT.fix",
@@ -776,7 +942,11 @@
         "value": false,
         "check_only_gate": "verification invocations never fix; fixing is a separate explicit command such as ruff check --fix"
       },
-      "summary": "Keep Ruff's default fixer off so check-only gates never mutate the checkout."
+      "summary": "Keep Ruff's default fixer off so check-only gates never mutate the checkout.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ROOT.fix drift from the repository policy",
+        "fix": "Apply the catalogue setting for ROOT.fix in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.ROOT.output-format",
@@ -786,7 +956,11 @@
       "contract": {
         "value": "full"
       },
-      "summary": "Preserve or deliberately adapt Ruff root setting output-format."
+      "summary": "Preserve or deliberately adapt Ruff root setting output-format.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ROOT.output-format drift from the repository policy",
+        "fix": "Apply the catalogue setting for ROOT.output-format in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.ROOT.preview",
@@ -796,7 +970,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Preserve or deliberately adapt Ruff root setting preview."
+      "summary": "Preserve or deliberately adapt Ruff root setting preview.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ROOT.preview drift from the repository policy",
+        "fix": "Apply the catalogue setting for ROOT.preview in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.ROOT.respect-gitignore",
@@ -806,7 +984,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Preserve or deliberately adapt Ruff root setting respect-gitignore."
+      "summary": "Preserve or deliberately adapt Ruff root setting respect-gitignore.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets ROOT.respect-gitignore drift from the repository policy",
+        "fix": "Apply the catalogue setting for ROOT.respect-gitignore in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "RUFF.SELECT.A",
@@ -816,7 +998,11 @@
       "contract": {
         "selector": "A"
       },
-      "summary": "Enable the Ruff A rule selector."
+      "summary": "Enable the Ruff A rule selector.",
+      "remediation": {
+        "root_cause": "The A selector is absent, so builtins are shadowed by local names in maintained Python",
+        "fix": "Enable A in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.B",
@@ -826,7 +1012,11 @@
       "contract": {
         "selector": "B"
       },
-      "summary": "Enable the Ruff B rule selector."
+      "summary": "Enable the Ruff B rule selector.",
+      "remediation": {
+        "root_cause": "The B selector is absent, so common runtime mistakes go undetected in maintained Python",
+        "fix": "Enable B in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.C4",
@@ -836,7 +1026,11 @@
       "contract": {
         "selector": "C4"
       },
-      "summary": "Enable the Ruff C4 rule selector."
+      "summary": "Enable the Ruff C4 rule selector.",
+      "remediation": {
+        "root_cause": "The C4 selector is absent, so avoidable collection construction makes comprehensions harder to read in maintained Python",
+        "fix": "Enable C4 in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "CODE.no-comments",
@@ -850,7 +1044,11 @@
         "limits": "lexical, not a full non-Python parser; embedded languages, heredocs, regex literals and language-specific raw strings are not interpreted",
         "exemptions": "shebang; noqa; type: ignore; pyright; fmt; ruff; isort; pylint; eslint-*; @ts-expect-error/ignore/nocheck; prettier-ignore; biome-ignore; //go: directives; nolint; SPDX-License-Identifier; markdownlint-*; shellcheck directives; oxlint-*; TypeScript triple-slash directives (/// <reference ...>); Go example output lines (// Output:, // Unordered output:) in _test.go files; vim/emacs modelines; encoding cookies; Rust #[allow] is syntax, not a comment; docstrings a repository-enforced lint rule requires (Ruff D, pydocstyle, revive exported and package-comments), whose owning tool stays the authority; the version comment after a commit-SHA action pin (uses: <action>@<sha> # <version>)"
       },
-      "summary": "Block added comments of every supported syntax, including Python docstrings; preserve tool directives."
+      "summary": "Block added comments of every supported syntax, including Python docstrings; preserve tool directives.",
+      "remediation": {
+        "root_cause": "Comments repeat implementation details that names and smaller units could express",
+        "fix": "Express the intent through code and retain required directives in their native syntax"
+      }
     },
     {
       "id": "CODE.no-placeholder-bodies",
@@ -903,20 +1101,10 @@
         }
       },
       "summary": "Block whole-function placeholder bodies, excluding declarations.",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/placeholder.py"
-        },
-        {
-          "script": "assets/implementations/go/gate/goquality/placeholder/placeholder.go"
-        },
-        {
-          "script": "assets/implementations/typescript/gate/typescript-quality/placeholder.ts"
-        },
-        {
-          "script": "assets/implementations/shell/gate/shell-quality/placeholder.sh"
-        }
-      ]
+      "remediation": {
+        "root_cause": "An unfinished function remains reachable through a shipped interface or command",
+        "fix": "Implement the behavior through its real entrypoint or remove the unused stub"
+      }
     },
     {
       "id": "CODE.no-product-mocks",
@@ -970,17 +1158,10 @@
         }
       },
       "summary": "Keep mock libraries and mock calls out of product code.",
-      "reference": [
-        {
-          "script": "assets/implementations/python/gate/python_quality/product_mocks.py"
-        },
-        {
-          "script": "assets/implementations/go/gate/goquality/productmocks/productmocks.go"
-        },
-        {
-          "script": "assets/implementations/typescript/gate/typescript-quality/product-mocks.ts"
-        }
-      ]
+      "remediation": {
+        "root_cause": "A testing substitute was introduced into the runtime dependency graph",
+        "fix": "Pass external substitutes through production inputs and keep their implementation in test support"
+      }
     },
     {
       "id": "RUFF.SELECT.S110",
@@ -990,7 +1171,11 @@
       "contract": {
         "selector": "S110"
       },
-      "summary": "Enable Ruff S110 (try-except-pass)."
+      "summary": "Enable Ruff S110 (try-except-pass).",
+      "remediation": {
+        "root_cause": "The S110 selector is absent, so exception handlers silently discard errors in maintained Python",
+        "fix": "Enable S110 in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.BLE001",
@@ -1000,7 +1185,11 @@
       "contract": {
         "selector": "BLE001"
       },
-      "summary": "Enable Ruff BLE001 (blind-except)."
+      "summary": "Enable Ruff BLE001 (blind-except).",
+      "remediation": {
+        "root_cause": "The BLE001 selector is absent, so broad exception handlers swallow unrelated failures in maintained Python",
+        "fix": "Enable BLE001 in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.SIM105",
@@ -1010,7 +1199,11 @@
       "contract": {
         "selector": "SIM105"
       },
-      "summary": "Enable Ruff SIM105 (suppressible-exception)."
+      "summary": "Enable Ruff SIM105 (suppressible-exception).",
+      "remediation": {
+        "root_cause": "The SIM105 selector is absent, so repeated exception handling obscures deliberate suppression in maintained Python",
+        "fix": "Enable SIM105 in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.E",
@@ -1020,7 +1213,11 @@
       "contract": {
         "selector": "E"
       },
-      "summary": "Enable the Ruff E rule selector."
+      "summary": "Enable the Ruff E rule selector.",
+      "remediation": {
+        "root_cause": "The E selector is absent, so style errors across Python source are missed in maintained Python",
+        "fix": "Enable E in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.F",
@@ -1030,7 +1227,11 @@
       "contract": {
         "selector": "F"
       },
-      "summary": "Enable the Ruff F rule selector."
+      "summary": "Enable the Ruff F rule selector.",
+      "remediation": {
+        "root_cause": "The F selector is absent, so unused imports and undefined names go undetected in maintained Python",
+        "fix": "Enable F in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.I",
@@ -1040,7 +1241,11 @@
       "contract": {
         "selector": "I"
       },
-      "summary": "Enable the Ruff I rule selector."
+      "summary": "Enable the Ruff I rule selector.",
+      "remediation": {
+        "root_cause": "The I selector is absent, so import order differs across maintained files in maintained Python",
+        "fix": "Enable I in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.N",
@@ -1050,7 +1255,11 @@
       "contract": {
         "selector": "N"
       },
-      "summary": "Enable the Ruff N rule selector."
+      "summary": "Enable the Ruff N rule selector.",
+      "remediation": {
+        "root_cause": "The N selector is absent, so identifier naming drifts between modules in maintained Python",
+        "fix": "Enable N in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.PGH",
@@ -1060,7 +1269,11 @@
       "contract": {
         "selector": "PGH"
       },
-      "summary": "Enable the Ruff PGH rule selector."
+      "summary": "Enable the Ruff PGH rule selector.",
+      "remediation": {
+        "root_cause": "The PGH selector is absent, so broad ignore directives hide unrelated diagnostics in maintained Python",
+        "fix": "Enable PGH in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.PT",
@@ -1070,7 +1283,11 @@
       "contract": {
         "selector": "PT"
       },
-      "summary": "Enable the Ruff PT rule selector."
+      "summary": "Enable the Ruff PT rule selector.",
+      "remediation": {
+        "root_cause": "The PT selector is absent, so test code drifts from native pytest conventions in maintained Python",
+        "fix": "Enable PT in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.SIM",
@@ -1080,7 +1297,11 @@
       "contract": {
         "selector": "SIM"
       },
-      "summary": "Enable the Ruff SIM rule selector."
+      "summary": "Enable the Ruff SIM rule selector.",
+      "remediation": {
+        "root_cause": "The SIM selector is absent, so unnecessary control flow obscures behavior in maintained Python",
+        "fix": "Enable SIM in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.UP",
@@ -1090,7 +1311,11 @@
       "contract": {
         "selector": "UP"
       },
-      "summary": "Enable the Ruff UP rule selector."
+      "summary": "Enable the Ruff UP rule selector.",
+      "remediation": {
+        "root_cause": "The UP selector is absent, so syntax retains obsolete patterns for the targeted runtime in maintained Python",
+        "fix": "Enable UP in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SELECT.W",
@@ -1100,7 +1325,11 @@
       "contract": {
         "selector": "W"
       },
-      "summary": "Enable the Ruff W rule selector."
+      "summary": "Enable the Ruff W rule selector.",
+      "remediation": {
+        "root_cause": "The W selector is absent, so formatting warnings are missing from check output in maintained Python",
+        "fix": "Enable W in the active Ruff configuration and repair its findings"
+      }
     },
     {
       "id": "RUFF.SETTING.mccabe.max-complexity",
@@ -1111,7 +1340,11 @@
         "selector": "C901",
         "value": 10
       },
-      "summary": "Enable the Ruff C901 rule with the max-complexity limit."
+      "summary": "Enable the Ruff C901 rule with the max-complexity limit.",
+      "remediation": {
+        "root_cause": "The C901 rule or its limit is missing or too permissive in Ruff",
+        "fix": "Apply the catalogue limit for C901 in the active Ruff configuration and simplify violating code"
+      }
     },
     {
       "id": "RUFF.SETTING.target-version",
@@ -1121,7 +1354,11 @@
       "contract": {
         "target_supported_python_version_required": true
       },
-      "summary": "Preserve the target-version setting."
+      "summary": "Preserve the target-version setting.",
+      "remediation": {
+        "root_cause": "The active Ruff configuration or invocation lets SETTING.target-version drift from the repository policy",
+        "fix": "Apply the catalogue setting for SETTING.target-version in the active Ruff configuration and confirm it is used"
+      }
     },
     {
       "id": "SECURITY.dependency-audit",
@@ -1129,7 +1366,7 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "owner": "repo_checker_run_by_commit_and_ci_commands",
+        "owner": "native_auditor_run_by_commit_and_ci_commands",
         "setup_outcomes": [
           "keep",
           "grow"
@@ -1139,40 +1376,20 @@
         "unknown_lock_format_is_failure": true,
         "manifest_with_dependencies_and_no_lock_is_failure": true,
         "exclusions": "fixture, vendored or frozen digest-pinned record paths named one by one with origin evidence",
-        "exclusions_home": "proofs.toml [dependency_audit] excluded: an array of {path, origin} tables, one exact repo path each",
+        "exclusions_home": "native audit configuration or invocation with exact paths and recorded origin",
         "exclusion_by_glob_ecosystem_or_package_forbidden": true,
         "runs": "whole_repo_at_every_commit_and_every_ci_run",
         "staged_file_trigger_forbidden": true,
         "scheduled_run_by_default": false,
         "every_advisory_blocks": true,
-        "severity_scoring_in_checker_forbidden": true,
         "finding_per": "advisory_and_locked_package_version_and_lock",
-        "advisory_line": "SECURITY.dependency-audit lock=<lock-path> ecosystem=<osv-ecosystem> package=<name> version=<exact-locked-version> advisory=<advisory-id> aliases=<id>,<id> fix=<version>,<version>",
-        "advisory_fields_in_order": [
-          "lock",
-          "ecosystem",
-          "package",
-          "version",
-          "advisory",
-          "aliases",
-          "fix"
-        ],
-        "failure_line": "SECURITY.dependency-audit failure=<kind> path=<repo-path> reason=<text-to-end-of-line>",
-        "failure_kinds": [
-          "unknown-lock-format",
-          "manifest-without-lock",
-          "exception",
-          "auditor"
-        ],
-        "line_grammar": "one finding per line; the rule ID starts the line; fields are separated by one space and appear in the stated order; values are nonempty and contain no whitespace except reason; list values are comma-separated with no spaces, and an empty list is an empty value (aliases=, fix=)",
-        "malicious_package_mark": "the advisory ID or an alias starts with MAL- (an OSV malicious-package record); an advisory the auditor marks malicious without one lists the alias MAL-<advisory-id>",
         "untrusted_auditor_output_is_failure": true,
         "exceptions": {
           "allowed_only_for": [
             "advisory_with_no_fix_version",
             "fixed_release_blocked_by_pinned_dependent"
           ],
-          "file": "repo_json_file",
+          "file": "native audit configuration or an existing central audit exception store",
           "entry_fields": [
             "advisory",
             "package",
@@ -1194,7 +1411,7 @@
           "constraint_format": "exact upstream dependency declaration including the blocking package and version, requires, and the advisory package's constraint; for example semgrep==1.185.0 requires opentelemetry-api~=1.37.0",
           "constraint_source_format": "absolute HTTPS URL naming the upstream package metadata or source that publishes the exact constraint for that blocker version",
           "blocked_fix_validation": "the named blocker must be present at exactly that version in the same lock; constraint must parse, target the advisory package and exclude every reported fixed version under the ecosystem's version semantics; constraint_source must be an absolute HTTPS URL; missing blocking fields, a missing or changed blocker, an unparsable constraint, or any compatible fixed version is failure",
-          "upstream_evidence_attestation": "the owner attests that constraint is the exact upstream declaration at constraint_source when approving the drafted entry; checkers are deterministic and never fetch constraint_source at commit or CI",
+          "upstream_evidence_attestation": "the owner approves the declaration and upstream source before the exception is used",
           "suppresses_only_the_exact_advisory_package_version_and_lock": true,
           "expired_entry_reports_the_advisory_again_and_a_failure": true,
           "entry_matching_no_reported_advisory_is_failure": true,
@@ -1204,7 +1421,11 @@
         },
         "duplicate_checker_forbidden": true
       },
-      "summary": "Audit every lock file in the repo for advisories at every commit and CI run; every advisory blocks."
+      "summary": "Audit every lock file in the repo for advisories at every commit and CI run; every advisory blocks.",
+      "remediation": {
+        "root_cause": "An owned lockfile is uncovered or still resolves a dependency with an advisory",
+        "fix": "Audit all supported locks and upgrade or replace affected locked dependencies"
+      }
     },
     {
       "id": "SKILL.metadata",
@@ -1217,7 +1438,11 @@
         "target_metadata_schema_required": true,
         "shared_skill_scope_metadata_must_match_target_schema": true
       },
-      "summary": "Validate agent skill metadata and linked support files when skills exist."
+      "summary": "Validate agent skill metadata and linked support files when skills exist.",
+      "remediation": {
+        "root_cause": "Skill frontmatter or resource paths drifted from the repository’s discovery convention",
+        "fix": "Correct the metadata and verify referenced resources from a fresh checkout"
+      }
     },
     {
       "id": "TEST.failure-propagation",
@@ -1229,7 +1454,11 @@
         "missing_skipped_timed_out_or_infrastructure_failed_required_check_is_failure": true,
         "empty_collection_is_failure": true
       },
-      "summary": "A failed prerequisite cannot be reported as a passing gate."
+      "summary": "A failed prerequisite cannot be reported as a passing gate.",
+      "remediation": {
+        "root_cause": "The calling command discarded a failed stage’s exit status or report",
+        "fix": "Propagate every prerequisite failure through the entrypoint to the hook and CI"
+      }
     },
     {
       "id": "TEST.subprocess-timeouts",
@@ -1243,7 +1472,11 @@
         "async_process_wait_requires_bounded_wait": true,
         "diagnostic_names_file_line_and_timeout_fix": true
       },
-      "summary": "Bound subprocess calls in tests and keep failure output diagnosable."
+      "summary": "Bound subprocess calls in tests and keep failure output diagnosable.",
+      "remediation": {
+        "root_cause": "The test starts a subprocess or waits without limiting the operation itself",
+        "fix": "Set a positive deadline on the waiting object and capture failure diagnostics"
+      }
     },
     {
       "id": "TEST.no-self-mocking",
@@ -1259,7 +1492,11 @@
         "mechanism": "adapter_source_patterns",
         "diagnostic_names_test_target_and_production_input_fix": true
       },
-      "summary": "Reject tests that mock, stub, fake or patch the repository's own code, adapters included; pass substitutes in."
+      "summary": "Reject tests that mock, stub, fake or patch the repository's own code, adapters included; pass substitutes in.",
+      "remediation": {
+        "root_cause": "Tests patch owned implementations because a real external dependency is hidden",
+        "fix": "Expose the external boundary through a production input and substitute only that dependency"
+      }
     },
     {
       "id": "TEST.no-test-hooks",
@@ -1299,7 +1536,11 @@
         "mechanism": "adapter_source_patterns",
         "diagnostic_names_symbol_and_production_input_fix": true
       },
-      "summary": "Reject test-only flags, hooks and production symbols that only tests use."
+      "summary": "Reject test-only flags, hooks and production symbols that only tests use.",
+      "remediation": {
+        "root_cause": "A test-only switch changes production behavior to make the suite convenient",
+        "fix": "Use public inputs or production dependency injection through the real entrypoint"
+      }
     },
     {
       "id": "TEST.no-evasion",
@@ -1317,7 +1558,11 @@
         ],
         "approval_names_the_test_id": true
       },
-      "summary": "Reject skips, focused-only runs, retries to green and longer timeouts."
+      "summary": "Reject skips, focused-only runs, retries to green and longer timeouts.",
+      "remediation": {
+        "root_cause": "A failing or flaky test was suppressed without fixing its underlying behavior",
+        "fix": "Reproduce the failure and fix isolation, ordering or the product behavior"
+      }
     },
     {
       "id": "TEST.t1-isolation",
@@ -1328,10 +1573,13 @@
         "scope": "t1_setup_call_and_teardown",
         "subprocess_creation_is_failure": true,
         "network_connection_is_failure": true,
-        "mechanism": "adapter_guard_hook",
-        "proof": "canary_test_that_starts_a_process_or_opens_a_connection_fails"
+        "mechanism": "native runner controls or isolation provided by the run environment"
       },
-      "summary": "Fail any T1 test that starts a process or opens a network connection."
+      "summary": "Fail any T1 test that starts a process or opens a network connection.",
+      "remediation": {
+        "root_cause": "An in-process test reaches an external resource through an implicit dependency",
+        "fix": "Provide an isolated production input so the same public behavior runs in memory"
+      }
     },
     {
       "id": "TEST.user-data-guard",
@@ -1341,10 +1589,13 @@
       "contract": {
         "run_with_home_and_xdg_directories_in_temp_directory": true,
         "guard_blocks_writes_under_the_real_user_home_before_they_happen": true,
-        "changed_file_under_real_user_home_outside_temp_is_failure": true,
-        "proof": "canary_test_whose_real_home_write_the_guard_blocks_and_reports"
+        "changed_file_under_real_user_home_outside_temp_is_failure": true
       },
-      "summary": "Fail the test session when a live user file changes."
+      "summary": "Fail the test session when a live user file changes.",
+      "remediation": {
+        "root_cause": "Test defaults still resolve real home directories or shared mutable user state",
+        "fix": "Set temporary home and cache paths and enforce isolation during the test run"
+      }
     },
     {
       "id": "TEST.tier-selectors",
@@ -1357,9 +1608,13 @@
         "one_tier_per_file": "added and renamed test files; an existing mixed-tier file is reported as open work and never split by setup",
         "overlapping_selection_is_failure": true,
         "unselected_test_file_is_failure": true,
-        "deferred_test_without_tier_selectors_exception_naming_its_test_id_or_file_is_failure": true
+        "deferrals": "owner approval by test ID or file in native runner config or installed Repository decisions"
       },
-      "summary": "Require strict, disjoint tier selectors that together select every test file."
+      "summary": "Require strict, disjoint tier selectors that together select every test file.",
+      "remediation": {
+        "root_cause": "Native selectors overlap or leave maintained tests outside the declared tier map",
+        "fix": "Align runner groups with design tags and compare the collected test IDs"
+      }
     },
     {
       "id": "TEST.coverage-ratchet",
@@ -1368,12 +1623,16 @@
       "evidence_kind": "local_ci",
       "contract": {
         "input": "git_diff_against_base_ref",
-        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov)",
+        "floor_source": "one coverage threshold configuration or invocation",
         "inline_coverage_pragmas": "Python # pragma: no cover and configured exclude_lines or exclude_also patterns; TypeScript istanbul, c8 and v8 ignore comments; Go go-test-coverage // coverage-ignore comments; shell kcov --exclude-line and --exclude-region markers and bashcov # :nocov: blocks; plain go test -cover has none",
         "added_inline_coverage_pragma_is_failure": true,
-        "lowered_floor_or_added_or_changed_exclusion_config_requires_exception": "an unexpired [[exception]] for TEST.coverage-ratchet whose path matches the changed file and whose check is unset or names the check: floor (a lowered or removed floor), exclusion (an added, changed or removed exclusion setting) or pragma (an added inline pragma)"
+        "lowered_floor_or_added_or_changed_exclusion_config_requires_exception": "owner approval naming the path, change, reason and review date in the owning coverage configuration or repository decisions"
       },
-      "summary": "Reject new coverage exclusions and floor or exclusion changes no exception approves."
+      "summary": "Reject new coverage exclusions and floor or exclusion changes no exception approves.",
+      "remediation": {
+        "root_cause": "The coverage configuration was weakened to accommodate untested owned behavior",
+        "fix": "Restore the threshold and exercise missing outcomes through the public entrypoints"
+      }
     },
     {
       "id": "TEST.coverage-floor",
@@ -1381,16 +1640,20 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov); exactly one home",
+        "floor_source": "one native coverage threshold config, or a pinned general-purpose threshold tool where the reporter has no threshold",
         "metric": "line coverage of owned code over CI's full T1 and T2 run, or the tool's single total where it has one (coverage.py fail_under, go-test-coverage threshold.total)",
         "minimum_floor_percent": 95,
-        "missing_floor_or_floor_below_minimum_is_failure": true,
-        "floor_below_minimum_requires_exception": "an unexpired [[exception]] for TEST.coverage-floor whose check is unset or minimum and whose path matches the floor's file; never the default: a repository measured below the minimum holds the rule blocked until it reaches it",
-        "measured_below_floor_is_failure": "the tool's own threshold where it has one, else the checker reading the CI run's coverage report",
+        "measured_below_floor_is_failure": "the native threshold or a pinned threshold tool exits nonzero on a fresh report",
         "missing_or_unparsable_report_is_failure": true,
-        "gate": "ci; the hook never measures coverage, since it runs only the affected tests"
+        "gate": "--tier ci against coverage from the full T1 and T2 runs",
+        "missing_floor_is_failure": true,
+        "interim_floor": "brownfield only, owner approves a measured value, coverage scope and review date"
       },
-      "summary": "Require a coverage floor of at least 95% and fail CI when owned-code coverage falls below it."
+      "summary": "Enforce the native coverage floor in CI, with 95% as the greenfield starting point.",
+      "remediation": {
+        "root_cause": "The native coverage threshold is missing or the suite leaves owned behavior uncovered",
+        "fix": "Set the approved native floor and add outcome cases for reachable gaps"
+      }
     },
     {
       "id": "TEST.golden-change-record",
@@ -1403,7 +1666,11 @@
         "golden_files_matched_by_declared_globs": true,
         "change_record_is_one_declared_file": true
       },
-      "summary": "Require a change-record entry naming every changed golden file."
+      "summary": "Require a change-record entry naming every changed golden file.",
+      "remediation": {
+        "root_cause": "Expected output changed without a record linking the revision to intended behavior",
+        "fix": "Record the reason and each changed golden in the declared change record"
+      }
     },
     {
       "id": "TEST.identity-artefacts",
@@ -1416,7 +1683,11 @@
         "applies_when_no_production_file_changed": true,
         "changed_identity_artefact_is_failure": true
       },
-      "summary": "Keep identity-bearing artefacts unchanged in test-only work."
+      "summary": "Keep identity-bearing artefacts unchanged in test-only work.",
+      "remediation": {
+        "root_cause": "Test maintenance updated release identity data as a side effect of regeneration",
+        "fix": "Restore the identity artifacts and limit regeneration to the test inputs"
+      }
     },
     {
       "id": "TEST.property-seed",
@@ -1427,7 +1698,11 @@
         "property_tests_set_or_report_seed": true,
         "mechanism": "adapter_source_patterns"
       },
-      "summary": "Require property tests to set or report their seed."
+      "summary": "Require property tests to set or report their seed.",
+      "remediation": {
+        "root_cause": "Randomized inputs are generated without exposing enough state to reproduce failures",
+        "fix": "Set or report the seed and preserve the failing input and shrink path"
+      }
     },
     {
       "id": "TEST.mutation-sensitivity",
@@ -1443,7 +1718,11 @@
         "untested_or_unfinished_mutant_in_changed_behaviour_is_failure": true,
         "mechanism": "normalised_mutation_report"
       },
-      "summary": "Fail when a mutation of changed code leaves every test green."
+      "summary": "Fail when a mutation of changed code leaves every test green.",
+      "remediation": {
+        "root_cause": "Assertions permit a changed behavior to survive even though tests execute its code",
+        "fix": "Assert the externally visible result that distinguishes the original behavior from the mutant"
+      }
     },
     {
       "id": "NAME.test-files",
@@ -1460,7 +1739,11 @@
         "nonmatching_test_file_is_failure": true,
         "diagnostic_names_file_and_correct_name": true
       },
-      "summary": "Require test file names to match the declared patterns without ticket, version or date tokens."
+      "summary": "Require test file names to match the declared patterns without ticket, version or date tokens.",
+      "remediation": {
+        "root_cause": "Test file names reflect ticket labels rather than the runner’s discovery pattern",
+        "fix": "Rename the files for their owned behavior and confirm collection in the correct tier"
+      }
     },
     {
       "id": "SURFACE.feature-map",
@@ -1478,7 +1761,11 @@
         ],
         "stale_link_is_failure": true
       },
-      "summary": "Require one feature-map document per feature with exactly the four fixed sections."
+      "summary": "Require one feature-map document per feature with exactly the four fixed sections.",
+      "remediation": {
+        "root_cause": "Feature behavior and its public entrypoints are scattered across several documents",
+        "fix": "Consolidate the feature facts in its declared map using the required sections"
+      }
     },
     {
       "id": "SURFACE.journeys",
@@ -1490,7 +1777,11 @@
         "nonmatching_journey_file_is_failure": true,
         "journey_must_call_lever": true
       },
-      "summary": "Require journeys to match the declared pattern and drive the lever."
+      "summary": "Require journeys to match the declared pattern and drive the lever.",
+      "remediation": {
+        "root_cause": "A journey uses a private route or sits outside its declared discovery pattern",
+        "fix": "Drive the configured public launch path and align the filename with the runner"
+      }
     },
     {
       "id": "SURFACE.lever-isolation",
@@ -1506,7 +1797,11 @@
         "evidence_directory_survives_cleanup": true,
         "data_and_evidence_directories_passed_by_declared_arguments": true
       },
-      "summary": "Self-test the lever: visible doctor failure, own-process cleanup and surviving evidence."
+      "summary": "Self-test the lever: visible doctor failure, own-process cleanup and surviving evidence.",
+      "remediation": {
+        "root_cause": "The environment probe hides failures or cleanup reaches outside the run’s own resources",
+        "fix": "Expose probe failures and retain evidence while cleaning up only owned processes"
+      }
     },
     {
       "id": "TSC.strict",
@@ -1516,7 +1811,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.strict to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.strict to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets strict drift from the repository policy",
+        "fix": "Apply the catalogue setting for strict in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.noUncheckedIndexedAccess",
@@ -1526,7 +1825,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.noUncheckedIndexedAccess to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.noUncheckedIndexedAccess to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets noUncheckedIndexedAccess drift from the repository policy",
+        "fix": "Apply the catalogue setting for noUncheckedIndexedAccess in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.exactOptionalPropertyTypes",
@@ -1536,7 +1839,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.exactOptionalPropertyTypes to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.exactOptionalPropertyTypes to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets exactOptionalPropertyTypes drift from the repository policy",
+        "fix": "Apply the catalogue setting for exactOptionalPropertyTypes in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.noImplicitOverride",
@@ -1546,7 +1853,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.noImplicitOverride to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.noImplicitOverride to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets noImplicitOverride drift from the repository policy",
+        "fix": "Apply the catalogue setting for noImplicitOverride in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.noImplicitReturns",
@@ -1556,7 +1867,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.noImplicitReturns to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.noImplicitReturns to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets noImplicitReturns drift from the repository policy",
+        "fix": "Apply the catalogue setting for noImplicitReturns in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.noFallthroughCasesInSwitch",
@@ -1566,7 +1881,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.noFallthroughCasesInSwitch to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.noFallthroughCasesInSwitch to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets noFallthroughCasesInSwitch drift from the repository policy",
+        "fix": "Apply the catalogue setting for noFallthroughCasesInSwitch in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.noPropertyAccessFromIndexSignature",
@@ -1576,7 +1895,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.noPropertyAccessFromIndexSignature to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.noPropertyAccessFromIndexSignature to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets noPropertyAccessFromIndexSignature drift from the repository policy",
+        "fix": "Apply the catalogue setting for noPropertyAccessFromIndexSignature in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.noUnusedLocals",
@@ -1586,7 +1909,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.noUnusedLocals to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.noUnusedLocals to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets noUnusedLocals drift from the repository policy",
+        "fix": "Apply the catalogue setting for noUnusedLocals in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.noUnusedParameters",
@@ -1596,7 +1923,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.noUnusedParameters to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.noUnusedParameters to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets noUnusedParameters drift from the repository policy",
+        "fix": "Apply the catalogue setting for noUnusedParameters in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.allowUnreachableCode",
@@ -1606,7 +1937,11 @@
       "contract": {
         "value": false
       },
-      "summary": "Set tsc compilerOptions.allowUnreachableCode to false in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.allowUnreachableCode to false in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets allowUnreachableCode drift from the repository policy",
+        "fix": "Apply the catalogue setting for allowUnreachableCode in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.allowUnusedLabels",
@@ -1616,7 +1951,11 @@
       "contract": {
         "value": false
       },
-      "summary": "Set tsc compilerOptions.allowUnusedLabels to false in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.allowUnusedLabels to false in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets allowUnusedLabels drift from the repository policy",
+        "fix": "Apply the catalogue setting for allowUnusedLabels in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.forceConsistentCasingInFileNames",
@@ -1626,7 +1965,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Set tsc compilerOptions.forceConsistentCasingInFileNames to true in the repository's tsconfig."
+      "summary": "Set tsc compilerOptions.forceConsistentCasingInFileNames to true in the repository's tsconfig.",
+      "remediation": {
+        "root_cause": "The active tsc configuration or invocation lets forceConsistentCasingInFileNames drift from the repository policy",
+        "fix": "Apply the catalogue setting for forceConsistentCasingInFileNames in the active tsc configuration and confirm it is used"
+      }
     },
     {
       "id": "TSC.project-coverage",
@@ -1639,7 +1982,11 @@
         "third_party_types_from_upstream_packages": true,
         "in_repo_third_party_declaration_shims_forbidden": true
       },
-      "summary": "Type-check every maintained TypeScript file with the repository's tsc; third-party types come from the package or a published @types package."
+      "summary": "Type-check every maintained TypeScript file with the repository's tsc; third-party types come from the package or a published @types package.",
+      "remediation": {
+        "root_cause": "Source files fall outside the project graph used by the compiler invocation",
+        "fix": "Extend the active tsconfig includes or project references to reach maintained files"
+      }
     },
     {
       "id": "OXLINT.plugins",
@@ -1655,7 +2002,11 @@
           "import"
         ]
       },
-      "summary": "Enable oxlint's default plugins plus import, which carries the dependency fan-out limit."
+      "summary": "Enable oxlint's default plugins plus import, which carries the dependency fan-out limit.",
+      "remediation": {
+        "root_cause": "The active oxlint configuration or invocation lets plugins drift from the repository policy",
+        "fix": "Apply the catalogue setting for plugins in the active oxlint configuration and confirm it is used"
+      }
     },
     {
       "id": "OXLINT.CATEGORY.correctness",
@@ -1665,7 +2016,11 @@
       "contract": {
         "value": "error"
       },
-      "summary": "Report every oxlint correctness rule as an error."
+      "summary": "Report every oxlint correctness rule as an error.",
+      "remediation": {
+        "root_cause": "The active oxlint configuration or invocation lets CATEGORY.correctness drift from the repository policy",
+        "fix": "Apply the catalogue setting for CATEGORY.correctness in the active oxlint configuration and confirm it is used"
+      }
     },
     {
       "id": "OXLINT.CATEGORY.suspicious",
@@ -1675,7 +2030,11 @@
       "contract": {
         "value": "error"
       },
-      "summary": "Report every oxlint suspicious rule as an error."
+      "summary": "Report every oxlint suspicious rule as an error.",
+      "remediation": {
+        "root_cause": "The active oxlint configuration or invocation lets CATEGORY.suspicious drift from the repository policy",
+        "fix": "Apply the catalogue setting for CATEGORY.suspicious in the active oxlint configuration and confirm it is used"
+      }
     },
     {
       "id": "OXLINT.LIMIT.complexity",
@@ -1692,7 +2051,11 @@
         ],
         "mirrors": "RUFF.SETTING.mccabe.max-complexity"
       },
-      "summary": "Enable oxlint eslint/complexity as RUFF.SETTING.mccabe.max-complexity does for Python."
+      "summary": "Enable oxlint eslint/complexity as RUFF.SETTING.mccabe.max-complexity does for Python.",
+      "remediation": {
+        "root_cause": "The eslint/complexity rule or its limit is missing or too permissive in oxlint",
+        "fix": "Apply the catalogue limit for eslint/complexity in the active oxlint configuration and simplify violating code"
+      }
     },
     {
       "id": "OXLINT.LIMIT.max-params",
@@ -1709,7 +2072,11 @@
         ],
         "mirrors": "RUFF.LIMIT.max-args"
       },
-      "summary": "Enable oxlint eslint/max-params as RUFF.LIMIT.max-args does for Python."
+      "summary": "Enable oxlint eslint/max-params as RUFF.LIMIT.max-args does for Python.",
+      "remediation": {
+        "root_cause": "The eslint/max-params rule or its limit is missing or too permissive in oxlint",
+        "fix": "Apply the catalogue limit for eslint/max-params in the active oxlint configuration and simplify violating code"
+      }
     },
     {
       "id": "OXLINT.LIMIT.max-statements",
@@ -1726,7 +2093,11 @@
         ],
         "mirrors": "RUFF.LIMIT.max-statements"
       },
-      "summary": "Enable oxlint eslint/max-statements as RUFF.LIMIT.max-statements does for Python."
+      "summary": "Enable oxlint eslint/max-statements as RUFF.LIMIT.max-statements does for Python.",
+      "remediation": {
+        "root_cause": "The eslint/max-statements rule or its limit is missing or too permissive in oxlint",
+        "fix": "Apply the catalogue limit for eslint/max-statements in the active oxlint configuration and simplify violating code"
+      }
     },
     {
       "id": "OXLINT.LIMIT.max-dependencies",
@@ -1743,7 +2114,11 @@
         ],
         "mirrors": "FANOUT.general"
       },
-      "summary": "Enable oxlint import/max-dependencies as FANOUT.general does for Python."
+      "summary": "Enable oxlint import/max-dependencies as FANOUT.general does for Python.",
+      "remediation": {
+        "root_cause": "The import/max-dependencies rule or its limit is missing or too permissive in oxlint",
+        "fix": "Apply the catalogue limit for import/max-dependencies in the active oxlint configuration and simplify violating code"
+      }
     },
     {
       "id": "OXLINT.RULE.no-empty",
@@ -1760,7 +2135,11 @@
         ],
         "mirrors": "RUFF.SELECT.S110"
       },
-      "summary": "Enable oxlint eslint/no-empty as RUFF.SELECT.S110 does for Python."
+      "summary": "Enable oxlint eslint/no-empty as RUFF.SELECT.S110 does for Python.",
+      "remediation": {
+        "root_cause": "The active oxlint configuration or invocation lets RULE.no-empty drift from the repository policy",
+        "fix": "Apply the catalogue setting for RULE.no-empty in the active oxlint configuration and confirm it is used"
+      }
     },
     {
       "id": "OXLINT.RULE.ban-ts-comment",
@@ -1772,7 +2151,11 @@
         "value": "error",
         "mirrors": "RUFF.SELECT.PGH"
       },
-      "summary": "Enable oxlint typescript/ban-ts-comment as RUFF.SELECT.PGH does for Python."
+      "summary": "Enable oxlint typescript/ban-ts-comment as RUFF.SELECT.PGH does for Python.",
+      "remediation": {
+        "root_cause": "The active oxlint configuration or invocation lets RULE.ban-ts-comment drift from the repository policy",
+        "fix": "Apply the catalogue setting for RULE.ban-ts-comment in the active oxlint configuration and confirm it is used"
+      }
     },
     {
       "id": "OXLINT.RULE.no-explicit-any",
@@ -1784,7 +2167,11 @@
         "value": "error",
         "mirrors": "MYPY.strict"
       },
-      "summary": "Enable oxlint typescript/no-explicit-any as MYPY.strict does for Python."
+      "summary": "Enable oxlint typescript/no-explicit-any as MYPY.strict does for Python.",
+      "remediation": {
+        "root_cause": "The active oxlint configuration or invocation lets RULE.no-explicit-any drift from the repository policy",
+        "fix": "Apply the catalogue setting for RULE.no-explicit-any in the active oxlint configuration and confirm it is used"
+      }
     },
     {
       "id": "GOLANGCI.version",
@@ -1794,7 +2181,11 @@
       "contract": {
         "value": "2"
       },
-      "summary": "Use the golangci-lint v2 configuration format."
+      "summary": "Use the golangci-lint v2 configuration format.",
+      "remediation": {
+        "root_cause": "The active golangci-lint configuration or invocation lets version drift from the repository policy",
+        "fix": "Apply the catalogue setting for version in the active golangci-lint configuration and confirm it is used"
+      }
     },
     {
       "id": "GOLANGCI.run.tests",
@@ -1804,7 +2195,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Lint test files with the same linters as production code."
+      "summary": "Lint test files with the same linters as production code.",
+      "remediation": {
+        "root_cause": "The active golangci-lint configuration or invocation lets run.tests drift from the repository policy",
+        "fix": "Apply the catalogue setting for run.tests in the active golangci-lint configuration and confirm it is used"
+      }
     },
     {
       "id": "GOLANGCI.linters.default",
@@ -1821,7 +2216,11 @@
           "unused"
         ]
       },
-      "summary": "Keep the standard linter set, which runs go vet (govet), errcheck, staticcheck, unused and ineffassign."
+      "summary": "Keep the standard linter set, which runs go vet (govet), errcheck, staticcheck, unused and ineffassign.",
+      "remediation": {
+        "root_cause": "The active golangci-lint configuration or invocation lets linters.default drift from the repository policy",
+        "fix": "Apply the catalogue setting for linters.default in the active golangci-lint configuration and confirm it is used"
+      }
     },
     {
       "id": "GOLANGCI.ENABLE.gocyclo",
@@ -1831,7 +2230,11 @@
       "contract": {
         "linter": "gocyclo"
       },
-      "summary": "Enable the golangci-lint gocyclo linter."
+      "summary": "Enable the golangci-lint gocyclo linter.",
+      "remediation": {
+        "root_cause": "The native gocyclo check is missing from the active golangci-lint configuration",
+        "fix": "Enable gocyclo in the owning golangci-lint configuration and resolve the resulting findings"
+      }
     },
     {
       "id": "GOLANGCI.ENABLE.funlen",
@@ -1841,7 +2244,11 @@
       "contract": {
         "linter": "funlen"
       },
-      "summary": "Enable the golangci-lint funlen linter."
+      "summary": "Enable the golangci-lint funlen linter.",
+      "remediation": {
+        "root_cause": "The native funlen check is missing from the active golangci-lint configuration",
+        "fix": "Enable funlen in the owning golangci-lint configuration and resolve the resulting findings"
+      }
     },
     {
       "id": "GOLANGCI.ENABLE.revive",
@@ -1851,7 +2258,11 @@
       "contract": {
         "linter": "revive"
       },
-      "summary": "Enable the golangci-lint revive linter."
+      "summary": "Enable the golangci-lint revive linter.",
+      "remediation": {
+        "root_cause": "The native revive check is missing from the active golangci-lint configuration",
+        "fix": "Enable revive in the owning golangci-lint configuration and resolve the resulting findings"
+      }
     },
     {
       "id": "GOLANGCI.ENABLE.forbidigo",
@@ -1861,7 +2272,11 @@
       "contract": {
         "linter": "forbidigo"
       },
-      "summary": "Enable the golangci-lint forbidigo linter."
+      "summary": "Enable the golangci-lint forbidigo linter.",
+      "remediation": {
+        "root_cause": "The native forbidigo check is missing from the active golangci-lint configuration",
+        "fix": "Enable forbidigo in the owning golangci-lint configuration and resolve the resulting findings"
+      }
     },
     {
       "id": "GOLANGCI.ENABLE.nolintlint",
@@ -1871,7 +2286,11 @@
       "contract": {
         "linter": "nolintlint"
       },
-      "summary": "Enable the golangci-lint nolintlint linter."
+      "summary": "Enable the golangci-lint nolintlint linter.",
+      "remediation": {
+        "root_cause": "The native nolintlint check is missing from the active golangci-lint configuration",
+        "fix": "Enable nolintlint in the owning golangci-lint configuration and resolve the resulting findings"
+      }
     },
     {
       "id": "GOLANGCI.LIMIT.gocyclo.min-complexity",
@@ -1884,7 +2303,11 @@
         "value": 10,
         "mirrors": "RUFF.SETTING.mccabe.max-complexity"
       },
-      "summary": "Report Go functions whose cyclomatic complexity exceeds 10."
+      "summary": "Report Go functions whose cyclomatic complexity exceeds 10.",
+      "remediation": {
+        "root_cause": "The LIMIT.gocyclo.min-complexity rule or its limit is missing or too permissive in golangci-lint",
+        "fix": "Apply the catalogue limit for LIMIT.gocyclo.min-complexity in the active golangci-lint configuration and simplify violating code"
+      }
     },
     {
       "id": "GOLANGCI.LIMIT.funlen.statements",
@@ -1897,7 +2320,11 @@
         "value": 50,
         "mirrors": "RUFF.LIMIT.max-statements"
       },
-      "summary": "Report Go functions with more than 50 statements."
+      "summary": "Report Go functions with more than 50 statements.",
+      "remediation": {
+        "root_cause": "The LIMIT.funlen.statements rule or its limit is missing or too permissive in golangci-lint",
+        "fix": "Apply the catalogue limit for LIMIT.funlen.statements in the active golangci-lint configuration and simplify violating code"
+      }
     },
     {
       "id": "GOLANGCI.LIMIT.funlen.lines",
@@ -1909,7 +2336,11 @@
         "setting": "lines",
         "value": -1
       },
-      "summary": "Judge Go function size by statements only; line counts are off."
+      "summary": "Judge Go function size by statements only; line counts are off.",
+      "remediation": {
+        "root_cause": "The LIMIT.funlen.lines rule or its limit is missing or too permissive in golangci-lint",
+        "fix": "Apply the catalogue limit for LIMIT.funlen.lines in the active golangci-lint configuration and simplify violating code"
+      }
     },
     {
       "id": "GOLANGCI.LIMIT.revive.argument-limit",
@@ -1922,7 +2353,11 @@
         "value": 5,
         "mirrors": "RUFF.LIMIT.max-args"
       },
-      "summary": "Report Go functions with more than 5 parameters."
+      "summary": "Report Go functions with more than 5 parameters.",
+      "remediation": {
+        "root_cause": "The LIMIT.revive.argument-limit rule or its limit is missing or too permissive in golangci-lint",
+        "fix": "Apply the catalogue limit for LIMIT.revive.argument-limit in the active golangci-lint configuration and simplify violating code"
+      }
     },
     {
       "id": "GOLANGCI.RULE.forbidigo.exec-command",
@@ -1939,7 +2374,11 @@
         ],
         "extends": "TEST.subprocess-timeouts to production Go code"
       },
-      "summary": "Forbid exec.Command; every process call takes a context with a deadline (exec.CommandContext)."
+      "summary": "Forbid exec.Command; every process call takes a context with a deadline (exec.CommandContext).",
+      "remediation": {
+        "root_cause": "The active golangci-lint configuration or invocation lets RULE.forbidigo.exec-command drift from the repository policy",
+        "fix": "Apply the catalogue setting for RULE.forbidigo.exec-command in the active golangci-lint configuration and confirm it is used"
+      }
     },
     {
       "id": "GOLANGCI.RULE.nolintlint",
@@ -1954,7 +2393,11 @@
         },
         "mirrors": "RUFF.IGNORES"
       },
-      "summary": "Every //nolint names its linter and explains why."
+      "summary": "Every //nolint names its linter and explains why.",
+      "remediation": {
+        "root_cause": "The active golangci-lint configuration or invocation lets RULE.nolintlint drift from the repository policy",
+        "fix": "Apply the catalogue setting for RULE.nolintlint in the active golangci-lint configuration and confirm it is used"
+      }
     },
     {
       "id": "GOLANGCI.FORMAT.gofmt",
@@ -1964,7 +2407,11 @@
       "contract": {
         "formatter": "gofmt"
       },
-      "summary": "Enforce gofmt formatting through golangci-lint fmt."
+      "summary": "Enforce gofmt formatting through golangci-lint fmt.",
+      "remediation": {
+        "root_cause": "The native gofmt check is missing from the active golangci-lint configuration",
+        "fix": "Enable gofmt in the owning golangci-lint configuration and resolve the resulting findings"
+      }
     },
     {
       "id": "GOLANGCI.FORMAT.goimports",
@@ -1976,7 +2423,11 @@
         "target_module_path_local_prefix_required": true,
         "mirrors": "RUFF.ISORT.known-first-party"
       },
-      "summary": "Enforce goimports grouping with the repository's module path as the local prefix."
+      "summary": "Enforce goimports grouping with the repository's module path as the local prefix.",
+      "remediation": {
+        "root_cause": "The native goimports check is missing from the active golangci-lint configuration",
+        "fix": "Enable goimports in the owning golangci-lint configuration and resolve the resulting findings"
+      }
     },
     {
       "id": "SHELLCHECK.enable",
@@ -1993,7 +2444,11 @@
           "quote-safe-variables"
         ]
       },
-      "summary": "Enable shellcheck's optional checks for masked returns, suppressed set -e, unassigned uppercase variables, nullary conditions, which and unquoted variables."
+      "summary": "Enable shellcheck's optional checks for masked returns, suppressed set -e, unassigned uppercase variables, nullary conditions, which and unquoted variables.",
+      "remediation": {
+        "root_cause": "The active ShellCheck configuration or invocation lets enable drift from the repository policy",
+        "fix": "Apply the catalogue setting for enable in the active ShellCheck configuration and confirm it is used"
+      }
     },
     {
       "id": "SHELLCHECK.external-sources",
@@ -2003,7 +2458,11 @@
       "contract": {
         "value": true
       },
-      "summary": "Let shellcheck follow sourced files."
+      "summary": "Let shellcheck follow sourced files.",
+      "remediation": {
+        "root_cause": "The active ShellCheck configuration or invocation lets external-sources drift from the repository policy",
+        "fix": "Apply the catalogue setting for external-sources in the active ShellCheck configuration and confirm it is used"
+      }
     },
     {
       "id": "SHELLCHECK.source-path",
@@ -2013,7 +2472,11 @@
       "contract": {
         "value": "SCRIPTDIR"
       },
-      "summary": "Resolve sourced files relative to the script's own directory."
+      "summary": "Resolve sourced files relative to the script's own directory.",
+      "remediation": {
+        "root_cause": "The active ShellCheck configuration or invocation lets source-path drift from the repository policy",
+        "fix": "Apply the catalogue setting for source-path in the active ShellCheck configuration and confirm it is used"
+      }
     },
     {
       "id": "SHELLCHECK.coverage",
@@ -2025,7 +2488,11 @@
         "scope_source": "git ls-files",
         "extensionless_scripts_by_shebang": true
       },
-      "summary": "Run shellcheck over every maintained shell script, including extensionless scripts with a shell shebang."
+      "summary": "Run shellcheck over every maintained shell script, including extensionless scripts with a shell shebang.",
+      "remediation": {
+        "root_cause": "The shell file discovery omits maintained scripts without filename extensions",
+        "fix": "Include tracked shell shebang files alongside extension-based paths in the check invocation"
+      }
     },
     {
       "id": "SHFMT.indent_style",
@@ -2036,7 +2503,11 @@
         "section": "[*.{sh,bash,bats}]",
         "value": "space"
       },
-      "summary": "Set shfmt indent_style to space in the repository's .editorconfig shell section."
+      "summary": "Set shfmt indent_style to space in the repository's .editorconfig shell section.",
+      "remediation": {
+        "root_cause": "The active shfmt configuration or invocation lets indent_style drift from the repository policy",
+        "fix": "Apply the catalogue setting for indent_style in the active shfmt configuration and confirm it is used"
+      }
     },
     {
       "id": "SHFMT.indent_size",
@@ -2047,7 +2518,11 @@
         "section": "[*.{sh,bash,bats}]",
         "value": 2
       },
-      "summary": "Set shfmt indent_size to 2 in the repository's .editorconfig shell section."
+      "summary": "Set shfmt indent_size to 2 in the repository's .editorconfig shell section.",
+      "remediation": {
+        "root_cause": "The active shfmt configuration or invocation lets indent_size drift from the repository policy",
+        "fix": "Apply the catalogue setting for indent_size in the active shfmt configuration and confirm it is used"
+      }
     },
     {
       "id": "SHFMT.binary_next_line",
@@ -2058,7 +2533,11 @@
         "section": "[*.{sh,bash,bats}]",
         "value": true
       },
-      "summary": "Set shfmt binary_next_line to true in the repository's .editorconfig shell section."
+      "summary": "Set shfmt binary_next_line to true in the repository's .editorconfig shell section.",
+      "remediation": {
+        "root_cause": "The active shfmt configuration or invocation lets binary_next_line drift from the repository policy",
+        "fix": "Apply the catalogue setting for binary_next_line in the active shfmt configuration and confirm it is used"
+      }
     },
     {
       "id": "SHFMT.switch_case_indent",
@@ -2069,7 +2548,11 @@
         "section": "[*.{sh,bash,bats}]",
         "value": true
       },
-      "summary": "Set shfmt switch_case_indent to true in the repository's .editorconfig shell section."
+      "summary": "Set shfmt switch_case_indent to true in the repository's .editorconfig shell section.",
+      "remediation": {
+        "root_cause": "The active shfmt configuration or invocation lets switch_case_indent drift from the repository policy",
+        "fix": "Apply the catalogue setting for switch_case_indent in the active shfmt configuration and confirm it is used"
+      }
     },
     {
       "id": "SHFMT.function_next_line",
@@ -2080,7 +2563,11 @@
         "section": "[*.{sh,bash,bats}]",
         "value": false
       },
-      "summary": "Set shfmt function_next_line to false in the repository's .editorconfig shell section."
+      "summary": "Set shfmt function_next_line to false in the repository's .editorconfig shell section.",
+      "remediation": {
+        "root_cause": "The active shfmt configuration or invocation lets function_next_line drift from the repository policy",
+        "fix": "Apply the catalogue setting for function_next_line in the active shfmt configuration and confirm it is used"
+      }
     },
     {
       "id": "PARITY.package-manager",
@@ -2093,7 +2580,11 @@
         "foreign_lockfiles_forbidden": true,
         "applies_when": "a tracked package.json (pin: packageManager, lock of that manager) or a uv project (pin: [tool.uv] required-version, lock: uv.lock); Go modules and shell have no package manager to pin"
       },
-      "summary": "Declare one exact packageManager pin and commit only that manager's lockfile."
+      "summary": "Declare one exact packageManager pin and commit only that manager's lockfile.",
+      "remediation": {
+        "root_cause": "Multiple package managers resolved the same package with different lockfiles or versions",
+        "fix": "Pin the chosen manager and retain the lockfile it actually consumes"
+      }
     }
   ]
 }

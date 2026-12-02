@@ -2,7 +2,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext, type ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 import {
-	SECTION_SKILL, SETUP_SECTIONS, checkFile, checkSection, deleteDraft, draftGaps, draftPath, emptyDraft, engineChecked, ensureRepoExcludes,
+	SECTION_SKILL, SETUP_SECTIONS, checkConfig, checkFile, checkSection, deleteDraft, draftGaps, draftPath, emptyDraft, engineChecked, ensureRepoExcludes,
 	neededApprovals, readDraft, runConfigCheck, skillScope, skillVersion, writeConfig, writeDraft, type ConfigCheck, type Draft, type NeededApproval, type SetupSection,
 } from "./config-writer.ts";
 import { QUESTIONNAIRE_VERSION, runQuestionnaire, type CiContext, type QaEnv, type QaSections } from "./questionnaire.ts";
@@ -69,7 +69,7 @@ export function onboardingInstruction(slug: string, root: string, gaps: string[]
 		`3. Once the repository's declared dependencies are installed, run \`bash ${codeIndexSetup} --repo ${root}\`. It installs the code index's pinned model ` +
 			"on this machine (about 640 MB, on the first run only) and builds this repository's index, which the PR duplication judgments read. " +
 			"If it reports a DUPLICATION.code-index finding, fix what it names (for example install the missing dependency) and run it again.",
-		"4. Do not edit .git/info/exclude: the extension keeps /.agentrails/ and /.proofs/ out of Git. Set core.hooksPath only to a directory inside the repository (for example .githooks); any other value is refused.",
+		"4. Do not edit .git/info/exclude: the extension keeps /.agentrails/ out of Git. Set core.hooksPath only to a directory inside the repository (for example .githooks); any other value is refused.",
 		"5. When every section is recorded, end your turn: the owner's Q&A form opens then. It is one form, preset to the recommended answers, " +
 			"that writes .agentrails/config.json.",
 	].join("\n");
@@ -228,16 +228,28 @@ async function onboard(run: Run): Promise<void> {
 	return startOnboarding(run, state, slug, gaps);
 }
 
-const ONLY_QUESTIONNAIRE = /^onboarding\.questionnaireVersion: /;
+const CUTOVER_PROBLEM = /^(?:(?:gates\.(?:prove|structureReview)|commands\.format|mergePolicies\[\d+\]\.proof): is not a config key; remove it or fix its spelling|gates\.localReview: is missing|onboarding\.questionnaireVersion: is \d+ but the extension's questionnaire is version \d+; ask the owner to run \/agentrails configure)$/;
 
-// The config configure rewrites: a valid one, or one refused only for an older questionnaire version.
-async function configurable(state: Located): Promise<AgentRailsConfig | undefined> {
+type CutoverConfig = Omit<AgentRailsConfig, "gates" | "commands" | "mergePolicies"> & {
+	gates: Omit<AgentRailsConfig["gates"], "localReview"> & { localReview?: boolean; prove?: unknown; structureReview?: unknown };
+	commands: Commands & { format?: unknown };
+	mergePolicies: (AgentRailsConfig["mergePolicies"][number] & { proof?: unknown })[];
+};
+
+// Only the owner's configure command upgrades retired keys. Runtime config validation stays strict.
+async function configurable(run: Run, state: Located): Promise<AgentRailsConfig | undefined> {
 	if (state.kind === "ok") return state.config;
-	if (state.kind === "invalid" && state.problems.every(problem => ONLY_QUESTIONNAIRE.test(problem))) {
-		const config: AgentRailsConfig = JSON.parse(await readFile(state.path, "utf8"));
-		return config;
-	}
-	return undefined;
+	if (state.kind !== "invalid" || !state.problems.length || !state.problems.every(problem => CUTOVER_PROBLEM.test(problem))) return undefined;
+	const config: CutoverConfig = JSON.parse(await readFile(state.path, "utf8"));
+	const { prove: _prove, structureReview: _structureReview, localReview = true, ...gates } = config.gates;
+	const { format: _format, ...commands } = config.commands;
+	const mergePolicies = config.mergePolicies.map(({ proof: _proof, ...policy }) => policy);
+	const upgraded = {
+		...config, gates: { ...gates, localReview }, commands, mergePolicies,
+		onboarding: { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION },
+	};
+	const verdict = await checkConfig(run.pi, run.deps.check, run.ctx.cwd, upgraded);
+	return verdict.ok ? upgraded : undefined;
 }
 
 // configure without a usable config: the first Q&A, from an onboarding draft with every section recorded.
@@ -258,11 +270,10 @@ async function configure(run: Run): Promise<void> {
 	if (!interactive(run.ctx, "configure")) return;
 	const state = await resolveConfig(run.pi, run.deps.engineDir, run.ctx.cwd);
 	if (!located(state, run.ctx)) return;
-	const config = await configurable(state);
+	const config = await configurable(run, state);
 	if (config === undefined) return firstQa(run, state);
 	const at = { main: state.main, slug: config.repo.slug, branch: config.repo.defaultBranch };
-	const base = { ...config, onboarding: { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION } };
-	const outcome = await answeredConfig(run, state.main, base, await qaEnv(run, at, qaSections(config)));
+	const outcome = await answeredConfig(run, state.main, config, await qaEnv(run, at, qaSections(config)));
 	if (outcome === "cancelled") return say(run.ctx, "Agent rails: configure cancelled; nothing was written.");
 	say(run.ctx, outcome === "written" ? `Agent rails: ${config.repo.slug} config updated (${state.path}).` : `Agent rails: the config was not written: ${outcome.failure}`, outcome === "written" ? "info" : "error");
 }

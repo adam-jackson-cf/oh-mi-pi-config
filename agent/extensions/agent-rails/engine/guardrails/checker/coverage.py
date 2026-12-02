@@ -265,8 +265,6 @@ def lookup(tree: Any, path: list[str]) -> Found:
     return found
 
 
-PROOFS_FILE = "proofs.toml"
-PROOFS_FLOOR = ["coverage", "floor"]
 FLOOR_RULE = "TEST.coverage-floor"
 RATCHET_RULE = "TEST.coverage-ratchet"
 GIT_TIMEOUT_S = 60
@@ -317,15 +315,6 @@ def harness_packs(repo: Path, config: dict[str, Any], rule: str) -> list[str]:
     ]
 
 
-def proofs_packs(repo: Path, config: dict[str, Any]) -> frozenset[str]:
-    present = packs.repo_packs(repo, config)
-    return frozenset(
-        pack
-        for pack in conventions.language_packs()
-        if pack in present and conventions.coverage(pack)["floor_in_proofs"]
-    )
-
-
 def items(value: object) -> tuple[str, ...]:
     if value is None or value is False:
         return ()
@@ -353,20 +342,6 @@ def revision_reader(repo: Path, revision: str) -> Reader:
         return cache[path]
 
     return read
-
-
-def proofs_floor(read: Reader) -> tuple[Floor | None, list[tuple[str, str]]]:
-    text = read(PROOFS_FILE)
-    if text is None:
-        return None, []
-    try:
-        tree = read_tree("toml", PROOFS_FILE, text)
-    except TreeError as error:
-        return None, [(PROOFS_FILE, str(error))]
-    found = lookup(tree, PROOFS_FLOOR)
-    if not found:
-        return None, []
-    return Floor(PROOFS_FILE, "[coverage] floor", found[0][1]), []
 
 
 def config_coverage(pack: str, read: Reader) -> PackCoverage:

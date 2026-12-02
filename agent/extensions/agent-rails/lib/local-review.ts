@@ -3,8 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { z } from "@oh-my-pi/pi-coding-agent";
+import { z, type ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { machineName, withStore } from "./decision-store.ts";
+import { SUBPROCESS_TIMEOUT_MS } from "./rails-runtime.ts";
 
 const MODEL = "gpt-6.1-sol";
 const REFERENCES = join(import.meta.dir, "..", "references");
@@ -25,18 +26,13 @@ type Target = { cwd: string; repo: string; pr: number; head: string; base: strin
 type Request = { cwd: string; base: string; head: string; prompt: string; schemaPath: string };
 export type ReviewTransport = (request: Request) => Promise<string>;
 
-const codexReview: ReviewTransport = async ({ cwd, base, head, prompt, schemaPath }) => {
-	for (const revision of [base, head]) {
-		try { await exec("git", ["cat-file", "-e", `${revision}^{commit}`], { cwd, timeout: REVIEW_TIMEOUT_MS }); }
-		catch (error) { throw new Error(`Git revision ${revision} is unavailable. Fetch the PR base and head`, { cause: error }); }
-	}
+const codexReview: ReviewTransport = async ({ cwd, prompt, schemaPath }) => {
 	const dir = await mkdtemp(join(tmpdir(), "agent-rails-local-review-"));
 	try {
 		const output = join(dir, "review.json");
 		await new Promise<void>((resolve, reject) => {
 			const child = spawn("codex", [
-				"exec", "review", "-m", MODEL, "-c", 'model_reasoning_effort="medium"',
-				"-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"',
+				"exec", "-m", MODEL, "-c", 'model_reasoning_effort="medium"', "-s", "read-only",
 				"--ephemeral", "--output-schema", schemaPath, "-o", output, "-",
 			], { cwd, timeout: REVIEW_TIMEOUT_MS, stdio: ["pipe", "ignore", "ignore"] });
 			child.once("error", reject);
@@ -53,7 +49,7 @@ const codexReview: ReviewTransport = async ({ cwd, base, head, prompt, schemaPat
 	}
 };
 
-function parseResponse(text: string): ReviewVerdict {
+export function parseResponse(text: string): ReviewVerdict {
 	let value: unknown;
 	try { value = JSON.parse(text); }
 	catch (error) { throw new Error("Codex review output was not valid JSON", { cause: error }); }
@@ -61,16 +57,16 @@ function parseResponse(text: string): ReviewVerdict {
 }
 
 async function reviewHead(target: Target, path: string, transport: ReviewTransport): Promise<Review> {
-	const latest = withStore(db => db.query<{ status: string; summary: string }, [string, string]>(
-		"SELECT status, summary FROM pr_reviews WHERE repo = ? AND head_sha = ? ORDER BY ts DESC, id DESC LIMIT 1",
-	).get(target.repo, target.head), path);
+	const latest = withStore(db => db.query<{ status: string; summary: string }, [string, string, string]>(
+		"SELECT status, summary FROM pr_reviews WHERE repo = ? AND base_sha = ? AND head_sha = ? ORDER BY ts DESC, id DESC LIMIT 1",
+	).get(target.repo, target.base, target.head), path);
 	if (latest?.status === "pass") return { status: "pass", summary: latest.summary, findings: [] };
 
 	let result: Review;
 	try {
 		const instructions = await readFile(join(REFERENCES, "code-review-prompt.md"), "utf8");
 		const { cwd, base, head, title, body } = target;
-		const prompt = `${instructions}\nRun git diff ${base}..${head} -- and review the entire range.\n\n` +
+		const prompt = `${instructions}\nRun git diff ${base}..${head} -- and review the entire range. Return JSON matching the supplied schema.\n\n` +
 			`PR metadata for context (JSON):\n${JSON.stringify({ title, objective: body })}\n`;
 		const response = await transport({ cwd, base, head, prompt, schemaPath: join(REFERENCES, "code-review-schema.json") });
 		result = parseResponse(response);
@@ -86,13 +82,21 @@ async function reviewHead(target: Target, path: string, transport: ReviewTranspo
 }
 
 /** The shared turn-end and merge review. In-flight work is shared, and completed passes live in SQLite. */
-export function localReview(path: string, transport: ReviewTransport = codexReview) {
+export function localReview(path: string, transport: ReviewTransport = codexReview, git?: Pick<ExtensionAPI, "exec">) {
 	const running = new Map<string, Promise<Review>>();
-	return async (target: Target): Promise<string | undefined> => {
-		const key = `${target.repo}:${target.head}`;
-		const pending = running.get(key) ?? reviewHead(target, path, transport).finally(() => running.delete(key));
+	async function qualify(target: Target): Promise<Review> {
+		const args = ["merge-base", target.base, target.head];
+		const opts = { cwd: target.cwd, timeout: SUBPROCESS_TIMEOUT_MS };
+		const base = await (git ? git.exec("git", args, opts) : exec("git", args, opts)).then(result =>
+			("code" in result && (result.code !== 0 || result.killed)) ? "" : result.stdout.trim(), () => "");
+		if (!/^[0-9a-f]{40}$/.test(base)) throw new Error(`Cannot find the merge base of ${target.base} and ${target.head}. Fetch both revisions`);
+		const key = JSON.stringify([target.repo, base, target.head]);
+		const pending = running.get(key) ?? reviewHead({ ...target, base }, path, transport).finally(() => running.delete(key));
 		running.set(key, pending);
-		const result = await pending.catch((error: Error) => ({ status: "error" as const, summary: error.message }));
+		return pending;
+	}
+	return async (target: Target): Promise<string | undefined> => {
+		const result = await qualify(target).catch((error: Error) => ({ status: "error" as const, summary: error.message }));
 		if (result.status === "pass") return undefined;
 		const review = `Agent rails: local ${MODEL} review for ${target.head}`;
 		if (result.status === "error") return `${review} failed: ${result.summary}. Fix the review setup and retry.`;

@@ -339,7 +339,7 @@ SKILL_ASSETS = ROOT / "agent/extensions/agent-rails/skills/setup-repo-proofs/ass
 # Engine rows the skill's catalogue has no row for: harness mechanisms, each with why the
 # harness needs it.
 HARNESS_RULES = {
-    "CONFIG.complete": "validates .agentrails/config.json, the harness's proofs record",
+    "CONFIG.complete": "validates the repository's .agentrails/config.json",
     "DUPLICATION.candidates": "reports why the code-duplication proposer could not run",
     "DUPLICATION.code-index": "reports a code-index install the duplication proposer needs",
     "GATE.path-check": "reports a path-check run outside a readable Git work tree",
@@ -360,8 +360,6 @@ HARNESS_RULES = {
 }
 # Skill rows the engine carries no row for, each with why.
 UNCARRIED_SKILL_RULES = {
-    "GATE.self-check": "the harness ships no proofs validator; config-check proves the "
-    "config at every rails event (CONFIG.complete)",
     "GIT.required-checks": "the rails merge gate requires ci.requiredContext green on the "
     "exact head (GATE.parity) instead of host branch protection",
     "MYPY.SETTING.show_error_codes": "mypy deprecated the setting and shows error codes "
@@ -410,6 +408,21 @@ class SkillCatalogueAlignmentTests(unittest.TestCase):
                 assert engine["contract"].get("applies_when") == skill["contract"].get(
                     "applies_when"
                 )
+
+    def test_clean_room_rules_keep_the_skill_contract(self) -> None:
+        for rule_id in ("GATE.enforced", "GATE.parity", "TEST.budget.ci-time"):
+            with self.subTest(rule=rule_id):
+                engine, skill = self.engine[rule_id], self.skill[rule_id]
+                assert engine["summary"] == skill["summary"]
+                assert engine["remediation"] == skill["remediation"]
+                assert all(
+                    engine["contract"][key] == value
+                    for key, value in skill["contract"].items()
+                )
+        assert (
+            self.engine["TEST.budget.ci-time"]["contract"]["configuration"]
+            == ".agentrails/config.json#ci.budgetSeconds"
+        )
 
     def test_tool_rows_keep_the_skill_contract_and_summary(self) -> None:
         for rule_id in sorted(set(self.engine) & set(self.skill)):

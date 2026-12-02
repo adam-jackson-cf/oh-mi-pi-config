@@ -32,9 +32,11 @@ function pinSettings(settings: SettingsScope): void {
 // reviewsFile: the restart-review acknowledgements.
 type Protection = { reviewsFile: string; extensionDir: string; harnessConfig: string; storeFile: string };
 
-function protectedRoots(protection: Protection): string[] {
+function protectedRoots(protection: Protection, storeOnly: boolean): string[] {
+	const store = [protection.storeFile, `${protection.storeFile}-wal`, `${protection.storeFile}-shm`];
+	if (storeOnly) return store;
 	const home = homedir();
-	return [protection.reviewsFile, protection.storeFile, `${protection.storeFile}-wal`, `${protection.storeFile}-shm`, protection.extensionDir, protection.harnessConfig,
+	return [...store, protection.reviewsFile, protection.extensionDir, protection.harnessConfig,
 		join(home, ".gitconfig"), join(home, ".config/git/config"), join(home, ".config/gh/config.yml")];
 }
 
@@ -49,15 +51,15 @@ const CONFIG_SEGMENT = ".agentrails";
 // Why an agent tool may not write path: Git internals (hooks, config, refs), a
 // repository's agent-rails config, the review state, the live extension, the harness
 // config, or Git and gh config.
-function protectedPathReason(path: string, protection: Protection): string | undefined {
+function protectedPathReason(path: string, protection: Protection, storeOnly = false): string | undefined {
 	const forms = [path, canonicalPath(path)];
-	if (forms.some(form => form.split(sep).includes(".git"))) {
+	if (!storeOnly && forms.some(form => form.split(sep).includes(".git"))) {
 		return `Agent rails: ${path} is inside Git's internal directory (hooks, config, refs); agents never write it.`;
 	}
-	if (forms.some(form => form.split(sep).includes(CONFIG_SEGMENT))) {
+	if (!storeOnly && forms.some(form => form.split(sep).includes(CONFIG_SEGMENT))) {
 		return `Agent rails: ${path} is inside a repository's agent-rails config (${CONFIG_SEGMENT}/); agents read it but never write it, and only the owner changes it.`;
 	}
-	const root = protectedRoots(protection).find(candidate => forms.some(form => inside(form, candidate) || inside(form, canonicalPath(candidate))));
+	const root = protectedRoots(protection, storeOnly).find(candidate => forms.some(form => inside(form, candidate) || inside(form, canonicalPath(candidate))));
 	return root ? `Agent rails: ${path} is rail state (${root}); only the owner changes it.` : undefined;
 }
 
@@ -65,16 +67,18 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Text naming rail state: Git internals and agent-rails configs anywhere, Git and gh
 // config, and the review state, extension and harness config by absolute or ~/ path.
-function markerPattern(protection: Protection): RegExp {
+function markerPattern(protection: Protection, storeOnly = false): RegExp {
 	const home = homedir();
-	const roots = protectedRoots(protection).flatMap(root => root.startsWith(`${home}/`) ? [root, `~${root.slice(home.length)}`] : [root]);
+	const roots = protectedRoots(protection, storeOnly).flatMap(root => root.startsWith(`${home}/`) ? [root, `~${root.slice(home.length)}`] : [root]);
+	if (storeOnly) return new RegExp(`${roots.map(escape).join("|")}|agent-rails\\.db\\b`);
 	return new RegExp(`(?:^|[\\s'"=:/(])\\.git(?:/|$|[\\s'";)])|\\.agentrails|agent-rails(?:-reviews\\.json|\\.db\\b)|\\.gitconfig|git/config\\b|gh/config\\.yml|${roots.map(escape).join("|")}`, "m");
 }
 
 const SHELL_WRITES = /(?<!<)>(?!&)|\b(?:tee|cp|mv|rm|ln|install|rsync|dd|truncate|chmod|chown|touch|mkdir|unlink|shred|patch|python[\d.]*|node|bun|perl|ruby|deno|sqlite3)\b|-delete\b|\bsed\s+(?:-[a-zA-Z]*i|--in-place)/;
 
-function shellStateReason(command: string, protection: Protection): string | undefined {
-	return markerPattern(protection).test(command) && SHELL_WRITES.test(command)
+function shellStateReason(command: string, protection: Protection, storeOnly = false): string | undefined {
+	const marker = markerPattern(protection, storeOnly);
+	return marker.test(command) && SHELL_WRITES.test(storeOnly ? command.replace(marker, "") : command)
 		? "Agent rails: this command writes near rail state (Git internals, an agent-rails config, the decision store, the review state, the extension or Git/gh config); only the owner changes it."
 		: undefined;
 }
@@ -85,10 +89,10 @@ const EVAL_COMMIT = /\bcommit\s*\.\s*draft\b|\bno_verify\b|\bnoVerify\b/;
 
 // Why an eval cell is refused: the commit prelude, a process launch naming git/gh/hub/omp, a write
 // near rail state.
-function evalReason(code: string, protection: Protection): string | undefined {
-	if (EVAL_COMMIT.test(code)) return "Agent rails: the eval commit namespace commits outside the rails; commit with git commit in the bash tool.";
-	if (EVAL_PROCESS.test(code) && mentionsGit(code)) return "Agent rails: eval may not run git, gh, hub or omp; run them with the bash tool so the rails check them.";
-	if (markerPattern(protection).test(code) && (EVAL_WRITES.test(code) || EVAL_PROCESS.test(code))) {
+function evalReason(code: string, protection: Protection, storeOnly = false): string | undefined {
+	if (!storeOnly && EVAL_COMMIT.test(code)) return "Agent rails: the eval commit namespace commits outside the rails; commit with git commit in the bash tool.";
+	if (!storeOnly && EVAL_PROCESS.test(code) && mentionsGit(code)) return "Agent rails: eval may not run git, gh, hub or omp; run them with the bash tool so the rails check them.";
+	if (markerPattern(protection, storeOnly).test(code) && (EVAL_WRITES.test(code) || EVAL_PROCESS.test(code))) {
 		return "Agent rails: eval may not write rail state (Git internals, an agent-rails config, the decision store, the review state, the extension or Git/gh config).";
 	}
 	return undefined;

@@ -391,7 +391,7 @@ class CheckerCliTests(CheckerCase):
 
     def test_rails_state_folders_are_never_scanned(self) -> None:
         self.write_repo_config()
-        self.write(".proofs/run-state.md", "setup-repo-proofs run state\n")
+        self.write(".agentrails/owner-state.md", "local owner state\n")
         for name in ("structure", "naming", "path-check"):
             with self.subTest(name=name):
                 assert self.run_cli(name, "--all") == (0, f"{name}: ok\n")

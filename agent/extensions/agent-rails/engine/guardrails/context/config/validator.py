@@ -217,8 +217,10 @@ def read_config(path: Path) -> object:
         ) from error
 
 
-def load_config(cwd: str | os.PathLike[str]) -> dict[str, Any]:
-    path = config_path(cwd)
+def load_config(
+    cwd: str | os.PathLike[str], *, file: Path | None = None
+) -> dict[str, Any]:
+    path = config_path(cwd) if file is None else file
     origin = origin_slug(cwd)
     if origin is None:
         raise ConfigError(
@@ -681,11 +683,18 @@ CI = _union(
         (False, _strict({"enabled": _leaf(_literal(False))})),
         (
             True,
-            _strict({
-                "enabled": _leaf(_literal(True)),
-                "runner": _leaf(_one_of(CI_RUNNERS)),
-                "requiredContext": TEXT,
-            }),
+            _strict(
+                {
+                    "enabled": _leaf(_literal(True)),
+                    "runner": _leaf(_one_of(CI_RUNNERS)),
+                    "requiredContext": TEXT,
+                },
+                {
+                    "budgetSeconds": _leaf(
+                        lambda value: section_schema.number_problem(value, "positive")
+                    )
+                },
+            ),
         ),
     ),
 )
@@ -747,8 +756,8 @@ SECTION_VALIDATORS: dict[str, Validator] = {
                 if key not in {"rules", "localReview"}
             },
             "rules": _rules,
+            "localReview": BOOLEAN,
         },
-        {"localReview": BOOLEAN},
     ),
     "judgments": _judgments,
     "mergePolicies": _list_of(

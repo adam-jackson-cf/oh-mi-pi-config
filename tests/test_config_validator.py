@@ -122,6 +122,21 @@ class Validation(unittest.TestCase):
             "judgments.completion-evidence/evidence_gap.enabled: must be one of [false, true]",
         ]
 
+    def test_ci_wall_clock_budget_is_optional_and_positive_when_enabled(self) -> None:
+        config = fixture("minimal.json")
+        config["ci"]["budgetSeconds"] = 300.5
+        assert validator.validate(config, origin=None) == []
+        for invalid in (True, "300", 0, -5, float("inf"), float("nan")):
+            with self.subTest(invalid=invalid):
+                config["ci"]["budgetSeconds"] = invalid
+                assert validator.validate(config, origin=None)[0].startswith(
+                    "ci.budgetSeconds:"
+                )
+        config["ci"] = {"enabled": False, "budgetSeconds": 300}
+        assert validator.validate(config, origin=None) == [
+            "ci.budgetSeconds: is not a config key; remove it or fix its spelling"
+        ]
+
     def test_scalar_sections_report_their_shape(self) -> None:
         config = fixture("minimal.json")
         for name in ("judgments", "tests", "approvals", "exceptions", "repo"):

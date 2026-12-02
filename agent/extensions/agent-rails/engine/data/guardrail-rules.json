@@ -414,7 +414,7 @@
     },
     {
       "id": "TEST.budget.t1-time",
-      "kind": "bespoke",
+      "kind": "process",
       "applicability": "always",
       "evidence_kind": "git_hook",
       "contract": {
@@ -433,7 +433,7 @@
       "summary": "Block a local commit when the fast tier exceeds the machine's approved wall-clock limit.",
       "remediation": {
         "root_cause": "The fast tier grew slow because tests in it do real waiting, heavy setup or work that belongs in a slower tier.",
-        "fix": "Profile the fast tier, move slow behaviour to the tier built for it, and remove waits and repeated setup from fast tests; never raise the machine's recorded limit to pass. Derive a first whole-tier limit, or a raise, only from at least five repeated local runs on the same machine; a first limit needs no approval, and raising an existing limit needs owner approval citing those measurements."
+        "fix": "Profile the fast tier and remove real waits, repeated setup and duplicate cases while retaining each distinct outcome; never raise the recorded limit simply to pass. Derive a first whole-tier limit, or a raise, only from at least five repeated local runs on the same machine; a first limit needs no approval, and raising an existing limit needs owner approval citing those measurements."
       },
       "implementation": [
         {
@@ -441,6 +441,27 @@
           "module": "guardrails.commands.test_evidence.budgets"
         }
       ]
+    },
+    {
+      "id": "TEST.budget.ci-time",
+      "kind": "process",
+      "applicability": "always",
+      "evidence_kind": "local_ci",
+      "contract": {
+        "gate": "--tier ci",
+        "limit_source": "owner_approved_per_repository",
+        "default_target_max_seconds": 300,
+        "measurement": "CI wall-clock time from job start through pinned environment setup and all checks, excluding queue time",
+        "report_elapsed_and_limit_even_on_failure": true,
+        "over_budget_fails": true,
+        "hang_timeout_is_separate": true,
+        "configuration": ".agentrails/config.json#ci.budgetSeconds"
+      },
+      "summary": "Measure and report clean-room CI wall-clock time and enforce the approved repository budget.",
+      "remediation": {
+        "root_cause": "Environment preparation or unnecessary test work pushed CI beyond its approved duration",
+        "fix": "Profile the clean job, streamline locked setup and remove redundant suite work"
+      }
     },
     {
       "id": "TEST.budget.per-test-time",
@@ -464,7 +485,7 @@
       "summary": "Block a local commit when a fast-tier test exceeds the machine's approved per-test limit.",
       "remediation": {
         "root_cause": "A fast-tier test does work that is too slow for the fast tier, such as real waits, large inputs or repeated setup.",
-        "fix": "Make the slow test fast by removing waits and shrinking inputs to the outcome it proves, or move it to the tier whose budget fits its work. Derive a first limit or a raise only from at least five repeated local runs on the same machine; a first limit needs no approval, and raising an existing limit needs owner approval. CI does not measure test timing."
+        "fix": "Make the test fast by removing waits, sharing repeated setup where isolation permits, and shrinking inputs to the outcome it proves. Derive a first limit or a raise only from at least five repeated local runs on the same machine; a first limit needs no approval, and raising an existing limit needs owner approval. CI does not measure test timing."
       },
       "implementation": [
         {
@@ -538,6 +559,16 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
+        "model": "Option A Clean-Room CI",
+        "commit_tier": "--tier commit",
+        "ci_tier": "--tier ci",
+        "same_entrypoint_for_hook_and_ci": true,
+        "shared_checks_use_same_native_configs_and_pins": true,
+        "commit_scope": "static checks, dependency audit, budgeted full T1 and affected T2",
+        "ci_scope": "full T1 and T2, coverage floor and dependency audit in a clean pinned environment at PR readiness",
+        "ci_host": "local container runner or GitHub Actions Draft to Ready, approved at setup",
+        "preserve_existing_required_ci_checks": true,
+        "nonzero_exit_propagates": true,
         "configuration": ".agentrails/config.json#commands",
         "schema_version": 2,
         "authoritative_command_field": "commands.ci",
@@ -550,15 +581,13 @@
         "parallel_gate_aggregate_depends_on_every_tier_job": true,
         "parallel_gate_aggregate_always_runs": true,
         "parallel_gate_aggregate_fails_on_failed_cancelled_or_skipped_tiers": true,
-        "scope": "full_t1_and_t2_suite_on_every_push_and_pull_request",
         "check_only": true,
-        "nonzero_exit_propagates": true,
         "limits": "shellcheck and shfmt have no repo-native version pin file, so shell tools get no pin check"
       },
-      "summary": "Make CI execute exactly the declared commands.ci: the full T1 and T2 suite.",
+      "summary": "Use one entrypoint and shared native commands with deliberate tier selection.",
       "remediation": {
-        "root_cause": "CI runs a different command list than commands.ci, so local results and CI results can disagree.",
-        "fix": "Make the CI workflow invoke exactly the config's commands.ci command and nothing else, so one declared command defines both runs."
+        "root_cause": "The hook and CI evolved their own commands and diverged in selection",
+        "fix": "Route both enforcement points through one entrypoint using shared native configurations"
       },
       "implementation": [
         {
@@ -573,6 +602,36 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
+        "model": "Option A Clean-Room CI",
+        "commit": {
+          "invocation": "--tier commit",
+          "trigger": "installed Git commit hook",
+          "checks": [
+            "linters",
+            "formatters",
+            "typecheckers",
+            "structure and naming",
+            "dependency audit",
+            "full T1 within TEST.budget.t1-time",
+            "affected T2 (full T2 if impact is unknown)"
+          ]
+        },
+        "ci": {
+          "invocation": "--tier ci",
+          "trigger": "once per ready PR revision",
+          "checks": [
+            "full T1",
+            "full T2",
+            "coverage floor",
+            "dependency audit"
+          ],
+          "environment": "clean checkout with pinned runtime, tools and locked dependencies",
+          "host": "owner chooses local container runner such as ci-gate or GitHub Actions Draft to Ready",
+          "budget_rule": "TEST.budget.ci-time"
+        },
+        "check_only": true,
+        "nonzero_exit_blocks": true,
+        "t3": "post-merge, scheduled or release-tag only and never merge-blocking",
         "configuration": ".agentrails/config.json#commands",
         "required_command_field": "commands.commit",
         "scope": "static_checks_all_t1_and_t2_boundary_tests_for_affected_code",
@@ -581,10 +640,10 @@
         "hook_installed_in_every_clone": true,
         "nonzero_exit_blocks_commit": true
       },
-      "summary": "Run commands.commit before every commit through an installed hook and propagate failure.",
+      "summary": "Enforce Option A through the installed commit hook and the required clean-room CI status.",
       "remediation": {
-        "root_cause": "Commits can land without running commands.commit because no installed hook runs it or the hook hides its failures.",
-        "fix": "Install a pre-commit hook that runs commands.commit and returns its exit status unchanged, and commit only through that hook."
+        "root_cause": "Native checks were configured but the hook or required CI omitted them",
+        "fix": "Wire the commit and clean-room tiers to blocking entrypoints and exercise both"
       }
     },
     {
@@ -2168,7 +2227,7 @@
       "applicability": "always",
       "evidence_kind": "local_ci",
       "contract": {
-        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov); exactly one home",
+        "floor_source": "the native coverage threshold, or tests.coverage.floor in .agentrails/config.json when the coverage tool has no threshold",
         "metric": "line coverage of owned code over CI's full T1 and T2 run, or the tool's single total where it has one (coverage.py fail_under, go-test-coverage threshold.total)",
         "minimum_floor_percent": 95,
         "missing_floor_or_floor_below_minimum_is_failure": true,
@@ -2176,14 +2235,14 @@
         "measured_below_floor_is_failure": "the tool's own threshold where it has one, else the coverage-floor subcommand reading the CI run's coverage report (--report: a go test -coverprofile profile, kcov cobertura.xml or bashcov .last_run.json)",
         "missing_or_unparsable_report_is_failure": true,
         "gate": "ci; the hook never measures coverage, since it runs only the affected tests",
-        "pack_facts": "engine/data/conventions <pack>.json coverage: each pack's floor settings, whether it reads proofs.toml [coverage] floor and the reports that measure it",
+        "pack_facts": "engine/data/conventions <pack>.json coverage: each pack's floor settings, whether it supports tests.coverage.floor and the reports that measure it",
         "harness_scope": "the harness judges each language pack the repository has whose coverage checker for this rule it does not track (engine/data/conventions <pack>.json coverage.repo_checkers, the setup-repo-proofs reference layout); a repository that tracks it owns the rule and the harness runs no copy",
-        "limits": "the floor homes are read from the HEAD commit; a Vitest floor outside test.coverage, which Vitest never reads, counts as no floor; JavaScript and TypeScript configs are read statically from the object a config exports, so a floor behind a spread, computed or shorthand member, or in a config that exports no object literal, is not statically readable"
+        "limits": "native floor settings are read from the HEAD commit; a Vitest floor outside test.coverage, which Vitest never reads, counts as no floor; JavaScript and TypeScript configs are read statically from the object a config exports, so a floor behind a spread, computed or shorthand member, or in a config that exports no object literal, is not statically readable"
       },
       "summary": "Require a coverage floor of at least 95% and fail CI when owned-code coverage falls below it.",
       "remediation": {
         "root_cause": "The repository sets no coverage floor, splits it across homes, sets it below the catalogue minimum, or measured coverage fell under it.",
-        "fix": "Keep one line floor of at least the catalogue minimum in the coverage tool's own setting, else proofs.toml [coverage] floor, and raise coverage with outcome or property cases; a floor under the minimum needs an owner exception with check minimum."
+        "fix": "Keep one line floor of at least the catalogue minimum in the coverage tool's own setting, else tests.coverage.floor when the tool has no threshold, and raise coverage with outcome or property cases; a floor under the minimum needs an owner exception with check minimum."
       },
       "implementation": [
         {
@@ -2199,7 +2258,7 @@
       "evidence_kind": "local_ci",
       "contract": {
         "input": "git_diff_against_base_ref",
-        "floor_source": "coverage_tool_configuration, else proofs.toml [coverage] floor when the tool has no floor setting (go test -cover, kcov, bashcov)",
+        "floor_source": "coverage_tool_configuration, else tests.coverage.floor when the tool has no threshold when the tool has no floor setting (go test -cover, kcov, bashcov)",
         "inline_coverage_pragmas": "Python # pragma: no cover and configured exclude_lines or exclude_also patterns; TypeScript istanbul, c8 and v8 ignore comments; Go go-test-coverage // coverage-ignore comments; shell kcov --exclude-line and --exclude-region markers and bashcov # :nocov: blocks; plain go test -cover has none",
         "added_inline_coverage_pragma_is_failure": true,
         "lowered_floor_or_added_or_changed_exclusion_config_requires_exception": "an owner exception (.agentrails/config.json exceptions) for TEST.coverage-ratchet whose path matches the changed file and whose check is unset or names the check: floor (a lowered or removed floor), exclusion (an added, changed or removed exclusion setting) or pragma (an added inline pragma)",

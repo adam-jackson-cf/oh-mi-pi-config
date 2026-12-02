@@ -360,7 +360,6 @@
         ]
       }
     ],
-    "floor_in_proofs": false,
     "pragmas": ["\\b(?:istanbul|c8|v8)\\s+ignore\\b"],
     "reports": [],
     "repo_checkers": {

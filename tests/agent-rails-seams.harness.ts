@@ -225,6 +225,7 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 	const ownedConfigDir = configRoot === undefined;
 	const configDir = configRoot ?? realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-guards-config-")));
 	execFileSync("git", ["init", "-b", "agent/test", root]);
+	writeFileSync(join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	execFileSync("git", ["remote", "add", "origin", remote], { cwd: root });
 	execFileSync("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], { cwd: root });
 	// Onboarding keeps the config directory out of Git through the shared info/exclude.
@@ -432,7 +433,8 @@ type PrCiHarness = {
 };
 
 type PrView = {
-	head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[]; reviewDecision?: string; reviewFailure?: boolean; reviewPages?: object[][];
+	head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[]; reviewDecision?: string; reviewFailure?: boolean;
+	reviewPages?: object[][]; reviewPagesNow?: () => object[][];
 };
 // The base branch's tip a PR view reports.
 const ciBase = "b".repeat(40);
@@ -445,7 +447,7 @@ const stubResult = (stdout: string) => ({ code: 0, killed: false, stdout, stderr
 function mockReviewPage(args: string[], view: PrView) {
 	if (view.reviewFailure) return { code: 1, killed: false, stderr: "", stdout: "" };
 	const page = Number(args.find(arg => arg.startsWith("cursor="))?.slice("cursor=".length) ?? 0);
-	const pages = view.reviewPages ?? [[]];
+	const pages = view.reviewPagesNow?.() ?? view.reviewPages ?? [[]];
 	const hasNextPage = page + 1 < pages.length;
 	return stubResult(JSON.stringify({ data: { repository: { pullRequest: {
 		headRefOid: view.head, state: view.state, reviewDecision: view.reviewDecision ?? null,

@@ -9,19 +9,17 @@ from xml.etree import ElementTree
 
 from guardrails.checker.coverage import (
     FLOOR_RULE,
-    PROOFS_FILE,
     Floor,
     PackCoverage,
     harness_packs,
     minimum_floor,
     number,
     pack_coverage,
-    proofs_floor,
-    proofs_packs,
     revision_reader,
 )
 from guardrails.context.changes import DiffError
 from guardrails.context.config.house_style import apply_exceptions
+from guardrails.context.config.reader import tests_settings
 from guardrails.foundation import conventions
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.inventory import InventoryError
@@ -29,6 +27,8 @@ from guardrails.foundation.inventory import InventoryError
 RULE = FLOOR_RULE
 SUBCOMMAND = "coverage-floor"
 REVISION = "HEAD"
+RAILS_CONFIG = ".agentrails/config.json"
+RAILS_FLOOR = "tests.coverage.floor"
 REPORT_KINDS = {".xml": "cobertura", ".json": "bashcov"}
 PROFILE_KIND = "go-coverprofile"
 
@@ -96,8 +96,8 @@ def report_findings(
         return [
             Finding(
                 RULE,
-                PROOFS_FILE,
-                f"the {pack} [coverage] floor has no coverage report to measure",
+                RAILS_CONFIG,
+                f"the {pack} coverage floor has no coverage report to measure",
                 f"pass the CI run's {' or '.join(kinds)} report with --report",
             )
         ]
@@ -135,8 +135,10 @@ def settings_text(pack: str) -> str:
     homes = [
         f"{entry['files'][0]} {'.'.join(entry['floor'])}" for entry in facts["configs"]
     ]
-    if facts["floor_in_proofs"]:
-        homes.append(f"{PROOFS_FILE} [coverage] floor")
+    if facts.get("allow_config_floor"):
+        homes.append(
+            f"{RAILS_CONFIG} {RAILS_FLOOR} when the coverage tool has no threshold"
+        )
     return " or ".join(homes)
 
 
@@ -146,7 +148,7 @@ def home_findings(
     minimum = minimum_floor()
     if not homes:
         facts = conventions.coverage(pack)
-        path = facts["configs"][0]["files"][0] if facts["configs"] else PROOFS_FILE
+        path = facts["configs"][0]["files"][0] if facts["configs"] else RAILS_CONFIG
         return [
             Finding(
                 RULE,
@@ -161,14 +163,13 @@ def home_findings(
                 RULE,
                 home.file,
                 f"the {pack} coverage floor is set in more than one place ({home.setting})",
-                "keep the floor in one home: the coverage tool's own setting, else "
-                f"{PROOFS_FILE} [coverage] floor",
+                "keep the floor in one native coverage configuration",
             )
             for home in homes
         ]
     home = homes[0]
     value = home.value
-    if value is None:
+    if value is None or not math.isfinite(value):
         return [
             Finding(
                 RULE,
@@ -180,7 +181,7 @@ def home_findings(
     found: list[Finding] = []
     if value < minimum:
         found += minimum_findings(home, value, minimum)
-    if home.file == PROOFS_FILE:
+    if home.file == RAILS_CONFIG:
         found += report_findings(repo, pack, value, reports)
     return found
 
@@ -201,8 +202,7 @@ def minimum_findings(home: Floor, value: float, minimum: float) -> list[Finding]
 def pack_findings(
     repo: Path,
     coverage: PackCoverage,
-    declared: Floor | None,
-    proofs: frozenset[str],
+    config: dict[str, Any],
     reports: list[Path],
 ) -> list[Finding]:
     pack = coverage.pack
@@ -213,18 +213,14 @@ def pack_findings(
         for path, problem in coverage.problems
     ]
     homes = list(coverage.floors)
-    if declared is not None and pack in proofs:
-        homes.append(declared)
-    elif declared is not None and not proofs:
-        found.append(
-            Finding(
-                RULE,
-                PROOFS_FILE,
-                f"{PROOFS_FILE} [coverage] floor is set, but the {pack} coverage tools "
-                "never read it",
-                f"move the floor to {settings_text(pack)} and remove it from {PROOFS_FILE}",
-            )
-        )
+    settings = tests_settings(config, "coverage")
+    if (
+        not homes
+        and conventions.coverage(pack).get("allow_config_floor")
+        and isinstance(settings, dict)
+        and "floor" in settings
+    ):
+        homes.append(Floor(RAILS_CONFIG, RAILS_FLOOR, settings["floor"]))
     return found + home_findings(repo, pack, homes, reports)
 
 
@@ -235,15 +231,10 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
         return [Finding(RULE, SUBCOMMAND, f"usage: {error}", "pass only --report FILE")]
     try:
         read = revision_reader(repo, REVISION)
-        proofs = proofs_packs(repo, config)
-        declared, problems = proofs_floor(read)
-        found = [
-            Finding(RULE, path, problem, f"fix the TOML syntax in {path}")
-            for path, problem in problems
-        ]
+        found = []
         for pack in harness_packs(repo, config, RULE):
             coverage = pack_coverage(repo, config, pack, REVISION, read)
-            found += pack_findings(repo, coverage, declared, proofs, reports)
+            found += pack_findings(repo, coverage, config, reports)
     except (DiffError, InventoryError) as error:
         return [Finding(RULE, SUBCOMMAND, str(error), "run it inside a git checkout")]
     waivable = [finding for finding in found if finding.check == "minimum"]

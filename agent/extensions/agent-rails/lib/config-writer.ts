@@ -15,7 +15,6 @@ import {
 } from "./repo-config.ts";
 
 /** The info/exclude line for the setup-repo-proofs run state, which the proof workflow keeps in the repository. */
-export const PROOFS_EXCLUDE = "/.proofs/";
 /** The sections the setup skills record, each with the one skill whose run writes it. */
 export const SETUP_SECTIONS = ["commands", "checkers", "structure", "houseStyle", "tests"] as const;
 export type SetupSection = typeof SETUP_SECTIONS[number];
@@ -96,6 +95,11 @@ async function withTempValue<T>(name: string, value: JsonValue, use: (path: stri
 	} finally { await rm(dir, { recursive: true, force: true }); }
 }
 
+/** Checks a proposed whole config against the origin and packs of the repository it governs. */
+export function checkConfig(pi: ExecApi, check: ConfigCheck, cwd: string, value: AgentRailsConfig): Promise<CheckOutcome> {
+	return withTempValue("config", value, path => checked(pi, check, cwd, ["--file", path, "--checkout", cwd]));
+}
+
 /** An owner approval a tests section needs, as the engine lists it: what is approved and its detail. */
 export type NeededApproval = { kind: Approval["kind"]; target: string; detail: string };
 const neededList = z.object({
@@ -131,10 +135,9 @@ export async function writeConfig(pi: ExecApi, check: ConfigCheck, main: string,
 	} finally { await rm(staged, { force: true }); }
 }
 
-/** Keeps the config folder and the setup-repo-proofs run state out of Git for every worktree. */
+/** Keeps the config folder out of Git for every worktree. */
 export async function ensureRepoExcludes(pi: ExecApi, main: string): Promise<void> {
 	await ensureExcluded(pi, main, CONFIG_EXCLUDE);
-	await ensureExcluded(pi, main, PROOFS_EXCLUDE);
 }
 
 /** The onboarding draft of the repository holding cwd: <git common dir>/agentrails/draft.json. */

@@ -53,6 +53,36 @@ test("changes requested and unreadable GitHub reviews fail closed, resolved and 
 	} finally { h.cleanup(); }
 });
 
+test("a review thread opened during Sol qualification blocks the merge", async () => {
+	let reviewed = false;
+	let queries = 0;
+	const h = harness({ extra: { reviewTransport: async () => {
+		assert.equal(queries, 1);
+		reviewed = true;
+		return JSON.stringify(pass);
+	} } });
+	try {
+		h.govern();
+		const blocked = await merge(h, { reviewPagesNow: () => {
+			queries++;
+			return reviewed ? [[thread]] : [[]];
+		} });
+		assert.match(reasonOf(blocked), /GitHub review blockers.*\n- .*Keep items after cancellation/);
+		assert.equal(queries, 2);
+	} finally { h.cleanup(); }
+});
+
+test("extension decision-store writes are refused from an ungoverned repository", async () => {
+	const h = harness({ remote: "https://example.invalid/owner/repo.git" });
+	try {
+		const path = h.options.storePath;
+		assert.ok(path);
+		assert.match(reasonOf(await h.call("edit", { path })), /is rail state/);
+		assert.match(reasonOf(await h.call("bash", { command: `printf x > '${path}'` })), /writes near rail state/);
+		assert.equal(await h.call("bash", { command: `cat '${path}'` }), undefined);
+	} finally { h.cleanup(); }
+});
+
 test("Sol findings arrive during draft babysitting and hold merge before judgments, CI and autonomy", async () => {
 	const review = { status: "findings", summary: "Repair cancellation first", findings: [finding] };
 	const h = harness({ extra: { reviewTransport: async () => JSON.stringify(review) } });
@@ -112,6 +142,9 @@ test("structure-naming judges all proposer families, records debiased scores and
 		h.config();
 		assert.equal(await merge(h), undefined);
 		assert.deepEqual(structureRows(h), rows);
+		assert.match(reasonOf(await merge(h, { baseHead: "c".repeat(40) })), /structure-naming findings.*get_order ~ fetch_order/);
+		h.restart();
+		assert.equal(await merge(h), undefined, "retargeting back to the first base reuses only its own pass");
 	} finally { h.cleanup(); }
 });
 
@@ -148,6 +181,8 @@ test("a turn-end Sol pass admits the stored exact head after the extension resta
 		assert.equal(await merge(h), undefined);
 		const stored = withStore(db => db.query("SELECT head_sha, model, status FROM pr_reviews").all(), h.options.storePath);
 		assert.deepEqual(stored, [{ head_sha: ciHead, model: "gpt-6.1-sol", status: "pass" }]);
+		assert.match(reasonOf(await merge(h, { baseHead: "c".repeat(40) })), /found material issues/);
+		assert.equal(await merge(h), undefined);
 	} finally { h.cleanup(); }
 });
 
@@ -159,17 +194,19 @@ test("the default local review calls Codex with the pinned model and sends the e
 		const git = (args: string[]) => execute("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd: h.root });
 		await git(["commit", "--allow-empty", "-qm", "base"]);
 		const base = (await git(["rev-parse", "HEAD"])).stdout.trim();
+		const tree = (await git(["rev-parse", "HEAD^{tree}"])).stdout.trim();
+		const baseTip = (await git(["commit-tree", tree, "-p", base, "-m", "advance base"])).stdout.trim();
 		await git(["add", "existing.ts"]);
 		await git(["commit", "-qm", "fix checkout"]);
 		const head = (await git(["rev-parse", "HEAD"])).stdout.trim();
 		writeFileSync(join(bin, "codex"), [
-			"#!/bin/sh", "set -eu", 'test "$1 $2 $3 $4" = "exec review -m gpt-6.1-sol"',
-			"shift 4", "output=", "schema=", "stdin=",
+			"#!/bin/sh", "set -eu", 'test "$1 $2 $3" = "exec -m gpt-6.1-sol"',
+			'test "$4" = "-c" && test "$5" = \'model_reasoning_effort="medium"\' && test "$6 $7" = "-s read-only"',
+			"shift 7", "output=", "schema=", "stdin=",
 			'while [ "$#" -gt 0 ]; do',
 			'  case "$1" in',
 			'    --base) exit 40 ;;',
 			'    --ephemeral) shift ;;',
-			'    -c) shift 2 ;;',
 			'    --output-schema) schema="$2"; shift 2 ;;',
 			'    -o) output="$2"; shift 2 ;;',
 			'    -) stdin=1; shift ;;',
@@ -182,7 +219,7 @@ test("the default local review calls Codex with the pinned model and sends the e
 		].join("\n"), { mode: 0o755 });
 		const runner = join(h.machine, "review.ts");
 		const reviewModule = resolve(import.meta.dir, "../agent/extensions/agent-rails/lib/local-review.ts");
-		const target = { cwd: h.root, repo: "owner/repo", pr: 3, base, head, title: "Fix checkout", body: "Keep the basket" };
+		const target = { cwd: h.root, repo: "owner/repo", pr: 3, base: baseTip, head, title: "Fix checkout", body: "Keep the basket" };
 		writeFileSync(runner, [
 			`import { localReview } from ${JSON.stringify(reviewModule)};`,
 			`const reason = await localReview(${JSON.stringify(h.options.storePath)})(${JSON.stringify(target)});`,

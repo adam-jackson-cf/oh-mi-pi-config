@@ -100,12 +100,15 @@ function intro(env: QaEnv): string[] {
 
 function controls(env: QaEnv, prior: Prior): string[] {
 	const chosenCi = defaultCi(env);
+	const ci = env.current?.ci;
+	const budget = ci?.enabled ? ci.budgetSeconds : undefined;
 	const gates = env.current?.gates;
 	const off = Object.entries(gates?.rules ?? {}).filter(([, on]) => !on).length;
 	return [
 		select(prior, "autonomy", "Agent autonomy", autonomyChoices(env).map(entry => [entry.value, entry.name]), presetOf(env.current?.autonomy)),
 		select(prior, "ci_runner", "Required CI: runner", RUNNER_KEYS.map(runner => [runner, RUNNERS[runner].name]), chosenCi.runner),
 		textInput(prior, "ci_context", "Required CI: exact status name", chosenCi.context, "e.g. nuc-ci"),
+		textInput(prior, "ci_budget_seconds", "CI wall-clock budget in seconds (optional)", String(budget ?? ""), "e.g. 300"),
 		multiSelect(prior, "gates", "Gates (selected = on)", GATE_KEYS.map(key => [key, GATES[key].name]), GATE_KEYS.filter(key => gates === undefined || gates[key])),
 		select(prior, "review_rules", `Code-check rules (${off} of ${env.rules.length} off)`, [["keep", "Keep as they are"], ["review", "Review after submit"]], "keep"),
 	];
@@ -120,15 +123,29 @@ const formFields = z.object({
 	autonomy: z.enum([...PRESET_KEYS, "current"]),
 	ci_runner: z.enum(RUNNER_KEYS),
 	ci_context: z.string().trim(),
+	ci_budget_seconds: z.string().trim().optional(),
 	review_rules: z.enum(["keep", "review"]),
 });
 type FormAnswers = { sections: QaSections; reviewRules: boolean };
 
-function answeredSections(fields: z.infer<typeof formFields>, autonomy: Autonomy, data: HtmlFormData, env: QaEnv): QaSections {
+type FormFields = z.infer<typeof formFields>;
+
+function readCi(fields: FormFields): Ci | { problem: string } {
+	if (fields.ci_runner === "none") return { enabled: false };
+	if (!fields.ci_context) return { problem: "Required CI: type the status name, or choose None" };
+	const ci: Extract<Ci, { enabled: true }> = { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context };
+	if (fields.ci_budget_seconds) {
+		const budget = Number(fields.ci_budget_seconds);
+		if (!Number.isFinite(budget) || budget <= 0) return { problem: "CI wall-clock budget: enter a positive number of seconds, or leave it blank" };
+		ci.budgetSeconds = budget;
+	}
+	return ci;
+}
+
+function answeredSections(autonomy: Autonomy, ci: Ci, data: HtmlFormData, env: QaEnv): QaSections {
 	const on = new Set(chosen(data["gates"]));
 	return {
-		autonomy,
-		ci: fields.ci_runner === "none" ? { enabled: false } : { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context },
+		autonomy, ci,
 		gates: {
 			commitChecks: on.has("commitChecks"), pathCheck: on.has("pathCheck"), localReview: on.has("localReview"),
 			rules: env.current?.gates.rules ?? {},
@@ -142,12 +159,10 @@ function readForm(data: HtmlFormData, env: QaEnv): FormAnswers | { problems: str
 	if (!parsed.success) return { problems: parsed.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`) };
 	const fields = parsed.data;
 	const autonomy = fields.autonomy === "current" ? env.current?.autonomy : PRESETS[fields.autonomy].autonomy;
-	const problems = [
-		...(autonomy === undefined ? ["Agent autonomy: choose one of the listed options"] : []),
-		...(fields.ci_runner !== "none" && !fields.ci_context ? ["Required CI: type the status name, or choose None"] : []),
-	];
-	if (autonomy === undefined || problems.length) return { problems };
-	return { sections: answeredSections(fields, autonomy, data, env), reviewRules: fields.review_rules === "review" };
+	const ci = readCi(fields);
+	if (!autonomy) return { problems: ["Agent autonomy: choose one of the listed options"] };
+	if ("problem" in ci) return { problems: [ci.problem] };
+	return { sections: answeredSections(autonomy, ci, data, env), reviewRules: fields.review_rules === "review" };
 }
 
 async function rulesLoop(ui: QaUi, rules: RuleOption[], start: Record<string, boolean>): Promise<Record<string, boolean> | undefined> {

@@ -32,17 +32,26 @@ or changes the suite's run time.
 
 ## Time
 
+- Measure full T1 wall time locally and at commit against the strict local budget (default at most two
+  minutes or the measured approved limit). Run affected T2 at commit, or full T2 when impact is unclear.
+- Compare the ready-time clean-room job's measured wall time for full T1 and T2, coverage and audit with
+  its separate approved CI budget (default target at most five minutes). CI reports both values.
+  Hang timeouts bound waiting and are separate from budgets. T3 runs only post-merge, on schedules
+  or on release tags, outside required PR statuses.
+
 - Fix cost first: remove real-clock waits, bound the waiting object, isolate contention, cut steps, and remove redundant coverage
   and wrong-tier work; never delete required coverage.
-  Without a recorded per-test budget, a T1 test over 100 ms is a hint to look for real I/O, a real clock, an unbounded wait or excess steps.
+  Without an approved per-test budget, a T1 test over 100 ms is a hint to look for real I/O, a real clock, an unbounded wait or excess steps.
 - Keep one scenario per test, never split work to hide its cost, and give test parallelism one owner (no nested worker pools).
-- Recheck each deferral when its test, its tier's budget or its tier's run environment changes, or its approval expires.
+- Recheck owner-approved deferrals in `Repository decisions` or native runner config when the test,
+  relevant budget or run environment changes, or its review date arrives.
   Ask the user to lift it once the test fits and its tier's environment provides what it needs.
 
 ## Reporting
 
 - When the task concerns run time, or T1 is visibly slower than before the change, report baseline and head
-  test counts and T1 wall-clock durations, with the command and the machine.
+  test counts and T1 elapsed times with the command and machine. For CI, report the revision, runner,
+  elapsed time and budget from the job.
 - A performance claim needs repeated runs of baseline and change on the same machine under the same conditions;
   a single run or a smoke run makes the claim provisional.
 - Count and timing deltas are operational evidence, not claims of behavioural improvement.
