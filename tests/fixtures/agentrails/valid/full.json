@@ -40,7 +40,6 @@
   "gates": {
     "commitChecks": true,
     "pathCheck": true,
-    "prove": true,
     "structureReview": true,
     "audit": true,
     "rules": {}
@@ -50,8 +49,7 @@
     {
       "base": "nuc-config",
       "headPrefix": "agent/nuc-sync-",
-      "method": "merge",
-      "proof": false
+      "method": "merge"
     }
   ],
   "commands": {
@@ -68,11 +66,6 @@
     "audit": [
       "bash",
       "scripts/audit-dependencies.sh"
-    ],
-    "format": [
-      "bash",
-      "scripts/run-ci-quality-gates.sh",
-      "--fix"
     ]
   },
   "checkers": {

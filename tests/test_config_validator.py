@@ -127,12 +127,12 @@ class Validation(unittest.TestCase):
         for name in ("judgments", "tests", "approvals", "exceptions", "repo"):
             config[name] = "none"
         config["gates"]["rules"] = []
-        config["gates"]["prove"] = "yes"
+        config["gates"]["structureReview"] = "yes"
         config["ci"] = []
         assert validator.validate(config, origin=None) == [
             "repo: must be an object",
             "ci: must be an object",
-            "gates.prove: must be true or false",
+            "gates.structureReview: must be true or false",
             "gates.rules: must be an object",
             "judgments: must be an object",
             "tests: must be an object",

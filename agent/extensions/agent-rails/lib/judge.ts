@@ -38,7 +38,7 @@ export type OffVerdict = { judgment: RailJudgment; mode: "off" };
 export type Verdict = JudgedVerdict | OffVerdict;
 /** What a rail judged, for the decision store row: the event that asked and the subject. */
 export type DecisionSubject = {
-	trigger: "commit" | "prove" | "pr" | "manual"; repo?: string; commit?: string; pr?: number; item_kind?: string; item?: string;
+	trigger: "commit" | "pr" | "manual"; repo?: string; commit?: string; pr?: number; item_kind?: string; item?: string;
 };
 export type Decide = (name: RailJudgment, state: JudgeState, ctx: ExtensionContext, subject: DecisionSubject) => Promise<Verdict>;
 /** What the registry bridge's record and error commands read: the judged state, its subject, and the answers or the failure. */

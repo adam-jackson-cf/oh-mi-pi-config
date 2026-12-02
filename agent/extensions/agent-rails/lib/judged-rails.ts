@@ -519,11 +519,11 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 	}
 
 	return {
-		/** implementation-integrity at a governed commit, after commands.commit and the harness checks passed. */
+		/** implementation-integrity at a governed commit, after the enabled harness checks passed. */
 		async commitReason(root: string, action: GitAction, ctx: ExtensionContext): Promise<string | undefined> {
 			return integrityReason(root, action, ctx);
 		},
-		/** completion-evidence, then duplication, at a governed merge, after method, head, proof and CI passed. */
+		/** completion-evidence, then duplication, at a governed merge, after method, head, structure review and CI passed. */
 		async mergeReason(cwd: string, selector: string | undefined, head: string, ctx: ExtensionContext): Promise<string | undefined> {
 			const view = await prView(pi, cwd, selector, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup")
 				.catch((error: Error) => ({ failure: `the merge judgments could not read the PR: ${error.message}` }));

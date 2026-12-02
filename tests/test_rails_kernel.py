@@ -1,4 +1,4 @@
-"""Consumer boundaries for frozen proofs (red at base, green at head), isolated executions and the prove() result."""
+"""Consumer boundaries for the rails judgment registry, dependency audit and structure review."""
 
 import asyncio
 import copy
@@ -14,7 +14,6 @@ import shutil
 import socket
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -88,128 +87,7 @@ def stored(
         return [dict(row) for row in store.execute(sql)]
 
 
-class SchemaTests(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.path = Path(scratch.name) / "manifest.json"
-        self.data: dict[str, Any] = {
-            "schemaVersion": 1,
-            "slug": "valid",
-            "base": "a" * 40,
-            "proofs": [
-                {
-                    "id": "P",
-                    "criterion": "works",
-                    "cmd": [sys.executable, "proof.py"],
-                    "files": ["proof.py"],
-                    "sha256": {"proof.py": "b" * 64},
-                }
-            ],
-        }
-
-    def load(self, data: dict[str, Any]) -> Any:
-        self.path.write_text(json.dumps(data))
-        return rails_kernel.load_manifest(self.path, rails_kernel._sha(self.path))
-
-    def test_manifest_invalid_shapes(self) -> None:
-        mutations = [
-            ("slug", []),
-            ("schemaVersion", True),
-            ("base", None),
-            ("setup", "shell"),
-            ("revisions", {}),
-            ("revisions", [{"id": [], "reason": "why", "oldSha256": "a" * 64}]),
-            ("proofs", None),
-            ("proofs", {}),
-        ]
-        for key, value in mutations:
-            with (
-                self.subTest(key=key, value=value),
-                pytest.raises(rails_kernel.RailsKernelError),
-            ):
-                self.load(dict(self.data, **{key: value}))
-        for key, value in (
-            ("files", [["unhashable"]]),
-            ("files", ["a", "a"]),
-            ("cmd", "shell"),
-            ("criterion", " "),
-            ("sha256", []),
-            ("sha256", {"proof.py": 3}),
-            ("parent", "HEAD"),
-        ):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0][key] = value
-            with (
-                self.subTest(key=key, value=value),
-                pytest.raises(rails_kernel.RailsKernelError),
-            ):
-                self.load(data)
-        self.path.write_text("{")
-        with pytest.raises(rails_kernel.RailsKernelError):
-            rails_kernel.load_manifest(self.path, rails_kernel._sha(self.path))
-
-    def test_zero_proofs_are_valid(self) -> None:
-        data = dict(self.data, proofs=[])
-        assert self.load(data) == data
-
-    def test_unknown_proof_fields_are_refused_by_name(self) -> None:
-        for key, value in (("kind", "defect"), ("expectRed", None), ("note", "x")):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0][key] = value
-            with (
-                self.subTest(key=key),
-                pytest.raises(
-                    rails_kernel.RailsKernelError, match=f"P: unknown proof field {key}"
-                ),
-            ):
-                self.load(data)
-
-    def test_unknown_manifest_fields_are_refused_by_name(self) -> None:
-        data = dict(self.data, unknownField=2)
-        with pytest.raises(
-            rails_kernel.RailsKernelError, match="unknown manifest field unknownField"
-        ):
-            self.load(data)
-
-    def test_noncanonical_paths_and_tmp_independence(self) -> None:
-        for name in (
-            "./proof.py",
-            "../proof.py",
-            "a//b",
-            "a/./b",
-            "a/../b",
-            "/proof.py",
-            "a/",
-            "C:proof",
-            "a\\b",
-            "a/.git/b",
-            "a\0b",
-            "",
-        ):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0].update(files=[name], sha256={name: "b" * 64})
-            with self.subTest(name=name), pytest.raises(rails_kernel.RailsKernelError):
-                self.load(data)
-        with patch.object(
-            rails_kernel.tempfile,
-            "gettempdir",
-            side_effect=AssertionError("lexical validation touched host"),
-        ):
-            assert self.load(self.data) == self.data
-
-    def test_journey_flag_must_be_boolean(self) -> None:
-        for value in (True, False):
-            data = copy.deepcopy(self.data)
-            data["proofs"][0]["journey"] = value
-            assert self.load(data) == data
-        data = copy.deepcopy(self.data)
-        data["proofs"][0]["journey"] = "yes"
-        with pytest.raises(
-            rails_kernel.RailsKernelError, match="journey must be a boolean"
-        ):
-            self.load(data)
-
+class EvalKernelTests(unittest.TestCase):
     def test_harness_root_survives_a_later_kernel_load(self) -> None:
         loaded: dict[str, Any] = {"__name__": "kernel"}
         exec(compile(MODULE.read_text(), "<cell>", "exec"), loaded)
@@ -463,45 +341,6 @@ class DependencyAuditParsingTests(unittest.TestCase):
         assert list(rails_kernel.AUDIT_FAILURE_KINDS) == contract["failure_kinds"]
         example = re.sub(r"<[^>]+>", "x", contract["advisory_line"])
         assert len(rails_kernel.parse_dependency_audit(example)["advisories"]) == 1
-
-
-class HarnessCheckLogTests(unittest.TestCase):
-    def test_prove_checkers_log_their_results_and_a_store_error_never_blocks(
-        self,
-    ) -> None:
-        outputs = iter([
-            (True, "rename-residue: ok\n"),
-            (
-                False,
-                "src/a.py: GATE.path-check: bad name; rename it\ndecision store: locked\n",
-            ),
-            (True, "structure: ok\ndecision store: cannot open the decision store\n"),
-            (True, "responsibility-overlap: ok\n"),
-            (True, "prefix-folder: ok\n"),
-        ])
-        with patch.object(
-            rails_kernel, "run_check", side_effect=lambda *a, **k: next(outputs)
-        ) as run:
-            found, errors = rails_kernel._harness_check_findings(
-                Path("/repo"), "p" * 40, "h" * 40
-            )
-        assert found == ["src/a.py: GATE.path-check: bad name; rename it"]
-        assert errors == [
-            "path-check: decision store: locked",
-            "structure: decision store: cannot open the decision store",
-        ]
-        checkers = []
-        for call in run.call_args_list:
-            argv = call.args[0]
-            assert argv[argv.index("--log-decisions") + 1] == "prove"
-            checkers.append(argv[argv.index("--repo") - 1])
-        assert checkers == [
-            "rename-residue",
-            "path-check",
-            "structure",
-            "responsibility-overlap",
-            "prefix-folder",
-        ]
 
 
 class SeverityRubricTests(unittest.TestCase):
@@ -2249,16 +2088,3 @@ class TriageTests(unittest.TestCase):
                 {"PyYAML": RuntimeError("judge offline"), "black": answers()},
                 {key: evidence() for key in self.keys},
             )
-
-
-class FeatureMapPathTests(unittest.TestCase):
-    def test_a_path_naming_only_the_root_is_no_feature_map(self) -> None:
-        for value, expected in (("/", None), ("///", None), ("docs/map/", "docs/map")):
-            with self.subTest(value=value):
-                surface = {"feature_map_path": value}
-                config = {"tests": {"verification_surface": surface}}
-                assert rails_kernel._feature_map_path(config) == expected
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -384,7 +384,7 @@ class PrefixFolderCommandTests(unittest.TestCase):
         write_config(repo, config())
         agent = self.scratch / "agent"
         argv = ["prefix-folder", "--repo", str(repo)]
-        argv += ["--log-decisions", "prove", "--base", base, "--head", head]
+        argv += ["--log-decisions", "pr", "--base", base, "--head", head]
         with (
             patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(agent)}),
             contextlib.redirect_stdout(io.StringIO()),
@@ -403,7 +403,7 @@ class PrefixFolderCommandTests(unittest.TestCase):
                 "prefix-folder",
                 "flag",
                 "src/shop/grading/",
-                "prove",
+                "pr",
             )
         ]
 

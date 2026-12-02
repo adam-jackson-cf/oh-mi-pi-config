@@ -156,7 +156,7 @@ function ownerAnswers(): Script {
 		form: (preset, round) => {
 			if (round > 1) return undefined;
 			if (round > 0) return { ...preset, ci_context: "gate" };
-			return { ...preset, autonomy: "pr", gates: ["commitChecks", "prove", "structureReview"], review_rules: "review", ci_context: "" };
+			return { ...preset, autonomy: "pr", gates: ["commitChecks", "structureReview"], review_rules: "review", ci_context: "" };
 		},
 		select: (title, options) => {
 			if (!title.startsWith("Code-check rules")) return options[0];
@@ -231,7 +231,7 @@ describe("/agentrails onboard", () => {
 		const [first = "", second = ""] = s.forms;
 		const parsed = parseHtmlForm(first);
 		assert.deepEqual(presetOf(first), {
-			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", gates: ["commitChecks", "pathCheck", "prove", "structureReview"], review_rules: "keep",
+			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", gates: ["commitChecks", "pathCheck", "structureReview"], review_rules: "keep",
 		}, "every answer is preset: full autonomy, the CI context seen on main and every gate on");
 		assert.ok(parsed.fields.every(field => field.kind !== "choice" || !field.other), "no free-text Other answer");
 		const long = parsed.fields.flatMap(field => field.kind === "choice" && field.select ? field.options.map(option => spansText(option.label)) : []).filter(label => label.length > 20);
@@ -245,7 +245,7 @@ describe("/agentrails onboard", () => {
 		assert.deepEqual({ autonomy: config.autonomy, ci: config.ci, gates: config.gates, judgments: config.judgments, mergePolicies: config.mergePolicies, afterMerge: config.afterMerge }, {
 			autonomy: { branch: "allowed", pr: "allowed", merge: "ask" },
 			ci: { enabled: true, runner: "github-actions", requiredContext: "gate" },
-			gates: { commitChecks: true, pathCheck: false, prove: true, structureReview: true, rules: { "CODE.no-comments": false }, audit: false },
+			gates: { commitChecks: true, pathCheck: false, structureReview: true, rules: { "CODE.no-comments": false }, audit: false },
 			judgments: {}, mergePolicies: [], afterMerge: undefined,
 		});
 		assert.deepEqual(config.repo, { slug: SLUG, defaultBranch: "main" });
@@ -339,7 +339,7 @@ describe("/agentrails configure", () => {
 	test("rewrites only the Q&A sections, prefilled from the config", async () => {
 		const s = open({ form: preset => ({ ...preset, autonomy: "full", ci_runner: "none" }) });
 		const before: AgentRailsConfig = {
-			...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "", method: "merge", proof: false }], afterMerge: { argv: ["make", "sync"] },
+			...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "", method: "merge" }], afterMerge: { argv: ["make", "sync"] },
 			judgments: { "extension-impact/impact": { enabled: false } },
 		};
 		s.place(before);
@@ -452,25 +452,21 @@ describe("the agentrails_config tool on a budget raise", () => {
 });
 
 describe("/agentrails merging", () => {
-	test("keeps, removes and adds policies, sets the after-merge command, and asks again before a policy without proof", async () => {
-		const confirms: boolean[] = [false, true];
+	test("keeps, removes and adds policies, sets the after-merge command, and validates the after-merge command", async () => {
 		const s = open({
 			form: (preset, round) => {
-				const added = { ...preset, keep: [], add: "yes", head_prefix: "agent/nuc-sync-", method: "merge", proof: "no" };
+				const added = { ...preset, keep: [], add: "yes", head_prefix: "agent/nuc-sync-", method: "merge" };
 				return round === 0 ? { ...added, after_argv: "make sync" } : { ...added, after_argv: '["make", "sync"]' };
 			},
-			confirm: () => confirms.shift() ?? false,
 		});
-		s.place({ ...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "release/", method: "merge", proof: true }] });
+		s.place({ ...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "release/", method: "merge" }] });
 		assert.match(await s.run("merging"), /merge settings updated .*1 policies, an after-merge command/);
 		assert.deepEqual(presetOf(s.forms[0] ?? ""), {
-			keep: "0", add: "no", base: "main", head_prefix: "", method: "rebase", proof: "yes", after_argv: "", after_paths: "",
+			keep: "0", add: "no", base: "main", head_prefix: "", method: "rebase", after_argv: "", after_paths: "",
 		}, "every current policy is kept and nothing is added unless the owner says so");
 		assert.match(s.forms[1] ?? "", /After-merge command: write a JSON array/);
-		assert.match(s.forms[2] ?? "", /without proof was not confirmed/, "a declined confirmation shows the form again");
-		assert.equal(s.asked.filter(entry => entry.kind === "confirm" && /without proof for agent\/nuc-sync- into main/.test(entry.title)).length, 2);
 		const config = s.read();
-		assert.deepEqual([config.mergePolicies, config.afterMerge], [[{ base: "main", headPrefix: "agent/nuc-sync-", method: "merge", proof: false }], { argv: ["make", "sync"] }]);
+		assert.deepEqual([config.mergePolicies, config.afterMerge], [[{ base: "main", headPrefix: "agent/nuc-sync-", method: "merge" }], { argv: ["make", "sync"] }]);
 	}, TIMEOUT_MS);
 
 	test("clears the after-merge command, and refuses without a valid config or an interactive UI", async () => {

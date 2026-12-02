@@ -40,7 +40,6 @@
   "gates": {
     "commitChecks": true,
     "pathCheck": true,
-    "prove": true,
     "structureReview": true,
     "audit": false,
     "rules": {}
@@ -50,8 +49,7 @@
     {
       "base": "main",
       "headPrefix": "",
-      "method": "squash",
-      "proof": true
+      "method": "squash"
     }
   ],
   "commands": {

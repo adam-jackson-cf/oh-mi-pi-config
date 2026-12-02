@@ -19,7 +19,7 @@ const fixture: Line[] = [
 	["12", "owner/b", "context", "path-check"],
 	["12", "owner/b", "resolved", "path-check", 5, 1],
 	["12", null, "block", "push-default-branch"],
-	["13", "owner/b", "block", "commit-checks"],
+	["13", "owner/b", "block", "harness-checks"],
 	["13", "owner/b", "block", "commit-scope"],
 	["13", "owner/b", "resolved", "commit-scope", 4, 1],
 ];
@@ -48,7 +48,7 @@ test("the report counts refusals by code and by repository, with the satisfied s
 		assert.deepEqual(report.codes, [
 			{ code: "commit-scope", refusals: 4, blocks: 4, postEdit: 0, satisfied: 4, medianCalls: 2 },
 			{ code: "path-check", refusals: 1, blocks: 0, postEdit: 1, satisfied: 1, medianCalls: 5 },
-			{ code: "commit-checks", refusals: 1, blocks: 1, postEdit: 0, satisfied: 0, medianCalls: null },
+			{ code: "harness-checks", refusals: 1, blocks: 1, postEdit: 0, satisfied: 0, medianCalls: null },
 			{ code: "push-default-branch", refusals: 1, blocks: 1, postEdit: 0, satisfied: 0, medianCalls: null },
 		]);
 		assert.deepEqual(report.groups, [
@@ -59,7 +59,7 @@ test("the report counts refusals by code and by repository, with the satisfied s
 		const printed = formatReport(report, path);
 		assert.ok(printed.startsWith(`Rails ledger ${path}\n7 refusals (6 blocks, 1 post-edit), 5 later satisfied (71%), median 3 calls to resolve\n`), printed);
 		assert.match(printed, /^commit-scope +4 +4 +0 +4 +100% +2$/m);
-		assert.match(printed, /^commit-checks +1 +1 +0 +0 +0% +-$/m);
+		assert.match(printed, /^harness-checks +1 +1 +0 +0 +0% +-$/m);
 		assert.match(printed, /^repo +refusals +satisfied +rate$/m, "the groups table has one row per repository, no mode column");
 		assert.match(printed, /^owner\/a +3 +3 +100%$/m);
 		assert.match(printed, /^\(none\) +1 +0 +0%$/m);
