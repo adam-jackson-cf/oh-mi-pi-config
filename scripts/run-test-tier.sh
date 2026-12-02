@@ -51,7 +51,7 @@ done
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 unset "${!GIT_@}"
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/omp-test-tier.XXXXXXXX")"
 runner_pids=()
 
 # shellcheck disable=SC2329
@@ -82,7 +82,8 @@ trap 'cleanup' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 run_bun() {
-  local args=() file file_tier
+  local args=(--preload ./scripts/bun-test-preload.ts) file file_tier
+  export TEST_TIER="$tier" OMP_TEST_HOME="$scratch/bun-home"
   # Seam tests spend much of their time waiting on real subprocesses. Give each file an
   # isolated worker and allow up to 60 seconds per test on slower machines.
   if [[ "$tier" == t2 ]]; then
@@ -104,6 +105,9 @@ run_bun() {
     exit 1
   fi
   args+=("${files[@]}")
+  # Bun caches os.homedir() at startup, before running the preload.
+  mkdir -m 700 "$OMP_TEST_HOME"
+  export HOME="$OMP_TEST_HOME"
   if [[ -n "$coverage" ]]; then
     args=(--coverage --coverage-reporter=lcov "--coverage-dir=$coverage/bun-$tier" "${args[@]}")
     NODE_V8_COVERAGE="$coverage/node" exec bun test "${args[@]}"
@@ -113,6 +117,7 @@ run_bun() {
 }
 
 run_pytest() {
+  export OMP_TEST_SCRATCH="$scratch"
   local args=(-p no:cacheprovider)
   local status=0
   uv run --locked pytest -p no:cacheprovider -q --collect-only \
