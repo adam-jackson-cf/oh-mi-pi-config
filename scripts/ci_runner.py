@@ -280,9 +280,6 @@ def main(argv: list[str] | None = None) -> int:
         print(str(error), file=sys.stderr)
         return 2
     command = spec[args.operation]
-    if args.pr is not None and command is not None:
-        print("--pr requires the built-in poller", file=sys.stderr)
-        return 2
     if args.timeout is None:
         args.timeout = float(spec["timeout"])
     if command is None:

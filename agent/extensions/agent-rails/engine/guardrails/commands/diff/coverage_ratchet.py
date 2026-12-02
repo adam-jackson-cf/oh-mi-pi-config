@@ -154,7 +154,9 @@ def pack_findings(
         for revision, read in zip((diff.base, diff.head), readers, strict=True)
     )
     findings = problem_findings(head)
-    findings += floor_findings(base.floors, effective_floors(head, config))
+    findings += floor_findings(
+        effective_floors(base, config), effective_floors(head, config)
+    )
     findings += exclusion_findings(base, head)
     excluded = as_list(checker_settings(config, "check").get("exclude"))
     changes = changed_files(repo, diff)
