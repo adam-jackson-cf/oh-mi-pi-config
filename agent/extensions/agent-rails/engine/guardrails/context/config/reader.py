@@ -37,7 +37,7 @@ def config_exceptions(config: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def approvals(config: dict[str, Any], kind: str) -> list[dict[str, Any]]:
-    """The owner approvals of one kind (budget, ratchet, skip or exemption)."""
+    """The owner approvals of one kind (budget, skip or exemption)."""
     entries = config.get("approvals")
     return [
         entry

@@ -330,6 +330,103 @@ class EngineCatalogueTests(unittest.TestCase):
                 )
 
 
+SKILL_ASSETS = ROOT / "agent/extensions/agent-rails/skills/setup-repo-proofs/assets"
+
+# Engine rows the skill's catalogue has no row for: harness mechanisms, each with why the
+# harness needs it.
+HARNESS_RULES = {
+    "CONFIG.complete": "validates .agentrails/config.json, the harness's proofs record",
+    "DUPLICATION.candidates": "reports why the code-duplication proposer could not run",
+    "DUPLICATION.code-index": "reports a code-index install the duplication proposer needs",
+    "GATE.path-check": "reports a path-check run outside a readable Git work tree",
+    "GUARDRAILS.adapter-prerequisite": "a missing adapter runtime fails conformance",
+    "GUARDRAILS.output-outside-repo": "adapter evidence never lands in the checkout",
+    "PARITY.dependency-inventory": "the engine's optional analyzer extras stay declared",
+    "PARITY.install-guidance": "the engine's documented install matches its installer",
+    "STRUCT.consumer-candidates": "proposer failures of the structure-naming judgment",
+    "STRUCT.entry-point-placement": "STRUCT.folder-placement's entry-point split per pack",
+    "STRUCT.kind-candidates": "proposer failures of the structure-naming judgment",
+    "STRUCT.name-pairs": "proposer failures of the structure-naming judgment",
+    "STRUCT.overlapping-responsibilities": "repeated code across folders, per pack",
+    "STRUCT.prefix-folder": "a concept's prefixed siblings belong in its folder",
+    "STRUCT.runtime-data-placement": "STRUCT.folder-placement's run-time data split",
+    "STRUCT.tier-readership": "STRUCT.dependency-direction's shared-tier readers",
+    "STRUCTURE.home-folder-candidates": "proposer failures of the home-folder judgment",
+    "TEST.budget.per-test-time": "test-guidance tiers.md per-test limit a check enforces",
+}
+# Skill rows the engine carries no row for, each with why.
+UNCARRIED_SKILL_RULES = {
+    "GATE.self-check": "the harness ships no proofs validator; config-check proves the "
+    "config at every rails event (CONFIG.complete)",
+    "GIT.required-checks": "the rails merge gate requires ci.requiredContext green on the "
+    "exact head (GATE.parity) instead of host branch protection",
+    "MYPY.SETTING.show_error_codes": "mypy deprecated the setting and shows error codes "
+    "by default; the owner dropped it",
+}
+# Engine conformance cases the skill does not list: harness cases for skill rules.
+HARNESS_CASES = frozenset({
+    "conditional-runtime-skip",
+    "production-marker-data",
+    "production-marker-indirect-read",
+    "production-marker-module-read",
+    "production-symbol-name-reused",
+    "production-symbol-production-caller",
+    "production-test-only-symbol",
+    "production-unparseable",
+})
+
+
+def skill_catalogue() -> dict[str, dict[str, Any]]:
+    rows = json.loads((SKILL_ASSETS / "guardrail-rules.json").read_bytes())["rules"]
+    return {rule["id"]: rule for rule in rows}
+
+
+def case_ids(path: Path) -> set[str]:
+    return {case["id"] for case in json.loads(path.read_bytes())["cases"]}
+
+
+class SkillCatalogueAlignmentTests(unittest.TestCase):
+    """The engine names, classes and scopes each rule as the canonical skill does."""
+
+    def setUp(self) -> None:
+        self.engine = {rule["id"]: rule for rule in engine_catalogue()["rules"]}
+        self.skill = skill_catalogue()
+
+    def test_engine_rows_are_skill_rows_or_named_harness_rules(self) -> None:
+        assert set(self.engine) - set(self.skill) == set(HARNESS_RULES)
+        assert set(self.skill) - set(self.engine) == set(UNCARRIED_SKILL_RULES)
+
+    def test_shared_rows_keep_the_skill_kind_applicability_and_evidence(self) -> None:
+        for rule_id in sorted(set(self.engine) & set(self.skill)):
+            engine, skill = self.engine[rule_id], self.skill[rule_id]
+            for field in ("kind", "applicability", "evidence_kind"):
+                with self.subTest(rule=rule_id, field=field):
+                    assert engine.get(field) == skill.get(field)
+            with self.subTest(rule=rule_id, field="applies_when"):
+                assert engine["contract"].get("applies_when") == skill["contract"].get(
+                    "applies_when"
+                )
+
+    def test_tool_rows_keep_the_skill_contract_and_summary(self) -> None:
+        for rule_id in sorted(set(self.engine) & set(self.skill)):
+            if self.skill[rule_id]["kind"] != "tool":
+                continue
+            with self.subTest(rule=rule_id):
+                engine, skill = self.engine[rule_id], self.skill[rule_id]
+                assert engine["contract"] == skill["contract"]
+                assert engine["summary"] == skill["summary"]
+
+    def test_conformance_cases_use_the_skill_case_ids(self) -> None:
+        engine = case_ids(ENGINE / "data/conformance-cases.json")
+        assert engine - case_ids(SKILL_ASSETS / "conformance-cases.json") == (
+            HARNESS_CASES
+        )
+        rules = json.loads((ENGINE / "data/conformance-cases.json").read_bytes())
+        for case in rules["cases"]:
+            with self.subTest(case=case["id"]):
+                assert case["rule"] in self.engine
+
+
 class DependencyAuditContractTests(unittest.TestCase):
     """SECURITY.dependency-audit belongs to the repo's checker; the catalogue states its contract."""
 

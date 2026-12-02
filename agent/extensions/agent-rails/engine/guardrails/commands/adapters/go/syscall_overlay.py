@@ -62,13 +62,13 @@ func guardrailsGuardBlock(message string) {
 
 func guardrailsGuardProcess(name string) {
 	if guardrailsGuardListed("fast-tier") {
-		guardrailsGuardBlock("TEST.fast-tier-isolation: blocked process start " + name)
+		guardrailsGuardBlock("TEST.t1-isolation: blocked process start " + name)
 	}
 }
 
 func guardrailsGuardSocket(domain int) {
 	if (domain == AF_INET || domain == AF_INET6) && guardrailsGuardListed("fast-tier") {
-		guardrailsGuardBlock("TEST.fast-tier-isolation: blocked network socket")
+		guardrailsGuardBlock("TEST.t1-isolation: blocked network socket")
 	}
 }
 

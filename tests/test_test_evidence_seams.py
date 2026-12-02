@@ -211,7 +211,7 @@ class BudgetCliTests(RepoTestCase):
         self.write_repo_config(repo_config())
         for subcommand, rule in (
             ("report-check", "TEST.failure-propagation"),
-            ("budget-check", "TEST.budget.fast-tier-time"),
+            ("budget-check", "TEST.budget.t1-time"),
         ):
             with self.subTest(subcommand=subcommand):
                 code, out, _ = self.cli(subcommand, "--junit", "reports/absent.xml")

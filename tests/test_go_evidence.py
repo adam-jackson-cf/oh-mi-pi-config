@@ -103,7 +103,7 @@ class OverlayTests(unittest.TestCase):
                 replaced[str(goroot / "src/syscall/zz_guardrails.go")]
             ).read_text()
             assert 'Getenv("GUARDRAILS_GO_GUARDS")' in guard
-            assert "TEST.fast-tier-isolation" in guard
+            assert "TEST.t1-isolation" in guard
             assert "TEST.user-data-guard" in guard
 
     def test_a_toolchain_without_a_hooked_syscall_is_refused(self) -> None:
@@ -141,7 +141,7 @@ class ReportTests(unittest.TestCase):
             event(
                 "output",
                 "TestProcess",
-                "panic: TEST.fast-tier-isolation: blocked process start /bin/true [recovered]\n",
+                "panic: TEST.t1-isolation: blocked process start /bin/true [recovered]\n",
             ),
             event("output", "TestProcess", "goroutine 6 [running]:\n"),
             event("fail", "TestProcess", Elapsed=0),
@@ -156,7 +156,7 @@ class ReportTests(unittest.TestCase):
             (
                 "tests/process_test.go::TestProcess",
                 "failed",
-                "panic: TEST.fast-tier-isolation: blocked process start /bin/true [recovered]",
+                "panic: TEST.t1-isolation: blocked process start /bin/true [recovered]",
             ),
             (
                 "tests/process_test.go::TestCrash",
@@ -187,7 +187,7 @@ class ReportTests(unittest.TestCase):
         ]
 
     def test_a_guard_violation_the_test_swallowed_still_fails_the_run(self) -> None:
-        violation = "TEST.fast-tier-isolation: blocked process start /bin/true"
+        violation = "TEST.t1-isolation: blocked process start /bin/true"
         text = stream(
             event("pass", "TestTotal", Elapsed=0.01), event("pass", Elapsed=0.01)
         )
