@@ -20,6 +20,7 @@ from guardrails.commands.duplication import candidates as duplication
 from guardrails.context.code_index import embedding, languages
 from guardrails.context.code_index.definitions import Definition, extract
 from guardrails.context.code_index.repo_index import Index
+from guardrails.foundation import conventions
 
 pytestmark = pytest.mark.fast
 
@@ -60,7 +61,11 @@ UNRELATED = '''def total_amount(records):
 
 class LanguagePackTests(unittest.TestCase):
     def test_every_code_pack_extension_has_a_grammar(self) -> None:
-        assert languages.pack_extensions() <= set(languages.GRAMMARS)
+        for pack in conventions.language_packs():
+            with self.subTest(pack=pack):
+                facts = conventions.load_pack(pack)
+                assert set(facts["grammars"]) == set(facts["extensions"])
+        assert languages.pack_extensions() == set(languages.grammars())
 
     def test_tests_fixtures_declarations_and_vendored_code_are_not_indexed(
         self,

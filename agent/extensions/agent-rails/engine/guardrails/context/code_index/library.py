@@ -282,7 +282,7 @@ def python_sets(repo: Path) -> list[LibrarySet]:
             "python",
             "python",
             Path(sysconfig.get_paths()["stdlib"]),
-            "**/*.py",
+            load_pack("python")["library_files"],
             builtin=True,
         ),
         LibrarySet(
@@ -331,7 +331,7 @@ def _python_distribution(site: Path, name: str) -> list[LibrarySet]:
             "python",
             package,
             site / package,
-            "**/*.py",
+            load_pack("python")["library_files"],
         )
         for package in packages
         if (site / package).is_dir()
@@ -346,7 +346,7 @@ def go_sets(repo: Path) -> list[LibrarySet]:
             "go",
             "go",
             root,
-            "**/*.go",
+            load_pack("go")["library_files"],
             builtin=True,
         )
     ]
@@ -360,7 +360,13 @@ def go_sets(repo: Path) -> list[LibrarySet]:
                 f"go module {module}@{version} is not in the module cache; run go mod download"
             )
         sets.append(
-            LibrarySet(f"go:{module}@{version}", "go", module, folder, "**/*.go")
+            LibrarySet(
+                f"go:{module}@{version}",
+                "go",
+                module,
+                folder,
+                load_pack("go")["library_files"],
+            )
         )
     return sets
 
@@ -370,16 +376,17 @@ def _typescript_lib(repo: Path) -> LibrarySet | None:
     package = repo / "node_modules/typescript"
     if not package.is_dir():
         return None
+    lib_files = load_pack("typescript")["builtin_library"]
     data = json.loads((package / "package.json").read_text())
     folders = [package / "lib"] + [
         base / name / "lib"
         for name in sorted(data.get("optionalDependencies", {}))
         for base in (package / "node_modules", repo / "node_modules")
     ]
-    lib = next((f for f in folders if (f / "lib.es5.d.ts").is_file()), None)
+    lib = next((f for f in folders if (f / lib_files["marker"]).is_file()), None)
     if lib is None:
         raise LibraryError(
-            f"typescript {data['version']} is installed but no lib.es5.d.ts is in its lib "
+            f"typescript {data['version']} is installed but no {lib_files['marker']} is in its lib "
             "folder or an installed platform package; reinstall the package dependencies"
         )
     return LibrarySet(
@@ -387,7 +394,7 @@ def _typescript_lib(repo: Path) -> LibrarySet | None:
         "typescript",
         "typescript",
         lib,
-        "lib.es*.d.ts",
+        lib_files["files"],
         builtin=True,
     )
 
@@ -406,7 +413,7 @@ def _package_set(repo: Path, name: str, delegates: bool = False) -> LibrarySet:
         "typescript",
         name,
         folder,
-        "**/*.d.ts",
+        load_pack("typescript")["library_files"],
         delegates=delegates,
     )
 
