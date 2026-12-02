@@ -537,7 +537,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	registerOwnerCommands(pi, {
 		check: { argv: defaultConfigCheckCommand }, review: { argv: engineRun(guardrailsProject, ["guardrails", "shadow-review"]) },
 		engineDir: guardrailsProject, skillsDir: join(import.meta.dir, "skills"), session: stateFor,
-	});
+	}, sessionRail.landSubmitted);
 	// The rails' scope for the repository holding cwd: the config state, and onboarding in progress in this session.
 	async function railsScope(ctx: ExtensionContext, cwd: string): Promise<RailsScope> {
 		const state = await configAt(pi, cwd);

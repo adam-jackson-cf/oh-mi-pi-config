@@ -13,6 +13,7 @@ import type { AfterMerge, AgentRailsConfig, Autonomy, Ci, Commands, Gates, Judgm
 /** The sections a test sets on the harness's agent-rails config; the rest come from the S1a minimal fixture. */
 type ConfigPatch = {
 	autonomy?: Partial<Autonomy>; ci?: Ci; gates?: Partial<Gates>; commands?: Partial<Commands>; mergePolicies?: MergePolicy[]; afterMerge?: AfterMerge;
+	landing?: AgentRailsConfig["landing"];
 	judgments?: Record<string, JudgmentOverride>;
 };
 const configFixture = resolve(import.meta.dir, "fixtures/agentrails/valid/minimal.json");
@@ -33,6 +34,7 @@ function harnessConfig(slug: string, patch: ConfigPatch = {}): AgentRailsConfig 
 		judgments: patch.judgments ?? {},
 	};
 	if (patch.afterMerge) config.afterMerge = patch.afterMerge;
+	if (patch.landing) config.landing = patch.landing;
 	return config;
 }
 /** Every publishing action needs the owner's approval. */
@@ -421,6 +423,11 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 		pathFailure(message?: string) { pathFailure = message; },
 		cleanup() { for (const dir of [root, machine, ...(ownedConfigDir ? [configDir] : [])]) rmSync(dir, { recursive: true, force: true }); },
 		setSession(value: string) { sessionId = value; },
+		async land(input: string) {
+			const command = commands.get("land");
+			assert.ok(command);
+			await command.handler(input, context);
+		},
 		machine,
 		async tool(name: string, params: ToolParams) {
 			const tool = tools.get(name);

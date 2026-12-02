@@ -1,11 +1,11 @@
 import { z, type ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { mergeMethodReason, mergePolicyFor, reviewThreadsReason } from "./guards.ts";
+import { mergeMethodReason, mergePolicyFor, prMerge, reviewThreadsReason } from "./guards.ts";
 import { originSlug } from "./git-paths.ts";
 import { judgedPrFields, prViewSchema, type PrView } from "./judged-rails.ts";
 import { localReview, type ReviewTransport } from "./local-review.ts";
 import { shellJoin, type ObligationStatus } from "./obligations.ts";
 import type { AgentRailsConfig, Ci } from "./repo-config.ts";
-import { CI_GATE_CLI, SUBPROCESS_TIMEOUT_MS, coded, refuse, repoRoot, type Refusal } from "./rails-runtime.ts";
+import { CI_GATE_CLI, SUBPROCESS_TIMEOUT_MS, coded, matches, refuse, repoRoot, type Refusal } from "./rails-runtime.ts";
 
 type ExecApi = Pick<ExtensionAPI, "exec">;
 export type PrStatus = { status: ObligationStatus; reason?: string | undefined };
@@ -15,6 +15,7 @@ const prBranchesSchema = z.object({
 	baseRefName: z.string().min(1),
 	headRefName: z.string().min(1),
 });
+const filesSchema = z.object({ files: z.array(z.object({ path: z.string() })) });
 type PrIdentity = { head: string; repository: string; number: number };
 type PrState = PrIdentity & {
 	root: string; base: string; headRef: string; state: string; view: PrView;
@@ -45,6 +46,15 @@ function ciReason(checks: NonNullable<PrView["statusCheckRollup"]>, ci: Ci | und
 	return ci.enabled ? requiredCiReason(checks, ci, pr) : undefined;
 }
 export function prChecks(pi: ExecApi, deps: Deps) {
+	// A merge needs the step unless its files can be read and none match afterMerge.paths.
+	async function mergeMatches(args: string[], cwd: string, paths: string[] | undefined): Promise<boolean> {
+		if (!paths) return true;
+		const selector = prMerge(args).selectors[0];
+		const view = await pi.exec("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "files"], { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
+		if (view.code !== 0) return true;
+		return filesSchema.parse(JSON.parse(view.stdout)).files.some(item => matches(item.path, paths));
+	}
+
 	async function read(cwd: string, selector: string | undefined): Promise<PrCi> {
 		const root = await repoRoot(cwd);
 		if (!root) throw new Error("PR checks require a validated local Git repository");
@@ -91,7 +101,7 @@ export function prChecks(pi: ExecApi, deps: Deps) {
 		return reason ? { status: "unmet", reason } : { status: "waiting" };
 	}
 	return {
-		read, babysitStatus, reviewStatus,
+		read, babysitStatus, reviewStatus, mergeMatches,
 		reviewThreadsReason: (cwd: string, pr: PrState) => reviewThreadsReason(pi, cwd, pr),
 		async isOpen(cwd: string, branch: string): Promise<boolean> {
 			const pr = await read(cwd, branch).catch(() => undefined);

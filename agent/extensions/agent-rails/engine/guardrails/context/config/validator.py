@@ -31,6 +31,7 @@ SECTIONS = (
     "gates",
     "judgments",
     "mergePolicies",
+    "landing",
     "afterMerge",
     "commands",
     "checkers",
@@ -40,7 +41,7 @@ SECTIONS = (
     "exceptions",
     "approvals",
 )
-OPTIONAL_SECTIONS = frozenset({"afterMerge"})
+OPTIONAL_SECTIONS = frozenset({"landing", "afterMerge"})
 CHECKED_SECTIONS = (
     "commands",
     "checkers",
@@ -52,6 +53,7 @@ CHECKED_SECTIONS = (
     "gates",
     "judgments",
     "mergePolicies",
+    "landing",
     "afterMerge",
     "exceptions",
     "approvals",
@@ -760,6 +762,7 @@ SECTION_VALIDATORS: dict[str, Validator] = {
             "method": _leaf(_one_of(MERGE_METHODS)),
         })
     ),
+    "landing": _strict({"mode": _leaf(_one_of(("local", "remote")))}),
     "afterMerge": _strict({"argv": ARGV}, {"paths": _leaf(_texts)}),
     "commands": _strict({"commit": ARGV}, {"ci": ARGV, "audit": ARGV}),
     "checkers": _checkers,

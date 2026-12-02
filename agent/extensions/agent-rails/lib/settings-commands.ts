@@ -30,20 +30,21 @@ async function validConfig(run: SettingsRun, sub: string): Promise<Valid | undef
 
 function withMerge(config: AgentRailsConfig, settings: MergeSettings): AgentRailsConfig {
 	const { afterMerge: _previous, ...rest } = config;
-	return settings.afterMerge ? { ...rest, mergePolicies: settings.mergePolicies, afterMerge: settings.afterMerge } : { ...rest, mergePolicies: settings.mergePolicies };
+	return { ...rest, ...settings };
 }
 
 export async function merging(run: SettingsRun): Promise<void> {
 	const valid = await validConfig(run, "merging");
 	if (valid === undefined) return;
 	const { config } = valid;
-	const current: MergeSettings = config.afterMerge ? { mergePolicies: config.mergePolicies, afterMerge: config.afterMerge } : { mergePolicies: config.mergePolicies };
+	const current: MergeSettings = { mergePolicies: config.mergePolicies, landing: config.landing ?? { mode: "local" } };
+	if (config.afterMerge) current.afterMerge = config.afterMerge;
 	let env: MergeEnv = { slug: config.repo.slug, branch: config.repo.defaultBranch, current, problems: [] };
 	for (;;) {
 		const settings = await runMergeSettings(run.ctx.ui, env);
 		if (settings === undefined) return say(run, "Agent rails: merging cancelled; nothing was written.");
 		const written = await writeConfig(run.pi, run.deps.check, valid.main, withMerge(config, settings));
-		if (written.ok) return say(run, `Agent rails: ${config.repo.slug} merge settings updated (${valid.path}): ${settings.mergePolicies.length} policies, ${settings.afterMerge ? "an" : "no"} after-merge command.`);
+		if (written.ok) return say(run, `Agent rails: ${config.repo.slug} merge settings updated (${valid.path}): ${settings.mergePolicies.length} policies, ${settings.afterMerge ? "an" : "no"} after-merge command, ${settings.landing.mode} landing.`);
 		env = { ...env, current: settings, problems: written.problems };
 	}
 }

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, greenCi, mockPrCi } from "./agent-rails-seams.harness.ts";
+import { harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, greenCi, mockPrCi, restoreEnvironment } from "./agent-rails-seams.harness.ts";
 import { extensionDiff, extensionRevision } from "../agent/extensions/agent-rails/lib/restart-review.ts";
 import { MAX_FOLLOW_UPS } from "../agent/extensions/agent-rails/lib/obligations.ts";
 
@@ -35,6 +35,113 @@ async function exhaust(h: Harness, id: string): Promise<void> {
 	assert.equal(await h.emit("session_stop"), undefined);
 	assert.equal(h.errors.filter(error => error.includes(`[${id}]`)).length, 1, "the owner is told once");
 }
+
+async function withLander(run: (h: Harness, client: string) => Promise<void>): Promise<void> {
+	const h = harness();
+	const worker = process.env["PR_LANDER_WORKER"];
+	const bin = join(homedir(), ".local/bin");
+	const client = join(bin, "pr-lander");
+	let installed = false;
+	try {
+		assert.equal(existsSync(client), false, "run this fixture with an isolated home");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(client, "#!/bin/sh\nexit 0\n", { mode: 0o755, flag: "wx" });
+		installed = true;
+		delete process.env["PR_LANDER_WORKER"];
+		await run(h, client);
+	} finally {
+		restoreEnvironment("PR_LANDER_WORKER", worker);
+		if (installed) rmSync(client);
+		h.cleanup();
+	}
+}
+
+describe("PR landing mode at session stop", () => {
+	const remote = { ...ciGate, landing: { mode: "remote" } } as const;
+	const pending = [{ __typename: "StatusContext", context: "gate", state: "PENDING" }];
+	const handoffGuidance = /\[pr:agent\/test\].*pr-lander submit.*\/land/;
+
+	test("a verified submit releases the foreground until a new head is pushed", async () => {
+		await withLander(async (h, client) => {
+			h.config(remote);
+			const git = async (...args: string[]) => (await execute("git", args, { cwd: h.root })).stdout.trim();
+			const bare = join(h.machine, "origin.git");
+			await git("init", "--bare", "-q", bare);
+			await git("remote", "set-url", "--push", "origin", bare);
+			const commit = () => git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "x");
+			await commit();
+			const push = "git push origin HEAD";
+			await git("push", "origin", "HEAD");
+			const oldHead = await git("rev-parse", "HEAD");
+			mockPrCi(h, pending, { selector: "agent/test", head: oldHead, body: "" });
+			const before = reasonOf(await h.emit("session_stop"));
+			assert.match(before, handoffGuidance);
+			assert.doesNotMatch(before, /ci-gate wait|\[review:|\[evidence:/);
+
+			await bashResult(h, `"${client}" submit`, true);
+			await bashResult(h, `echo "${client}" submit`);
+			await bashResult(h, `"${client}" submit || true`);
+			const untrusted = join(h.root, "pr-lander");
+			writeFileSync(untrusted, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			await bashResult(h, `"${untrusted}" submit`);
+			await bashResult(h, `"${client}" submit other/repo 3`);
+			await bashResult(h, `"${client}" submit owner/repo 4`);
+			assert.match(reasonOf(await h.emit("session_stop")), handoffGuidance);
+
+			await bashResult(h, `"${client}" submit --caller-session first owner/repo 3`);
+			assert.equal(await h.emit("session_stop"), undefined);
+			h.setSession("other");
+			assert.match(reasonOf(await h.emit("session_stop")), handoffGuidance);
+			h.setSession("first");
+			await commit();
+			await bashResult(h, push, true);
+			assert.equal(await h.emit("session_stop"), undefined, "a local commit and failed push keep the handoff");
+			await bashResult(h, push);
+			assert.equal(await h.emit("session_stop"), undefined, "a push result with an unchanged remote ref keeps the handoff");
+			await git("push", "origin", "HEAD");
+			await bashResult(h, push);
+			assert.match(reasonOf(await h.emit("session_stop")), handoffGuidance);
+			mockPrCi(h, pending, { selector: "agent/test", head: await git("rev-parse", "HEAD") });
+			await bashResult(h, `"${client}" submit --force`);
+			assert.equal(await h.emit("session_stop"), undefined);
+		});
+	});
+
+	test("/land releases the matching PR after a successful enqueue", async () => {
+		await withLander(async (h, client) => {
+			h.config(remote);
+			await bashResult(h, "gh pr create --fill");
+			mockPrCi(h, pending, { selector: "agent/test" });
+			writeFileSync(client, "#!/bin/sh\nexit 1\n");
+			await h.land("");
+			assert.match(reasonOf(await h.emit("session_stop")), handoffGuidance);
+			writeFileSync(client, "#!/bin/sh\nexit 0\n");
+			await h.land("owner/repo 4");
+			assert.match(reasonOf(await h.emit("session_stop")), handoffGuidance);
+			await h.land("owner/repo 3");
+			assert.ok(h.notes.some(note => note.includes("handoff accepted for owner/repo#3")));
+			assert.equal(await h.emit("session_stop"), undefined);
+			h.config({ ...ciGate, landing: { mode: "local" } });
+			assert.match(reasonOf(await h.emit("session_stop")), /\[pr:agent\/test\].*ci-gate wait/);
+		});
+	});
+
+	test("local mode and workers keep the foreground CI obligation with pr-lander installed", async () => {
+		await withLander(async (h, client) => {
+			h.config({ ...ciGate, landing: { mode: "local" } });
+			await bashResult(h, "gh pr create --fill");
+			mockPrCi(h, pending, { selector: "agent/test" });
+			await bashResult(h, `"${client}" submit`);
+			assert.match(reasonOf(await h.emit("session_stop")), /\[pr:agent\/test\].*ci-gate wait/);
+			h.config(remote);
+			process.env["PR_LANDER_WORKER"] = "1";
+			assert.match(reasonOf(await h.call("bash", { command: `"${client}" submit` })), /worker lands in its own session/);
+			await h.land("");
+			assert.ok(h.notes.some(note => note.includes("worker lands in its own session")));
+			assert.match(reasonOf(await h.emit("session_stop")), /\[pr:agent\/test\].*ci-gate wait/);
+		});
+	});
+});
 
 describe("end-of-turn obligations", () => {
 	test("an open PR with green CI must be merged before the turn ends, at most three follow-ups", async () => {

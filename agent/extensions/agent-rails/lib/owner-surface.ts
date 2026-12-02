@@ -1,7 +1,7 @@
-import { registerLand } from "./land.ts";
+import { registerLand, type LandSubmitted } from "./land.ts";
 import { registerOwnerSurface } from "./onboarding.ts";
 
-export function registerOwnerCommands(...[pi, deps]: Parameters<typeof registerOwnerSurface>): void {
+export function registerOwnerCommands(pi: Parameters<typeof registerOwnerSurface>[0], deps: Parameters<typeof registerOwnerSurface>[1], submitted: LandSubmitted): void {
 	registerOwnerSurface(pi, deps);
-	registerLand(pi);
+	registerLand(pi, submitted);
 }

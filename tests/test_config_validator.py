@@ -80,6 +80,31 @@ class Fixtures(unittest.TestCase):
 
 
 class Validation(unittest.TestCase):
+    def test_landing_is_optional_and_accepts_local_and_remote(self) -> None:
+        config = fixture("minimal.json")
+        assert "landing" not in config
+        assert validator.validate(config, origin=None) == []
+        for mode in ("local", "remote"):
+            config["landing"] = {"mode": mode}
+            assert validator.validate(config, origin=None) == []
+
+    def test_landing_rejects_invalid_values_and_unknown_keys(self) -> None:
+        config = fixture("minimal.json")
+        cases: tuple[tuple[object, str], ...] = (
+            (None, "landing: must be an object"),
+            ({}, "landing.mode: is missing"),
+            ({"mode": "worker"}, "landing.mode: must be one of ['local', 'remote']"),
+            ({"mode": True}, "landing.mode: must be one of ['local', 'remote']"),
+            (
+                {"mode": "remote", "host": "nuc"},
+                "landing.host: is not a config key; remove it or fix its spelling",
+            ),
+        )
+        for value, problem in cases:
+            with self.subTest(value=value):
+                config["landing"] = value
+                assert validator.validate(config, origin=None) == [problem]
+
     def test_a_slug_that_differs_from_the_origin_is_refused(self) -> None:
         config = fixture("minimal.json")
         assert validator.validate(config, origin="example-owner/other") == [
@@ -288,7 +313,7 @@ class EntryPointTests(unittest.TestCase):
 
 class Constants(unittest.TestCase):
     def test_sections_and_targets_match_the_engine_tables(self) -> None:
-        assert len(validator.SECTIONS) == 16
+        assert len(validator.SECTIONS) == 17
         assert set(validator.CHECKED_SECTIONS) < set(validator.SECTIONS)
         assert set(section_schema.EXEMPTION_TARGETS) == {
             "tiers.t3",

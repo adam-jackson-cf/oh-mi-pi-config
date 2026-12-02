@@ -458,26 +458,28 @@ describe("/agentrails merging", () => {
 	test("keeps, removes and adds policies, sets the after-merge command, and validates the after-merge command", async () => {
 		const s = open({
 			form: (preset, round) => {
-				const added = { ...preset, keep: [], add: "yes", head_prefix: "agent/release-", method: "merge" };
+				const added = { ...preset, landing_mode: "remote", keep: [], add: "yes", head_prefix: "agent/release-", method: "merge" };
 				return round === 0 ? { ...added, after_argv: "make sync" } : { ...added, after_argv: '["make", "sync"]' };
 			},
 		});
 		s.place({ ...MINIMAL, mergePolicies: [{ base: "main", headPrefix: "release/", method: "merge" }] });
 		assert.match(await s.run("merging"), /merge settings updated .*1 policies, an after-merge command/);
 		assert.deepEqual(presetOf(s.forms[0] ?? ""), {
-			keep: "0", add: "no", base: "main", head_prefix: "", method: "rebase", after_argv: "", after_paths: "",
+			landing_mode: "local", keep: "0", add: "no", base: "main", head_prefix: "", method: "rebase", after_argv: "", after_paths: "",
 		}, "every current policy is kept and nothing is added unless the owner says so");
 		assert.match(s.forms[1] ?? "", /After-merge command: write a JSON array/);
 		const config = s.read();
+		assert.deepEqual(config.landing, { mode: "remote" });
 		assert.deepEqual([config.mergePolicies, config.afterMerge], [[{ base: "main", headPrefix: "agent/release-", method: "merge" }], { argv: ["make", "sync"] }]);
 	}, TIMEOUT_MS);
 
 	test("clears the after-merge command, and refuses without a valid config or an interactive UI", async () => {
-		const s = open({ form: preset => ({ ...preset, after_argv: "" }) });
+		const s = open({ form: preset => ({ ...preset, landing_mode: "local", after_argv: "" }) });
 		assert.match(await s.run("merging"), /changes a valid config, and this repository's is missing; run \/agentrails onboard/);
-		s.place({ ...MINIMAL, afterMerge: { argv: ["make", "sync"] } });
+		s.place({ ...MINIMAL, landing: { mode: "remote" }, afterMerge: { argv: ["make", "sync"] } });
 		await s.run("merging");
 		assert.deepEqual([s.read().afterMerge, s.read().mergePolicies], [undefined, []]);
+		assert.deepEqual(s.read().landing, { mode: "local" });
 		s.ctx.hasUI = false;
 		assert.match(await s.run("merging"), /run \/agentrails merging in omp's interactive terminal UI/);
 	}, TIMEOUT_MS);
