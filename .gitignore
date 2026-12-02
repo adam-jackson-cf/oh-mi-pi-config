@@ -76,7 +76,6 @@ agent/agents/*
 
 !agent/extensions/
 agent/extensions/*
-!agent/extensions/AGENTS.md
 !agent/extensions/analyse.ts
 !agent/extensions/agy-cli.ts
 !agent/extensions/agent-autocomplete.ts
@@ -225,6 +224,11 @@ tests/fixtures/*
 !.omp/
 .omp/*
 !.omp/lsp.json
+!.omp/rules/
+.omp/rules/*
+!.omp/rules/omp-extensions.md
+!.omp/rules/agent-rails-design.md
+!.omp/rules/nuc-deployment.md
 
 !.devcontainer/
 .devcontainer/*

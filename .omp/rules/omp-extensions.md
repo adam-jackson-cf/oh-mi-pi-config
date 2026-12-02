@@ -1,9 +1,18 @@
+---
+agents: [main, task]
+repeatMode: once
+condition: ['.*']
+scope:
+  - 'tool:edit(**/agent/extensions/**)'
+  - 'tool:write(**/agent/extensions/**)'
+---
+
 # OMP extensions
 
 ## No npm package imports in extensions
 
-Extensions in this folder MUST NOT import packages from `node_modules` (for example `zod` or
-`@oh-my-pi/omptype`). Use what the OMP binary itself provides:
+Extensions in `agent/extensions/` MUST NOT import packages from `node_modules`
+(for example `zod` or `@oh-my-pi/omptype`). Use what the OMP binary itself provides:
 
 - Validation: `import { z } from "@oh-my-pi/pi-coding-agent"` (zod-compatible, omptype) or
   `import { type } from "@oh-my-pi/pi-ai"` (ArkType-compatible, omptype).
@@ -39,3 +48,5 @@ To find a slow extension, load each one alone:
 ```sh
 omp --no-extensions -e agent/extensions/<name>.ts -p noop
 ```
+
+Restart OMP sessions on each device after changing rails or extensions.

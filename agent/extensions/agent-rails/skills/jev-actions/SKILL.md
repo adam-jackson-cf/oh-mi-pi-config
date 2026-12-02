@@ -1,6 +1,7 @@
 ---
 name: "jev-actions"
-description: "Use when building, evaluating or tuning TypeSafe Jev judgments, or replacing an LLM prompt-and-parse step with a structured decision."
+description:
+  "Use when building, evaluating or tuning Jev judgments or replacing LLM prompt-and-parse with Jev."
 license: "MIT"
 compatibility: "Uses TypeSafe AI's Jev API or SDKs (TypeSafe account and API key), reads https://docs.typesafe.ai, and runs scripts with Python 3."
 ---
