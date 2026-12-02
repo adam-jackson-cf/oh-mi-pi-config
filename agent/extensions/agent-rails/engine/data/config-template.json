@@ -3,8 +3,7 @@
   "ci": {
     "enabled": true,
     "runner": "ci-gate",
-    "requiredContext": "nuc-ci",
-    "budgetSeconds": 300
+    "requiredContext": "nuc-ci"
   },
   "gates": { "localReview": true },
   "checkers": {},

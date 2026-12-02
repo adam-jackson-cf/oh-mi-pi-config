@@ -9,8 +9,11 @@ from xml.etree import ElementTree
 
 from guardrails.checker.coverage import (
     FLOOR_RULE,
+    RAILS_CONFIG,
+    RAILS_FLOOR,
     Floor,
     PackCoverage,
+    effective_floors,
     harness_packs,
     minimum_floor,
     number,
@@ -19,7 +22,6 @@ from guardrails.checker.coverage import (
 )
 from guardrails.context.changes import DiffError
 from guardrails.context.config.house_style import apply_exceptions
-from guardrails.context.config.reader import tests_settings
 from guardrails.foundation import conventions
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.inventory import InventoryError
@@ -27,8 +29,6 @@ from guardrails.foundation.inventory import InventoryError
 RULE = FLOOR_RULE
 SUBCOMMAND = "coverage-floor"
 REVISION = "HEAD"
-RAILS_CONFIG = ".agentrails/config.json"
-RAILS_FLOOR = "tests.coverage.floor"
 REPORT_KINDS = {".xml": "cobertura", ".json": "bashcov"}
 PROFILE_KIND = "go-coverprofile"
 
@@ -212,16 +212,9 @@ def pack_findings(
         )
         for path, problem in coverage.problems
     ]
-    homes = list(coverage.floors)
-    settings = tests_settings(config, "coverage")
-    if (
-        not homes
-        and conventions.coverage(pack).get("allow_config_floor")
-        and isinstance(settings, dict)
-        and "floor" in settings
-    ):
-        homes.append(Floor(RAILS_CONFIG, RAILS_FLOOR, settings["floor"]))
-    return found + home_findings(repo, pack, homes, reports)
+    return found + home_findings(
+        repo, pack, effective_floors(coverage, config), reports
+    )
 
 
 def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:

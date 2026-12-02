@@ -30,11 +30,13 @@ With CI disabled, proceed once babysitting is clean and the PR is ready.
 
 The repository config names `ci.runner` and `ci.requiredContext`. The machine's `ci-runners.json` in the omp base
 directory maps runner roles to commands. `scripts/device_rollout.py` installs that mapping per device.
-For ci-gate, use the omp base directory and the repository's exact final head.
+Use the omp base directory and the repository's exact final head. The GitHub Actions wait reads the PR's evaluated checks
+and fails if the PR head has changed.
 
 ```sh
 python3 <omp base>/scripts/ci_runner.py submit ci-gate OWNER/REPO SHA
-python3 ~/.omp/scripts/ci_runner.py wait <runner> OWNER/REPO <head> --context <requiredContext>
+python3 <omp base>/scripts/ci_runner.py wait ci-gate OWNER/REPO SHA --context CONTEXT
+python3 <omp base>/scripts/ci_runner.py wait github-actions OWNER/REPO SHA --context CONTEXT --pr <number>
 python3 <omp base>/scripts/ci_runner.py status ci-gate OWNER/REPO SHA --context CONTEXT
 python3 <omp base>/scripts/ci_runner.py logs ci-gate OWNER/REPO SHA
 ```

@@ -36,8 +36,9 @@ function requiredCiReason(checks: NonNullable<PrView["statusCheckRollup"]>, requ
 	const next = runner === "github-actions"
 		? `After babysitting is clean, run gh pr ready ${pr.number} if the PR is draft.`
 		: `After babysitting is clean, submit once if no run exists: ${command("submit")}.`;
+	const waitArgs = ["--context", requiredContext, ...(runner === "github-actions" ? ["--pr", String(pr.number)] : [])];
 	return refuse("merge-ci", `Agent rails: required CI context "${requiredContext}" is ${named.find(check => check.result !== "SUCCESS")?.result ?? "missing"} for ${pr.head} in ${pr.repository} (runner ${runner}). ` +
-		`${next} Wait with ${command("wait")} --context ${shellJoin([requiredContext])}. ` +
+		`${next} Wait with ${command("wait")} ${shellJoin(waitArgs)}. ` +
 		"see skill://git-tool/references/merge-and-recover.md for failures.");
 }
 // The config's ci decides the merge's CI requirement: the exact-head required context when enabled, none when disabled.

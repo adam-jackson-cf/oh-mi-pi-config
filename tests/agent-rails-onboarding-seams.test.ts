@@ -231,14 +231,14 @@ describe("/agentrails onboard", () => {
 		const [first = "", second = ""] = s.forms;
 		const parsed = parseHtmlForm(first);
 		assert.deepEqual(presetOf(first), {
-			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", ci_budget_seconds: "", gates: ["commitChecks", "pathCheck", "localReview"], review_rules: "keep",
+			autonomy: "full", ci_runner: "github-actions", ci_context: "gate", gates: ["commitChecks", "pathCheck", "localReview"], review_rules: "keep",
 		}, "every answer is preset: full autonomy, the CI context seen on main and every gate on");
 		assert.ok(parsed.fields.every(field => field.kind !== "choice" || !field.other), "no free-text Other answer");
 		const long = parsed.fields.flatMap(field => field.kind === "choice" && field.select ? field.options.map(option => spansText(option.label)) : []).filter(label => label.length > 20);
 		assert.deepEqual(long, [], "every select option fits the dialog's 20-character folded pill");
 		assert.ok(parsed.sections.every(section => !section.blocks.some(block => block.kind === "field") || section.blocks.every(block => block.kind === "field")),
 			"no text sits beside a question, so nothing appears or disappears as focus moves; every explanation is in the fixed intro");
-		assert.deepEqual(parsed.fields.map(field => field.name), ["autonomy", "ci_runner", "ci_context", "ci_budget_seconds", "gates", "review_rules"], "merge settings, approvals and judgments are not asked");
+		assert.deepEqual(parsed.fields.map(field => field.name), ["autonomy", "ci_runner", "ci_context", "gates", "review_rules"]);
 		assert.match(second, /Fix these, then submit again:.*Required CI: type the status name/s);
 		assert.equal(presetOf(second)["autonomy"], "pr", "a re-shown form keeps what the owner submitted");
 		const config = s.read();
@@ -342,7 +342,7 @@ describe("/agentrails configure", () => {
 		const wanted: AgentRailsConfig = {
 			...previous,
 			repo: { ...previous.repo, slug: SLUG },
-			ci: { enabled: true, runner: "ci-gate", requiredContext: "nuc-ci", budgetSeconds: 300.5 },
+			ci: { enabled: true, runner: "ci-gate", requiredContext: "nuc-ci" },
 			gates: { ...previous.gates, pathCheck: false },
 		};
 		const { localReview: _localReview, ...gates } = wanted.gates;
@@ -350,6 +350,7 @@ describe("/agentrails configure", () => {
 			...wanted,
 			onboarding: { ...wanted.onboarding, questionnaireVersion: 2 },
 			commands: { ...wanted.commands, format: ["make", "format"] },
+			ci: { ...wanted.ci, budgetSeconds: 300.5 },
 			gates: { ...gates, prove: true, structureReview: false },
 			mergePolicies: wanted.mergePolicies.map(policy => ({ ...policy, proof: "required" })),
 		};
@@ -365,7 +366,6 @@ describe("/agentrails configure", () => {
 		git(s.root, "add", "ledger.py");
 		assert.match(await s.run("configure"), /config updated/);
 		assert.equal(s.forms.length, 1);
-		assert.equal(presetOf(s.forms[0] ?? "")["ci_budget_seconds"], "300.5");
 		assert.deepEqual(s.read(), wanted);
 		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
 		assert.equal(existsSync(s.draft()), false);

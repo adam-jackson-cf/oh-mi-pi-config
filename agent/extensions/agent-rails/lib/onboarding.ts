@@ -228,9 +228,10 @@ async function onboard(run: Run): Promise<void> {
 	return startOnboarding(run, state, slug, gaps);
 }
 
-const CUTOVER_PROBLEM = /^(?:(?:gates\.(?:prove|structureReview)|commands\.format|mergePolicies\[\d+\]\.proof): is not a config key; remove it or fix its spelling|gates\.localReview: is missing|onboarding\.questionnaireVersion: is \d+ but the extension's questionnaire is version \d+; ask the owner to run \/agentrails configure)$/;
+const CUTOVER_PROBLEM = /^(?:(?:gates\.(?:prove|structureReview)|commands\.format|mergePolicies\[\d+\]\.proof|ci\.budgetSeconds): is not a config key; remove it or fix its spelling|gates\.localReview: is missing|onboarding\.questionnaireVersion: is \d+ but the extension's questionnaire is version \d+; ask the owner to run \/agentrails configure)$/;
 
-type CutoverConfig = Omit<AgentRailsConfig, "gates" | "commands" | "mergePolicies"> & {
+type CutoverConfig = Omit<AgentRailsConfig, "ci" | "gates" | "commands" | "mergePolicies"> & {
+	ci: AgentRailsConfig["ci"] & { budgetSeconds?: unknown };
 	gates: Omit<AgentRailsConfig["gates"], "localReview"> & { localReview?: boolean; prove?: unknown; structureReview?: unknown };
 	commands: Commands & { format?: unknown };
 	mergePolicies: (AgentRailsConfig["mergePolicies"][number] & { proof?: unknown })[];
@@ -243,9 +244,10 @@ async function configurable(run: Run, state: Located): Promise<AgentRailsConfig 
 	const config: CutoverConfig = JSON.parse(await readFile(state.path, "utf8"));
 	const { prove: _prove, structureReview: _structureReview, localReview = true, ...gates } = config.gates;
 	const { format: _format, ...commands } = config.commands;
+	const { budgetSeconds: _budgetSeconds, ...ci } = config.ci;
 	const mergePolicies = config.mergePolicies.map(({ proof: _proof, ...policy }) => policy);
 	const upgraded = {
-		...config, gates: { ...gates, localReview }, commands, mergePolicies,
+		...config, gates: { ...gates, localReview }, commands, ci, mergePolicies,
 		onboarding: { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION },
 	};
 	const verdict = await checkConfig(run.pi, run.deps.check, run.ctx.cwd, upgraded);

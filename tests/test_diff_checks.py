@@ -303,6 +303,20 @@ class CoverageRatchetTests(unittest.TestCase):
         assert rules(found) == [(RATCHET, "vitest.config.ts")]
         assert "not statically readable" in found[0].message
 
+    def test_removing_a_native_go_floor_checks_the_config_fallback(self) -> None:
+        go = PACKS["go"]
+        base = go.floor("97")
+        (home,) = base
+        head = {home: None}
+        assert self.ratchet(go, base, head, with_floor(97)) == []
+        assert self.ratchet(go, base, head, with_floor(98)) == []
+        lowered = self.ratchet(go, base, head, with_floor(96))
+        assert rules(lowered) == [(RATCHET, CONFIG_FLOOR_HOME)]
+        assert "lowered from 97 to 96" in lowered[0].message
+        removed = self.ratchet(go, base, head)
+        assert rules(removed) == [(RATCHET, home)]
+        assert "was removed" in removed[0].message
+
     def test_an_added_exclusion_setting_is_reported_unless_excepted(self) -> None:
         for name, pack in PACKS.items():
             with self.subTest(pack=name):

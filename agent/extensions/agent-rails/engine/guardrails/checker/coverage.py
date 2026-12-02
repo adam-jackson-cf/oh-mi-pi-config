@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from guardrails.context.changes import DiffError, file_at, git
 from guardrails.context.config import packs
-from guardrails.context.config.reader import checker_settings
+from guardrails.context.config.reader import checker_settings, tests_settings
 from guardrails.foundation import conventions
 from guardrails.foundation.findings import catalogue_rules
 from guardrails.foundation.inventory import as_list, matches_any
@@ -267,6 +267,8 @@ def lookup(tree: Any, path: list[str]) -> Found:
 
 FLOOR_RULE = "TEST.coverage-floor"
 RATCHET_RULE = "TEST.coverage-ratchet"
+RAILS_CONFIG = ".agentrails/config.json"
+RAILS_FLOOR = "tests.coverage.floor"
 GIT_TIMEOUT_S = 60
 
 Reader = Callable[[str], str | None]
@@ -290,6 +292,18 @@ class PackCoverage:
     settings: dict[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
     markers: list[str] = field(default_factory=list)
     problems: list[tuple[str, str]] = field(default_factory=list)
+
+
+def effective_floors(coverage: PackCoverage, config: dict[str, Any]) -> list[Floor]:
+    settings = tests_settings(config, "coverage")
+    if (
+        not coverage.floors
+        and conventions.coverage(coverage.pack).get("allow_config_floor")
+        and isinstance(settings, dict)
+        and "floor" in settings
+    ):
+        return [Floor(RAILS_CONFIG, RAILS_FLOOR, settings["floor"])]
+    return coverage.floors
 
 
 def minimum_floor() -> float:

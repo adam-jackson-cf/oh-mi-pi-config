@@ -89,6 +89,7 @@ function intro(env: QaEnv): string[] {
 		list(autonomyChoices(env).map(entry => meaning(entry.name, entry.detail))),
 		`<p><strong>Required CI</strong>: the status that must be green on a pull request's latest commit before it merges. ${seen}</p>`,
 		list(RUNNER_KEYS.map(runner => meaning(RUNNERS[runner].name, RUNNERS[runner].detail))),
+		"<p>Set the ci-gate budget in <code>.devcontainer/devcontainer.json</code> under <code>customizations.ci-gate.budgetSeconds</code>, or set the GitHub Actions budget in the CI workflow.</p>",
 		"<p><strong>Gates</strong>: checks the rails run themselves. Keep these on unless one cannot run in this repository.</p>",
 		list(GATE_KEYS.map(key => meaning(GATES[key].name, GATES[key].detail))),
 		`<p><strong>Code-check rules</strong>: the harness's code checks for this repository's language packs. Review after submit lists each of the ${env.rules.length} to switch on or off. ` +
@@ -100,15 +101,12 @@ function intro(env: QaEnv): string[] {
 
 function controls(env: QaEnv, prior: Prior): string[] {
 	const chosenCi = defaultCi(env);
-	const ci = env.current?.ci;
-	const budget = ci?.enabled ? ci.budgetSeconds : undefined;
 	const gates = env.current?.gates;
 	const off = Object.entries(gates?.rules ?? {}).filter(([, on]) => !on).length;
 	return [
 		select(prior, "autonomy", "Agent autonomy", autonomyChoices(env).map(entry => [entry.value, entry.name]), presetOf(env.current?.autonomy)),
 		select(prior, "ci_runner", "Required CI: runner", RUNNER_KEYS.map(runner => [runner, RUNNERS[runner].name]), chosenCi.runner),
 		textInput(prior, "ci_context", "Required CI: exact status name", chosenCi.context, "e.g. nuc-ci"),
-		textInput(prior, "ci_budget_seconds", "CI wall-clock budget in seconds (optional)", String(budget ?? ""), "e.g. 300"),
 		multiSelect(prior, "gates", "Gates (selected = on)", GATE_KEYS.map(key => [key, GATES[key].name]), GATE_KEYS.filter(key => gates === undefined || gates[key])),
 		select(prior, "review_rules", `Code-check rules (${off} of ${env.rules.length} off)`, [["keep", "Keep as they are"], ["review", "Review after submit"]], "keep"),
 	];
@@ -123,7 +121,6 @@ const formFields = z.object({
 	autonomy: z.enum([...PRESET_KEYS, "current"]),
 	ci_runner: z.enum(RUNNER_KEYS),
 	ci_context: z.string().trim(),
-	ci_budget_seconds: z.string().trim().optional(),
 	review_rules: z.enum(["keep", "review"]),
 });
 type FormAnswers = { sections: QaSections; reviewRules: boolean };
@@ -133,13 +130,7 @@ type FormFields = z.infer<typeof formFields>;
 function readCi(fields: FormFields): Ci | { problem: string } {
 	if (fields.ci_runner === "none") return { enabled: false };
 	if (!fields.ci_context) return { problem: "Required CI: type the status name, or choose None" };
-	const ci: Extract<Ci, { enabled: true }> = { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context };
-	if (fields.ci_budget_seconds) {
-		const budget = Number(fields.ci_budget_seconds);
-		if (!Number.isFinite(budget) || budget <= 0) return { problem: "CI wall-clock budget: enter a positive number of seconds, or leave it blank" };
-		ci.budgetSeconds = budget;
-	}
-	return ci;
+	return { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context };
 }
 
 function answeredSections(autonomy: Autonomy, ci: Ci, data: HtmlFormData, env: QaEnv): QaSections {

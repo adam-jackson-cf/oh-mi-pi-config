@@ -455,7 +455,7 @@
         "report_elapsed_and_limit_even_on_failure": true,
         "over_budget_fails": true,
         "hang_timeout_is_separate": true,
-        "configuration": ".agentrails/config.json#ci.budgetSeconds"
+        "configuration": ".devcontainer/devcontainer.json#customizations.ci-gate.budgetSeconds"
       },
       "summary": "Measure and report clean-room CI wall-clock time and enforce the approved repository budget.",
       "remediation": {
