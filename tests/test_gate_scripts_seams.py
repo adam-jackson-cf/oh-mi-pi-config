@@ -441,6 +441,11 @@ def test_the_ci_tier_leaves_the_networked_dependency_audit_to_its_own_step(
         "ci",
     )
     assert code == 0, output
+    offline_lock = ["uv", "lock", "--locked", "--offline", "-q"]
+    assert calls[:2] == [
+        offline_lock,
+        [*offline_lock, "--project", "agent/extensions/agent-rails/engine"],
+    ]
     assert audit_calls(calls) == []
     assert len(bun_runs(calls)) == len(pytest_runs(calls)) == 2
     assert "CI timings: t1=" in output

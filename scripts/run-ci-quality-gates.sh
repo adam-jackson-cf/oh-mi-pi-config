@@ -87,6 +87,8 @@ run_paths() (
 )
 
 if [[ "$tier" == ci ]]; then
+  uv lock --locked --offline -q
+  uv lock --locked --offline -q --project agent/extensions/agent-rails/engine
   # CI uses pre-synced .venv and .venv-engine offline. A fresh checkout can have
   # newer mtimes than the restored environments and otherwise trigger a rebuild.
   export UV_OFFLINE=1 UV_NO_SYNC=1
