@@ -100,7 +100,7 @@ function guardBun(guards: RuntimeGuards): void {
     return handle;
   });
   if (guards.tier !== 't1') return;
-  for (const name of BUN_PROCESS_AND_NETWORK) replaceMember(Bun, name, () => guards.deny('TEST.fast-tier-isolation', 'Bun.' + name));
+  for (const name of BUN_PROCESS_AND_NETWORK) replaceMember(Bun, name, () => guards.deny('TEST.t1-isolation', 'Bun.' + name));
 }
 
 class Recorder {

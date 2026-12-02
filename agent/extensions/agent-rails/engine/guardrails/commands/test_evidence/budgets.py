@@ -28,7 +28,7 @@ from guardrails.test_report.junit import (
 )
 
 PER_TEST = "TEST.budget.per-test-time"
-FAST_TIER = "TEST.budget.fast-tier-time"
+FAST_TIER = "TEST.budget.t1-time"
 PROBE_TIMEOUT_S = 10
 INVALID_FIX = (
     "rerun the config's duration-report command on this commit and check that its report "

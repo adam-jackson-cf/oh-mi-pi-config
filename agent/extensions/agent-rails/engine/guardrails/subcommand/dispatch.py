@@ -161,7 +161,7 @@ SUBCOMMANDS: dict[str, Subcommand] = {
     ),
     "guard-run": Subcommand(
         ("guardrails.commands.guard_run.command",),
-        "TEST.user-data-guard and TEST.fast-tier-isolation around a test command",
+        "TEST.user-data-guard and TEST.t1-isolation around a test command",
     ),
     "surface-lint": Subcommand(
         (

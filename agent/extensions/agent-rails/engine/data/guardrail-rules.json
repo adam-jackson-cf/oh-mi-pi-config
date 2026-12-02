@@ -413,7 +413,7 @@
       ]
     },
     {
-      "id": "TEST.budget.fast-tier-time",
+      "id": "TEST.budget.t1-time",
       "kind": "bespoke",
       "applicability": "always",
       "evidence_kind": "git_hook",
@@ -533,7 +533,7 @@
       ]
     },
     {
-      "id": "GATE.local-ci-parity",
+      "id": "GATE.parity",
       "kind": "process",
       "applicability": "always",
       "evidence_kind": "local_ci",
@@ -568,10 +568,10 @@
       ]
     },
     {
-      "id": "GATE.pre-commit",
+      "id": "GATE.enforced",
       "kind": "process",
       "applicability": "always",
-      "evidence_kind": "git_hook",
+      "evidence_kind": "local_ci",
       "contract": {
         "configuration": ".agentrails/config.json#commands",
         "required_command_field": "commands.commit",
@@ -617,6 +617,7 @@
       "id": "FANOUT.general",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "count": "distinct_non_stdlib_architectural_imports",
         "max_non_stdlib_dependencies": 10,
@@ -638,6 +639,7 @@
       "id": "FANOUT.large-module",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "nloc_over": 800,
         "count": "distinct_non_stdlib_architectural_imports",
@@ -659,6 +661,7 @@
       "id": "MYPY.SETTING.exclude",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_exclusions_with_non_maintained_path_rationales_required": true,
         "maintained_source_must_not_be_excluded": true
@@ -673,6 +676,7 @@
       "id": "MYPY.SETTING.mypy_path",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_maintained_source_roots_required": true,
         "all_maintained_import_roots_must_be_covered": true
@@ -687,6 +691,7 @@
       "id": "MYPY.SETTING.python_version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_supported_python_version_required": true
       },
@@ -700,6 +705,7 @@
       "id": "MYPY.follow_imports",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "normal",
         "third_party": "silent",
@@ -718,6 +724,7 @@
       "id": "MYPY.module-overrides",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_named_module_overrides_required": true,
         "each_override_requires_missing_stub_or_decorator_evidence": true,
@@ -734,6 +741,7 @@
       "id": "MYPY.package-coverage",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_maintained_package_inventory_required": true,
         "all_maintained_packages_must_be_checked": true,
@@ -749,10 +757,11 @@
       "id": "MYPY.strict",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "True"
       },
-      "summary": "Enforce strict typing behavior or target-language equivalent.",
+      "summary": "Enforce strict typing behavior.",
       "remediation": {
         "root_cause": "Strict typing is off, so untyped definitions and implicit Any spread through owned code unnoticed.",
         "fix": "Enable strict mode and fix the reported types at their source by annotating definitions and parsing untyped input at its boundary."
@@ -762,10 +771,11 @@
       "id": "MYPY.warn_unused_ignores",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "True"
       },
-      "summary": "Enforce warn_unused_ignores typing behavior or target-language equivalent.",
+      "summary": "Enforce warn_unused_ignores typing behavior.",
       "remediation": {
         "root_cause": "Type ignores are not checked for use, so stale suppressions accumulate after the underlying error is gone.",
         "fix": "Enable warn_unused_ignores and remove each ignore by fixing the type error it hid."
@@ -811,9 +821,11 @@
       "id": "PARITY.lock-version",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "tracked_lockfile": true,
-        "version_sync": true
+        "version_sync": true,
+        "applies_when": "a manifest whose own version its lock records: package.json with its manager's lock, or pyproject.toml with uv.lock; go.sum records no module version, so Go has none"
       },
       "summary": "Fail when package metadata and lockfile versions drift.",
       "remediation": {
@@ -831,11 +843,14 @@
       "id": "PRETTIER.version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
+        "applies_when": "the repo has a JavaScript or TypeScript toolchain (a tracked package.json)",
         "single_exact_repository_pin": true,
-        "tracked_markdown_yaml": true
+        "tracked_markdown_yaml": true,
+        "tracked_javascript_typescript_source": "unless a kept Biome or dprint config already formats it"
       },
-      "summary": "Pin and invoke Prettier for maintained Markdown and YAML.",
+      "summary": "In a repo with a JavaScript or TypeScript toolchain, pin and invoke Prettier for maintained Markdown, YAML and JavaScript or TypeScript source.",
       "remediation": {
         "root_cause": "Prettier runs unpinned or not at all, so Markdown and YAML formatting depends on whichever version is installed.",
         "fix": "Pin the Prettier version in the repository's dependencies and run that pinned version over every maintained Markdown and YAML file."
@@ -845,6 +860,7 @@
       "id": "PYQ200",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "max_lines": 700
       },
@@ -864,6 +880,7 @@
       "id": "PYQ203",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "max_attributes": 12
       },
@@ -883,8 +900,10 @@
       "id": "PYQ220",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "approved_subprocess_wrapper_map_required": true
+        "approved_subprocess_wrapper_map_required": true,
+        "languages": "python only; Go subprocess calls are GOLANGCI forbidigo exec.Command, and TypeScript has no counterpart"
       },
       "summary": "Subprocess calls stay in approved seam wrappers",
       "remediation": {
@@ -902,8 +921,10 @@
       "id": "PYQ221",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "dynamic_import_adapter_allowlist_required": true
+        "dynamic_import_adapter_allowlist_required": true,
+        "languages": "python only; Go has no dynamic imports, and TypeScript has no dynamic-import rule"
       },
       "summary": "Dynamic imports stay in adapter modules",
       "remediation": {
@@ -921,6 +942,7 @@
       "id": "PYQ230",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "named_callable_aliases_required": true
       },
@@ -940,6 +962,7 @@
       "id": "PYQ231",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "prohibit_any_collaborator_boundary": true
       },
@@ -959,6 +982,7 @@
       "id": "PYQ299",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "parse_error_is_failure": true,
         "unset_maintained_roots_is_failure": "checkers.python.maintained_roots"
@@ -979,6 +1003,7 @@
       "id": "PYS000",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "parse_error_is_failure": true
       },
@@ -998,6 +1023,7 @@
       "id": "PYS250",
       "kind": "bespoke",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "max_loop_depth": 2
       },
@@ -1017,10 +1043,11 @@
       "id": "RUFF.FORMAT.indent-style",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "space"
       },
-      "summary": "Enforce the indent-style formatting behavior or equivalent.",
+      "summary": "Enforce the indent-style formatting behavior.",
       "remediation": {
         "root_cause": "Ruff's indent-style differs from the approved value, so formatting changes depend on who last ran the formatter.",
         "fix": "Set Ruff format indent-style to the approved value and reformat the repository once with Ruff."
@@ -1030,10 +1057,11 @@
       "id": "RUFF.FORMAT.line-ending",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "auto"
       },
-      "summary": "Enforce the line-ending formatting behavior or equivalent.",
+      "summary": "Enforce the line-ending formatting behavior.",
       "remediation": {
         "root_cause": "Ruff's line-ending setting differs from the approved value, so files flip line endings between machines.",
         "fix": "Set Ruff format line-ending to the approved value and normalise every file once in a dedicated change."
@@ -1043,10 +1071,11 @@
       "id": "RUFF.FORMAT.quote-style",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "double"
       },
-      "summary": "Enforce the quote-style formatting behavior or equivalent.",
+      "summary": "Enforce the quote-style formatting behavior.",
       "remediation": {
         "root_cause": "Ruff's quote-style differs from the approved value, so quote changes create noise in unrelated diffs.",
         "fix": "Set Ruff format quote-style to the approved value and reformat the repository once with Ruff."
@@ -1056,6 +1085,7 @@
       "id": "RUFF.IGNORES",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "ignore": ["E501", "B006", "B008", "A005"],
         "per_file": {
@@ -1074,10 +1104,11 @@
       "id": "RUFF.ISORT.combine-as-imports",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
-      "summary": "Enforce the combine-as-imports import-order behavior or equivalent.",
+      "summary": "Enforce the combine-as-imports import-order behavior.",
       "remediation": {
         "root_cause": "The isort combine-as-imports setting drifted, so import blocks are written in two styles.",
         "fix": "Set combine-as-imports to the approved value and re-sort imports with Ruff across the repository."
@@ -1087,10 +1118,11 @@
       "id": "RUFF.ISORT.force-single-line",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": false
       },
-      "summary": "Enforce the force-single-line import-order behavior or equivalent.",
+      "summary": "Enforce the force-single-line import-order behavior.",
       "remediation": {
         "root_cause": "The isort force-single-line setting drifted, so import layout changes with each editor.",
         "fix": "Set force-single-line to the approved value and re-sort imports with Ruff across the repository."
@@ -1100,10 +1132,12 @@
       "id": "RUFF.ISORT.known-first-party",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "target_maintained_first_party_package_names_required": true
+        "target_maintained_first_party_package_names_required": true,
+        "equivalent": "Ruff src lists every maintained import root, so its packages are first-party by default; known-first-party names only import roots src cannot list, read from the kept config or the owner, never guessed"
       },
-      "summary": "Enforce the known-first-party import-order behavior or equivalent.",
+      "summary": "Enforce the known-first-party import-order behavior.",
       "remediation": {
         "root_cause": "Ruff does not know which packages are first party, so owned imports sort among third-party ones.",
         "fix": "List the repository's own packages in known-first-party and re-sort imports with Ruff."
@@ -1113,10 +1147,11 @@
       "id": "RUFF.ISORT.split-on-trailing-comma",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
-      "summary": "Enforce the split-on-trailing-comma import-order behavior or equivalent.",
+      "summary": "Enforce the split-on-trailing-comma import-order behavior.",
       "remediation": {
         "root_cause": "The isort split-on-trailing-comma setting drifted, so import wrapping disagrees with the formatter.",
         "fix": "Set split-on-trailing-comma to the approved value and re-sort imports with Ruff."
@@ -1126,11 +1161,12 @@
       "id": "RUFF.LIMIT.max-args",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0913",
         "value": 5
       },
-      "summary": "Enable the Ruff PLR0913 rule with the max-args limit or target-language equivalent.",
+      "summary": "Enable the Ruff PLR0913 rule with the max-args limit.",
       "remediation": {
         "root_cause": "Functions take many arguments because they combine several responsibilities or pass loose values instead of domain types.",
         "fix": "Enable PLR0913 at the approved max-args limit, then group related arguments into named types or split functions by responsibility."
@@ -1140,11 +1176,12 @@
       "id": "RUFF.LIMIT.max-branches",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0912",
         "value": 12
       },
-      "summary": "Enable the Ruff PLR0912 rule with the max-branches limit or target-language equivalent.",
+      "summary": "Enable the Ruff PLR0912 rule with the max-branches limit.",
       "remediation": {
         "root_cause": "Functions branch heavily because they decide several unrelated cases in one place.",
         "fix": "Enable PLR0912 at the approved max-branches limit, then extract each decision into a named function or a dispatch table."
@@ -1154,11 +1191,12 @@
       "id": "RUFF.LIMIT.max-locals",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0914",
         "value": 15
       },
-      "summary": "Enable the Ruff PLR0914 rule with the max-locals limit or target-language equivalent.",
+      "summary": "Enable the Ruff PLR0914 rule with the max-locals limit.",
       "remediation": {
         "root_cause": "Functions hold many local variables because they compute several results at once.",
         "fix": "Enable PLR0914 at the approved max-locals limit, then split the function so each part computes one result."
@@ -1168,11 +1206,12 @@
       "id": "RUFF.LIMIT.max-positional-args",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0917",
         "value": 5
       },
-      "summary": "Enable the Ruff PLR0917 rule with the max-positional-args limit or target-language equivalent.",
+      "summary": "Enable the Ruff PLR0917 rule with the max-positional-args limit.",
       "remediation": {
         "root_cause": "Functions take many positional arguments, so callers can pass values in the wrong order without an error.",
         "fix": "Enable PLR0917 at the approved limit, then make the extra arguments keyword-only or group them into a named type."
@@ -1182,11 +1221,12 @@
       "id": "RUFF.LIMIT.max-public-methods",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0904",
         "value": 20
       },
-      "summary": "Enable the Ruff PLR0904 rule with the max-public-methods limit or target-language equivalent.",
+      "summary": "Enable the Ruff PLR0904 rule with the max-public-methods limit.",
       "remediation": {
         "root_cause": "Classes expose many public methods because they serve several callers with different needs.",
         "fix": "Enable PLR0904 at the approved limit, then split classes so each exposes the narrow interface one caller needs."
@@ -1196,11 +1236,12 @@
       "id": "RUFF.LIMIT.max-returns",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0911",
         "value": 6
       },
-      "summary": "Enable the Ruff PLR0911 rule with the max-returns limit or target-language equivalent.",
+      "summary": "Enable the Ruff PLR0911 rule with the max-returns limit.",
       "remediation": {
         "root_cause": "Functions return from many places because they handle several cases inline.",
         "fix": "Enable PLR0911 at the approved max-returns limit, then extract each case so the function has one clear result path."
@@ -1210,11 +1251,12 @@
       "id": "RUFF.LIMIT.max-statements",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PLR0915",
         "value": 50
       },
-      "summary": "Enable the Ruff PLR0915 rule with the max-statements limit or target-language equivalent.",
+      "summary": "Enable the Ruff PLR0915 rule with the max-statements limit.",
       "remediation": {
         "root_cause": "Functions grow long because they do several steps that each deserve a name.",
         "fix": "Enable PLR0915 at the approved max-statements limit, then extract each step into a named function."
@@ -1224,6 +1266,7 @@
       "id": "RUFF.ROOT.exclude",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": [
           ".build",
@@ -1253,10 +1296,12 @@
       "id": "RUFF.ROOT.fix",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "value": true
+        "value": false,
+        "check_only_gate": "verification invocations never fix; fixing is a separate explicit command such as ruff check --fix"
       },
-      "summary": "Preserve or deliberately adapt Ruff root setting fix.",
+      "summary": "Keep Ruff's default fixer off so check-only gates never mutate the checkout.",
       "remediation": {
         "root_cause": "The Ruff fix setting drifted, so lint runs rewrite files in checks that should only report.",
         "fix": "Restore the approved fix value so the gate reports findings, and apply fixes only through an explicit developer command."
@@ -1266,6 +1311,7 @@
       "id": "RUFF.ROOT.output-format",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "full"
       },
@@ -1279,6 +1325,7 @@
       "id": "RUFF.ROOT.preview",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1292,6 +1339,7 @@
       "id": "RUFF.ROOT.respect-gitignore",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -1305,10 +1353,11 @@
       "id": "RUFF.SELECT.A",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "A"
       },
-      "summary": "Enable the Ruff A rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff A rule selector.",
       "remediation": {
         "root_cause": "The A selector is off, so names that shadow Python builtins pass unnoticed.",
         "fix": "Select the A rules and rename every shadowing variable, argument and attribute for its domain role."
@@ -1318,10 +1367,11 @@
       "id": "RUFF.SELECT.B",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "B"
       },
-      "summary": "Enable the Ruff B rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff B rule selector.",
       "remediation": {
         "root_cause": "The B (bugbear) selector is off, so common bug patterns such as mutable defaults pass unnoticed.",
         "fix": "Select the B rules and fix each reported pattern at its source rather than suppressing it."
@@ -1331,10 +1381,11 @@
       "id": "RUFF.SELECT.C4",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "C4"
       },
-      "summary": "Enable the Ruff C4 rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff C4 rule selector.",
       "remediation": {
         "root_cause": "The C4 selector is off, so redundant comprehension and collection calls accumulate.",
         "fix": "Select the C4 rules and rewrite each reported collection construction in its direct form."
@@ -1344,6 +1395,7 @@
       "id": "CODE.no-comments",
       "kind": "bespoke",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
         "scope": "added diff lines, including touched comment lines; existing unchanged comments remain",
         "python": "comments and module, class and function docstrings read through the tree-sitter Python grammar",
@@ -1372,6 +1424,7 @@
       "id": "CODE.no-placeholder-bodies",
       "kind": "bespoke",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
         "scope": "added function-body lines outside check.exclude, bundled dependency and build folders (conventions.ignored_path) and each pack's exempt_paths: test_source (suite_files.is_test_source: conftest.py, pack and configured test file patterns, tests/fixtures/support and test data folders, tier, support and fixtures locations) or test_files (the pack's own test file patterns only)",
         "vocabulary": "engine/data/conventions/<pack>.json placeholder_bodies, read through foundation/conventions.py",
@@ -1434,6 +1487,7 @@
       "id": "CODE.no-product-mocks",
       "kind": "bespoke",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
         "scope": "added import/call lines outside test source (suite_files.is_test_source: conftest.py, pack and configured test file patterns, tests/fixtures/support and test data folders, tier, support and fixtures locations) and check.exclude",
         "vocabulary": "engine/data/conventions/<pack>.json product_mocks, read through foundation/conventions.py",
@@ -1497,10 +1551,11 @@
       "id": "RUFF.SELECT.S110",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "S110"
       },
-      "summary": "Enable Ruff S110 (try-except-pass) or target-language equivalent.",
+      "summary": "Enable Ruff S110 (try-except-pass).",
       "remediation": {
         "root_cause": "Exceptions are caught and passed over, so failures vanish instead of being handled or reported.",
         "fix": "Select S110 and replace each try-except-pass with handling that recovers meaningfully or lets the error propagate."
@@ -1510,10 +1565,11 @@
       "id": "RUFF.SELECT.BLE001",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "BLE001"
       },
-      "summary": "Enable Ruff BLE001 (blind-except) or target-language equivalent.",
+      "summary": "Enable Ruff BLE001 (blind-except).",
       "remediation": {
         "root_cause": "Code catches every exception, so unrelated failures are treated as the expected one.",
         "fix": "Select BLE001 and catch only the specific exceptions the code can handle, letting others propagate."
@@ -1523,10 +1579,11 @@
       "id": "RUFF.SELECT.SIM105",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "SIM105"
       },
-      "summary": "Enable Ruff SIM105 (suppressible-exception) or target-language equivalent.",
+      "summary": "Enable Ruff SIM105 (suppressible-exception).",
       "remediation": {
         "root_cause": "Exceptions are suppressed with try-except-pass patterns that hide which failures are expected.",
         "fix": "Select SIM105 and replace each suppression with explicit handling of the named exception, or remove the suppression and let the error propagate."
@@ -1536,10 +1593,11 @@
       "id": "RUFF.SELECT.E",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "E"
       },
-      "summary": "Enable the Ruff E rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff E rule selector.",
       "remediation": {
         "root_cause": "The E selector is off, so pycodestyle errors pass and style varies across files.",
         "fix": "Select the E rules and fix each reported style error with the formatter or by hand."
@@ -1549,10 +1607,11 @@
       "id": "RUFF.SELECT.F",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "F"
       },
-      "summary": "Enable the Ruff F rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff F rule selector.",
       "remediation": {
         "root_cause": "The F selector is off, so undefined names, unused imports and other Pyflakes errors pass.",
         "fix": "Select the F rules and fix each reported name or import error at its source."
@@ -1562,10 +1621,11 @@
       "id": "RUFF.SELECT.I",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "I"
       },
-      "summary": "Enable the Ruff I rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff I rule selector.",
       "remediation": {
         "root_cause": "The I selector is off, so import order is not enforced and diffs fill with reordering noise.",
         "fix": "Select the I rules and sort imports with Ruff across the repository once."
@@ -1575,10 +1635,11 @@
       "id": "RUFF.SELECT.N",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "N"
       },
-      "summary": "Enable the Ruff N rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff N rule selector.",
       "remediation": {
         "root_cause": "The N selector is off, so names drift from PEP 8 naming conventions.",
         "fix": "Select the N rules and rename each reported symbol to its PEP 8 form, updating every reference."
@@ -1588,10 +1649,11 @@
       "id": "RUFF.SELECT.PGH",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PGH"
       },
-      "summary": "Enable the Ruff PGH rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff PGH rule selector.",
       "remediation": {
         "root_cause": "The PGH selector is off, so blanket type ignores and noqa comments hide errors without naming them.",
         "fix": "Select the PGH rules and fix the hidden error behind each blanket suppression instead of narrowing it."
@@ -1601,10 +1663,11 @@
       "id": "RUFF.SELECT.PT",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "PT"
       },
-      "summary": "Enable the Ruff PT rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff PT rule selector.",
       "remediation": {
         "root_cause": "The PT selector is off, so pytest anti-patterns such as wrong raises and fixture misuse pass.",
         "fix": "Select the PT rules and rewrite each reported test with the pytest idiom it names."
@@ -1614,10 +1677,11 @@
       "id": "RUFF.SELECT.SIM",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "SIM"
       },
-      "summary": "Enable the Ruff SIM rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff SIM rule selector.",
       "remediation": {
         "root_cause": "The SIM selector is off, so needlessly complex conditionals and constructs accumulate.",
         "fix": "Select the SIM rules and rewrite each reported construct in its simpler form."
@@ -1627,10 +1691,11 @@
       "id": "RUFF.SELECT.UP",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "UP"
       },
-      "summary": "Enable the Ruff UP rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff UP rule selector.",
       "remediation": {
         "root_cause": "The UP selector is off, so code keeps syntax that the target Python version replaced.",
         "fix": "Select the UP rules and upgrade each reported construct to the target version's syntax."
@@ -1640,10 +1705,11 @@
       "id": "RUFF.SELECT.W",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "W"
       },
-      "summary": "Enable the Ruff W rule selector or target-language equivalent.",
+      "summary": "Enable the Ruff W rule selector.",
       "remediation": {
         "root_cause": "The W selector is off, so whitespace warnings pass and create noisy diffs.",
         "fix": "Select the W rules and fix whitespace across the repository with the formatter."
@@ -1653,11 +1719,12 @@
       "id": "RUFF.SETTING.mccabe.max-complexity",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "selector": "C901",
         "value": 10
       },
-      "summary": "Enable the Ruff C901 rule with the max-complexity limit or target-language equivalent.",
+      "summary": "Enable the Ruff C901 rule with the max-complexity limit.",
       "remediation": {
         "root_cause": "Functions accumulate decision paths because one function handles many cases.",
         "fix": "Enable C901 at the approved max-complexity, then extract each decision into a named function or table."
@@ -1667,10 +1734,11 @@
       "id": "RUFF.SETTING.target-version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_supported_python_version_required": true
       },
-      "summary": "Preserve the target-version setting or target-language equivalent.",
+      "summary": "Preserve the target-version setting.",
       "remediation": {
         "root_cause": "Ruff's target-version differs from the repository's Python version, so lint and upgrade rules judge the wrong language level.",
         "fix": "Set Ruff target-version to the repository's declared Python version and keep it aligned with mypy python_version."
@@ -1763,6 +1831,7 @@
       "id": "SKILL.metadata",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "name_matches_directory": true,
         "use_when_prefix_case_insensitive": true,
@@ -1779,6 +1848,7 @@
       "id": "TEST.failure-propagation",
       "kind": "process",
       "applicability": "always",
+      "evidence_kind": "local_ci",
       "contract": {
         "negative_case_required": true,
         "missing_skipped_timed_out_or_infrastructure_failed_required_check_is_failure": true,
@@ -1804,6 +1874,7 @@
       "id": "TEST.subprocess-timeouts",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "scope": "test_files_and_shared_fixtures",
         "synchronous_process_call_requires_positive_timeout": true,
@@ -1976,7 +2047,7 @@
       ]
     },
     {
-      "id": "TEST.fast-tier-isolation",
+      "id": "TEST.t1-isolation",
       "kind": "bespoke",
       "applicability": "always",
       "evidence_kind": "local_ci",
@@ -2212,7 +2283,7 @@
       "id": "TEST.mutation-sensitivity",
       "kind": "bespoke",
       "applicability": "conditional",
-      "evidence_kind": "local_ci",
+      "evidence_kind": "later_job",
       "contract": {
         "scope": "changed_code_relative_to_base_ref",
         "tool_source": "adapter_mutation_tool",
@@ -2408,6 +2479,7 @@
       "id": "TSC.strict",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2421,6 +2493,7 @@
       "id": "TSC.noUncheckedIndexedAccess",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2434,6 +2507,7 @@
       "id": "TSC.exactOptionalPropertyTypes",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2447,6 +2521,7 @@
       "id": "TSC.noImplicitOverride",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2460,6 +2535,7 @@
       "id": "TSC.noImplicitReturns",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2473,6 +2549,7 @@
       "id": "TSC.noFallthroughCasesInSwitch",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2486,6 +2563,7 @@
       "id": "TSC.noPropertyAccessFromIndexSignature",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2499,6 +2577,7 @@
       "id": "TSC.noUnusedLocals",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2512,6 +2591,7 @@
       "id": "TSC.noUnusedParameters",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2525,6 +2605,7 @@
       "id": "TSC.allowUnreachableCode",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": false
       },
@@ -2538,6 +2619,7 @@
       "id": "TSC.allowUnusedLabels",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": false
       },
@@ -2551,6 +2633,7 @@
       "id": "TSC.forceConsistentCasingInFileNames",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2564,6 +2647,7 @@
       "id": "TSC.project-coverage",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "target_maintained_source_roots_required": true,
         "all_maintained_typescript_files_must_be_checked": true,
@@ -2580,6 +2664,7 @@
       "id": "OXLINT.plugins",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": ["eslint", "typescript", "unicorn", "oxc", "import"]
       },
@@ -2593,6 +2678,7 @@
       "id": "OXLINT.CATEGORY.correctness",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "error"
       },
@@ -2606,6 +2692,7 @@
       "id": "OXLINT.CATEGORY.suspicious",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "error"
       },
@@ -2619,6 +2706,7 @@
       "id": "OXLINT.LIMIT.complexity",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/complexity",
         "value": [
@@ -2639,6 +2727,7 @@
       "id": "OXLINT.LIMIT.max-params",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/max-params",
         "value": [
@@ -2659,6 +2748,7 @@
       "id": "OXLINT.LIMIT.max-statements",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/max-statements",
         "value": [
@@ -2679,6 +2769,7 @@
       "id": "OXLINT.LIMIT.max-dependencies",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "import/max-dependencies",
         "value": [
@@ -2699,6 +2790,7 @@
       "id": "OXLINT.RULE.no-empty",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "eslint/no-empty",
         "value": [
@@ -2719,6 +2811,7 @@
       "id": "OXLINT.RULE.ban-ts-comment",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "typescript/ban-ts-comment",
         "value": "error",
@@ -2734,6 +2827,7 @@
       "id": "OXLINT.RULE.no-explicit-any",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "rule": "typescript/no-explicit-any",
         "value": "error",
@@ -2749,6 +2843,7 @@
       "id": "GOLANGCI.version",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "2"
       },
@@ -2762,6 +2857,7 @@
       "id": "GOLANGCI.run.tests",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -2775,6 +2871,7 @@
       "id": "GOLANGCI.linters.default",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "standard",
         "includes": [
@@ -2795,6 +2892,7 @@
       "id": "GOLANGCI.ENABLE.gocyclo",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "gocyclo"
       },
@@ -2808,6 +2906,7 @@
       "id": "GOLANGCI.ENABLE.funlen",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "funlen"
       },
@@ -2821,6 +2920,7 @@
       "id": "GOLANGCI.ENABLE.revive",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "revive"
       },
@@ -2834,6 +2934,7 @@
       "id": "GOLANGCI.ENABLE.forbidigo",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "forbidigo"
       },
@@ -2847,6 +2948,7 @@
       "id": "GOLANGCI.ENABLE.nolintlint",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "nolintlint"
       },
@@ -2860,6 +2962,7 @@
       "id": "GOLANGCI.LIMIT.gocyclo.min-complexity",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "gocyclo",
         "setting": "min-complexity",
@@ -2876,6 +2979,7 @@
       "id": "GOLANGCI.LIMIT.funlen.statements",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "funlen",
         "setting": "statements",
@@ -2892,6 +2996,7 @@
       "id": "GOLANGCI.LIMIT.funlen.lines",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "funlen",
         "setting": "lines",
@@ -2907,6 +3012,7 @@
       "id": "GOLANGCI.LIMIT.revive.argument-limit",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "revive",
         "setting": "argument-limit",
@@ -2923,6 +3029,7 @@
       "id": "GOLANGCI.RULE.forbidigo.exec-command",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "forbidigo",
         "value": [
@@ -2931,7 +3038,7 @@
             "msg": "use exec.CommandContext with a deadline so a hung process cannot stall the run"
           }
         ],
-        "mirrors": "TEST.subprocess-timeouts"
+        "extends": "TEST.subprocess-timeouts to production Go code"
       },
       "summary": "Forbid exec.Command; every process call takes a context with a deadline (exec.CommandContext).",
       "remediation": {
@@ -2943,6 +3050,7 @@
       "id": "GOLANGCI.RULE.nolintlint",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "linter": "nolintlint",
         "value": {
@@ -2961,6 +3069,7 @@
       "id": "GOLANGCI.FORMAT.gofmt",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "formatter": "gofmt"
       },
@@ -2974,6 +3083,7 @@
       "id": "GOLANGCI.FORMAT.goimports",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "formatter": "goimports",
         "target_module_path_local_prefix_required": true,
@@ -2989,6 +3099,7 @@
       "id": "SHELLCHECK.enable",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": [
           "avoid-nullary-conditions",
@@ -3009,6 +3120,7 @@
       "id": "SHELLCHECK.external-sources",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": true
       },
@@ -3022,6 +3134,7 @@
       "id": "SHELLCHECK.source-path",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "value": "SCRIPTDIR"
       },
@@ -3035,6 +3148,7 @@
       "id": "SHELLCHECK.coverage",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "all_maintained_shell_scripts_must_be_checked": true,
         "scope_source": "git ls-files",
@@ -3050,8 +3164,9 @@
       "id": "SHFMT.indent_style",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": "space"
       },
       "summary": "Set shfmt indent_style to space in the repository's .editorconfig shell section.",
@@ -3064,8 +3179,9 @@
       "id": "SHFMT.indent_size",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": 2
       },
       "summary": "Set shfmt indent_size to 2 in the repository's .editorconfig shell section.",
@@ -3078,8 +3194,9 @@
       "id": "SHFMT.binary_next_line",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": true
       },
       "summary": "Set shfmt binary_next_line to true in the repository's .editorconfig shell section.",
@@ -3092,8 +3209,9 @@
       "id": "SHFMT.switch_case_indent",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": true
       },
       "summary": "Set shfmt switch_case_indent to true in the repository's .editorconfig shell section.",
@@ -3106,8 +3224,9 @@
       "id": "SHFMT.function_next_line",
       "kind": "tool",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
-        "section": "[*.{sh,bash}]",
+        "section": "[*.{sh,bash,bats}]",
         "value": false
       },
       "summary": "Set shfmt function_next_line to false in the repository's .editorconfig shell section.",
@@ -3120,10 +3239,12 @@
       "id": "PARITY.package-manager",
       "kind": "process",
       "applicability": "conditional",
+      "evidence_kind": "local_ci",
       "contract": {
         "exact_package_manager_pin": true,
         "lock_matches_package_manager": true,
-        "foreign_lockfiles_forbidden": true
+        "foreign_lockfiles_forbidden": true,
+        "applies_when": "a tracked package.json (pin: packageManager, lock of that manager) or a uv project (pin: [tool.uv] required-version, lock: uv.lock); Go modules and shell have no package manager to pin"
       },
       "summary": "Declare one exact packageManager pin and commit only that manager's lockfile.",
       "remediation": {

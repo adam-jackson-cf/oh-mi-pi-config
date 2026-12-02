@@ -796,7 +796,7 @@ def language_contracts() -> dict[str, dict[str, Any]]:
 
 
 LANGUAGE_PREFIXES = ("TSC.", "OXLINT.", "GOLANGCI.", "SHELLCHECK.", "SHFMT.")
-SHELL_EDITORCONFIG = "root = true\n\n[*]\nindent_style = space\n\n[*.{sh,bash}]\nindent_size = 2\n\n[*.sh]\nswitch_case_indent = true\n"
+SHELL_EDITORCONFIG = "root = true\n\n[*]\nindent_style = space\n\n[*.{sh,bash,bats}]\nindent_size = 2\n\n[*.sh]\nswitch_case_indent = true\n"
 
 
 class LanguageNativeConfigTests(InitCase):
@@ -922,7 +922,7 @@ class LanguageNativeConfigTests(InitCase):
             "example.com/shop"
         ]
         assert "enable=check-set-e-suppressed\n" in proposed(output, ".shellcheckrc")
-        assert "[*.{sh,bash}]\nindent_style = space\n" in proposed(
+        assert "[*.{sh,bash,bats}]\nindent_style = space\n" in proposed(
             output, ".editorconfig"
         )
         self.assert_second_run_changes_nothing()

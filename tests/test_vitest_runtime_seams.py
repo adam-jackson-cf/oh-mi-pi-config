@@ -27,12 +27,12 @@ for (const [name, operation] of [
   ['udp', () => { const socket = createSocket('udp4'); try { socket.send('x', 9, '127.0.0.1'); } finally { socket.close(); } }],
 ]) {
   const before = violations.length;
-  try { operation(); } catch (error) { if (!error.message.includes('TEST.fast-tier-isolation')) throw error; }
+  try { operation(); } catch (error) { if (!error.message.includes('TEST.t1-isolation')) throw error; }
   if (violations.length !== before + 1) throw new Error(`${name} bypassed the native process/network guard`);
 }
 """)
         assert len(result["violations"]) == 4
-        assert all("TEST.fast-tier-isolation" in item for item in result["violations"])
+        assert all("TEST.t1-isolation" in item for item in result["violations"])
         assert sum(event["kind"] == "violation" for event in result["events"]) == 4
         assert result["events"][0]["guards"] == ["fast-tier", "user-data"]
 
@@ -49,11 +49,11 @@ if (globalThis.Bun) {
 }
 for (const operation of operations) {
   const before = violations.length;
-  try { operation(); } catch (error) { if (!error.message.includes('TEST.fast-tier-isolation')) throw error; }
+  try { operation(); } catch (error) { if (!error.message.includes('TEST.t1-isolation')) throw error; }
   if (violations.length !== before + 1) throw new Error('native process creation bypassed the guard');
 }
 """)
-        assert "TEST.fast-tier-isolation" in result["violations"][0]
+        assert "TEST.t1-isolation" in result["violations"][0]
         reasons = [
             event["reason"]
             for event in result["events"]

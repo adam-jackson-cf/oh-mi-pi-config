@@ -160,38 +160,38 @@
       "expect": "finding"
     },
     {
-      "id": "fast-tier-network",
-      "rule": "TEST.fast-tier-isolation",
+      "id": "t1-network",
+      "rule": "TEST.t1-isolation",
       "evidence": "run-report",
-      "situation": "a fast-tier test opens a network connection",
+      "situation": "a T1 test opens a network connection",
       "expect": "finding"
     },
     {
-      "id": "fast-tier-process",
-      "rule": "TEST.fast-tier-isolation",
+      "id": "t1-process",
+      "rule": "TEST.t1-isolation",
       "evidence": "run-report",
-      "situation": "a fast-tier test starts a process",
+      "situation": "a T1 test starts a process",
       "expect": "finding"
     },
     {
-      "id": "fast-tier-teardown-process",
-      "rule": "TEST.fast-tier-isolation",
+      "id": "t1-teardown-process",
+      "rule": "TEST.t1-isolation",
       "evidence": "run-report",
-      "situation": "a fast-tier fixture starts a process during teardown",
+      "situation": "a T1 fixture starts a process during teardown",
       "expect": "finding"
     },
     {
-      "id": "fast-tier-swallowed-violation",
-      "rule": "TEST.fast-tier-isolation",
+      "id": "t1-swallowed-violation",
+      "rule": "TEST.t1-isolation",
       "evidence": "run-report",
-      "situation": "a fast-tier test catches the guard's error and carries on",
+      "situation": "a T1 test catches the guard's error and carries on",
       "expect": "finding"
     },
     {
-      "id": "fast-tier-clean",
-      "rule": "TEST.fast-tier-isolation",
+      "id": "t1-clean",
+      "rule": "TEST.t1-isolation",
       "evidence": "run-report",
-      "situation": "a fast-tier test computes in memory and writes only its temporary directory; the report shows the tier's guards",
+      "situation": "a T1 test computes in memory and writes only its temporary directory; the report shows the tier's guards",
       "expect": "clean"
     },
     {

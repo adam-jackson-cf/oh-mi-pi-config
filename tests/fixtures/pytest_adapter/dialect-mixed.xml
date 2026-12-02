@@ -18,7 +18,7 @@
       <skipped type="pytest.xfail" message="known defect"/>
     </testcase>
     <testcase classname="tests.test_basket" name="test_receipt" file="tests/test_basket.py" line="22" time="0.030">
-      <error message="failed on teardown with &quot;TEST.fast-tier-isolation: the fast tier may not start a process&quot;">TEST.fast-tier-isolation: the fast tier may not start a process</error>
+      <error message="failed on teardown with &quot;TEST.t1-isolation: the fast tier may not start a process&quot;">TEST.t1-isolation: the fast tier may not start a process</error>
     </testcase>
     <testcase classname="tests.test_basket" name="test_flaky_total" file="tests/test_basket.py" line="30" time="0.050">
       <rerunFailure message="assert 5 == 6">assert 5 == 6</rerunFailure>

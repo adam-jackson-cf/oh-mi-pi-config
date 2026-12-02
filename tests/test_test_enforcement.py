@@ -18,7 +18,7 @@ RULE_FACTS = {
         ("config-check",),
         ("every required config value", "approval reference"),
     ),
-    "TEST.fast-tier-isolation": (
+    "TEST.t1-isolation": (
         ("guard-run",),
         ("setup and teardown", "never starts a subprocess", "network connection"),
     ),
@@ -99,7 +99,7 @@ RULE_FACTS = {
         ("budget-check",),
         ("at least five", "same machine", "owner approval", "CI does not measure"),
     ),
-    "TEST.budget.fast-tier-time": (
+    "TEST.budget.t1-time": (
         ("budget-check",),
         ("at least five", "same machine", "owner approval", "measurements"),
     ),

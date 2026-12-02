@@ -14,7 +14,7 @@ from guardrails.foundation.inventory import as_list, matches_any
 from guardrails.host.process import run_attached
 
 USER_DATA = "TEST.user-data-guard"
-ISOLATION = "TEST.fast-tier-isolation"
+ISOLATION = "TEST.t1-isolation"
 PROPAGATION = "TEST.failure-propagation"
 CHECKER = "guard_run"
 XDG_DIRS = {
