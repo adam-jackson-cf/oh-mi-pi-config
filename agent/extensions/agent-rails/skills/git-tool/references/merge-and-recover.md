@@ -1,6 +1,5 @@
 # Merge and recover
 
-Use this runbook for governed repositories. The owner merges the bootstrap PR while onboarding.
 [Branch and integrate](branch-and-integrate.md) resolves the base and [authority and safety](authority-and-safety.md) governs Git writes.
 
 ## Babysit the open PR
@@ -49,18 +48,9 @@ python3 <omp base>/scripts/ci_runner.py logs ci-gate OWNER/REPO SHA
 
 ## Ship
 
-1. Verify the qualifiers in order. Use an explicit configured merge method and an exact head match. Confirm the PR is open and
-   its current head and review hygiene are clean. Require local review and enforced judgments to clear, then verify required CI.
-2. Merge autonomously if `autonomy.merge` is `allowed`. If it is `ask`, wait for the owner's `$approve autonomy:merge:<number>` line.
-3. Run the merge by itself.
-
-   ```sh
-   gh pr merge <number> --rebase --match-head-commit <head-sha>
-   ```
-
-   Use `--merge` for a matching merge-commit policy. The rails refuse `--admin`.
-4. After the attempt, read `gh pr view <number> --json state,mergeCommit`. Confirm `MERGED` and a merge commit before reporting shipment.
-5. Run any configured after-merge command. Remove the merged worktree and delete the branch the agent created.
+1. Confirm the open PR still points to the qualified head. If it changed, restart babysitting.
+2. Run the merge by itself. After the attempt, read `gh pr view <number> --json state,mergeCommit` and confirm `MERGED` and a merge commit.
+3. Run any configured after-merge command. Remove the merged worktree and delete the branch the agent created.
 
 ## Recover a red default branch
 

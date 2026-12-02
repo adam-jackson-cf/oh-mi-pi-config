@@ -92,14 +92,11 @@ class FindingsTests(unittest.TestCase):
 
 class RailsStateTests(unittest.TestCase):
     def test_scopes_drop_rails_state_like_git(self) -> None:
-        paths = [".agentrails/config.json", ".proofs/run.md", "src/a.py", ".proofsx/b"]
+        owned_paths = ["docs/run.md", "src/a.py", ".agentrails-extra/b"]
+        paths = [".agentrails/config.json", *owned_paths]
         scope = Scope(paths, set(paths), paths)
-        assert (
-            scope.paths
-            == scope.inventory
-            == [".proofs/run.md", "src/a.py", ".proofsx/b"]
-        )
-        assert scope.existing_paths == {".proofs/run.md", "src/a.py", ".proofsx/b"}
+        assert scope.paths == scope.inventory == owned_paths
+        assert scope.existing_paths == set(owned_paths)
 
 
 class CliCase(unittest.TestCase):

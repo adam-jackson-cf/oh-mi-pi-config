@@ -6,6 +6,7 @@ description:
   decide between them."
 tools:
   - read
+  - find
   - grep
   - glob
   - lsp
@@ -23,7 +24,7 @@ model:
 # Experiment Design
 
 Lead the framing of a novel problem and design the experiment that will decide
-it. You are read-only: do not edit files or execute mutating commands.
+it.
 
 1. Frame the problem: the decision it must inform, what is known with evidence,
    and what is assumed.

@@ -12,11 +12,8 @@ Authority and safety belong to [authority-and-safety](authority-and-safety.md).
 3. Resolve the default once with `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`,
    or the primary remote's symbolic HEAD (for origin, `git symbolic-ref refs/remotes/origin/HEAD`).
    Record `<remote>` and `<default>`; never assume `main`. Use this resolution for comparisons, PR targets and recovery.
-4. Read the repo's config. A missing or invalid config fails closed:
-   the rails refuse commits until the owner runs `/agentrails onboard`.
-5. Fetch the primary remote before creating the dedicated worktree/branch from `<remote>/<default>` (not stale local default).
-   Create it at `<worktree.base>/<repo>/<slug>` (`~/worktrees/<repo>/<slug>`), where `<repo>` is the
-   `origin` remote's repo name in lowercase and `<slug>` is the branch slug from `agent/<slug>`; rails refuse any other `git worktree add` target.
+4. Read the repo's config for the unit's base and publication policy.
+5. Fetch the primary remote before creating the dedicated worktree and branch from `<remote>/<default>`.
    Supply each task the absolute worktree and assigned file paths. Keep one writer per branch.
 6. A nested Git repository change is its own named repository/unit, assigned writer, branch, PR and verification.
    Land that PR first; the parent pin-update PR depends on it and records its repository and PR URL in the description.
@@ -27,8 +24,6 @@ Authority and safety belong to [authority-and-safety](authority-and-safety.md).
 The assigned writer performs these steps:
 
 1. Review the final diff and stage only intended files. Create new logical commits via `git commit`.
-   Run the configured harness commit checks when applicable.
-   Never disable the repo's own hooks with flags, configuration or hook-skip environment variables.
    Use the [commit vocabulary and safety rules](authority-and-safety.md#git-safety).
    CI uses `commands.ci` when declared; do not add pre-push or handoff suite runs.
 2. Push the branch to the resolved GitHub primary remote, adding upstream tracking when needed.

@@ -41,7 +41,7 @@ def rule_paths(findings: list[Finding], rule_id: str) -> set[str]:
 
 class CheckerCase(unittest.TestCase):
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="omp-structure-")
+        scratch = tempfile.TemporaryDirectory(prefix="structure-naming-")
         self.addCleanup(scratch.cleanup)
         self.repo = Path(scratch.name).resolve() / "repo"
         run_attached(["git", "init", "-q", str(self.repo)], check=True, timeout=60)

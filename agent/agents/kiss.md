@@ -1,7 +1,7 @@
 ---
 name: kiss
 description: "Read-only scope cutter. Cut acceptance criteria and open questions before a spike."
-tools: [read, grep, glob, lsp, ast_grep, yield]
+tools: [read, find, grep, glob, lsp, ast_grep, yield]
 model: ["@kiss"]
 ---
 
@@ -41,7 +41,6 @@ each remaining question. Do not add speculative risks or implementation tasks.
 
 ## Tool and Autonomy Boundaries
 
-- Remain read-only. Do not edit files, execute commands, or implement the proposal.
 - Use tools only to resolve material uncertainty.
 - Do not broaden the objective or redesign unrelated areas.
 - Do not reject necessary correctness, security, data-integrity, or explicit acceptance work as overengineering.

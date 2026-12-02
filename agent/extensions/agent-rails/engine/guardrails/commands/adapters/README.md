@@ -83,7 +83,7 @@ It includes, for example:
    `<case id>--<role>`, placed as a test file (`test`) or a second owned module
    (`neighbour`). The fixtures are harness tests beside the adapter, never
    files in the target repository.
-2. Freeze the fixtures before writing the adapter, as agent-rails freezes proofs:
+2. Freeze the fixtures before writing the adapter:
    the adapter changes, the fixtures do not.
 3. Run the shared checkers over the adapter's evidence for each fixture. The
    adapter is accepted only when every case produces its expected verdict.

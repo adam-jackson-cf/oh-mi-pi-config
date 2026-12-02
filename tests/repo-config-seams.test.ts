@@ -111,7 +111,7 @@ describe("repo config from a real repository", () => {
 		assert.equal((await resolveConfig(realExec(), ENGINE, repos.main)).kind, "ok");
 		place(JSON.stringify({ ...config, onboarding: { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION + 1 } }));
 		assert.deepEqual(problems(await resolveConfig(realExec(), ENGINE, repos.main)), [
-			`onboarding.questionnaireVersion: is ${QUESTIONNAIRE_VERSION + 1} but the extension's questionnaire is version ${QUESTIONNAIRE_VERSION}; ask the owner to run /agentrails configure`,
+			`onboarding.questionnaireVersion: is ${QUESTIONNAIRE_VERSION + 1} but the extension's questionnaire is version ${QUESTIONNAIRE_VERSION}; ask the owner to run /agentrails onboard`,
 		]);
 	}, TIMEOUT_MS);
 

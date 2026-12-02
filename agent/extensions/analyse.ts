@@ -1,4 +1,3 @@
-// @orca-managed-pi-extension
 type Notify = (message: string, level: "info" | "warning" | "error") => void;
 
 export interface AnalyseCommandContext {
@@ -34,7 +33,7 @@ This is a read only mode that reports findings based on the user request but tak
 You MAY inspect available evidence with read-only tools. You MUST NOT modify files, execute commands, delegate work, interact with external systems, or perform any other side effect. Return only the requested findings.
 </analyse-mode>`;
 
-const READ_ONLY_TOOLS = new Set(["read", "grep", "glob"]);
+const READ_ONLY_TOOLS = new Set(["read", "find", "grep", "glob", "lsp", "ast_grep"]);
 
 export function isAnalyseToolAllowed(toolName: string): boolean {
   return READ_ONLY_TOOLS.has(toolName);
@@ -43,13 +42,6 @@ export function isAnalyseToolAllowed(toolName: string): boolean {
 export default function analyse(pi: AnalyseAPI): void {
   let pendingRequest: string | undefined;
   let active = false;
-
-  pi.registerCommand("extension-health-analyse", {
-    description: "Verify analyse extension registration",
-    handler: async (_args, ctx) => {
-      ctx.ui.notify("Extension registered: analyse", "info");
-    },
-  });
 
   pi.registerCommand("analyse", {
     description: "Report findings for a request without taking actions",
