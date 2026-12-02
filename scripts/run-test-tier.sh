@@ -52,8 +52,10 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 unset "${!GIT_@}"
 if [[ "$tier" == t2 ]] && command -v go >/dev/null; then
-  PATH="$(go env GOROOT)/bin:$PATH"
-  export PATH
+  go_root="$(go env GOROOT)"
+  if [[ -n "$go_root" ]]; then
+    export PATH="$go_root/bin:$PATH"
+  fi
 fi
 scratch="$(mktemp -d)"
 runner_pids=()
@@ -184,10 +186,10 @@ tier_status=0
 # Bash job control creates separate process groups on both macOS and Linux.
 set -m
 if ((${#frameworks[@]} == 2 && cpus > 1)); then
-  bun_workers=$(((3 * cpus + 4) / 8))
-  ((bun_workers >= 1)) || bun_workers=1
+  bun_workers=$((cpus / 2))
+  pytest_workers=$((cpus - bun_workers))
   start_runner run_bun "$bun_workers"
-  start_runner run_pytest "$((cpus - bun_workers))"
+  start_runner run_pytest "$pytest_workers"
   for pid in "${runner_pids[@]}"; do
     wait_for_runner "$pid"
   done
