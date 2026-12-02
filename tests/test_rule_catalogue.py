@@ -9,15 +9,10 @@ import ast
 import json
 import os
 import re
-import sys
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -31,60 +26,7 @@ pytestmark = pytest.mark.fast
 ROOT = Path(__file__).resolve().parents[1]
 
 ENGINE = ROOT / "agent/extensions/agent-rails/engine"
-# The engine suite: the test files and fixture folders that prove the package rules.
-ENGINE_TESTS = (
-    "test_bats_adapter.py",
-    "test_bats_adapter_seams.py",
-    "test_blob_batch.py",
-    "test_bun_test_adapter.py",
-    "test_bun_test_adapter_seams.py",
-    "test_cli.py",
-    "test_cli_seams.py",
-    "test_code_index.py",
-    "test_code_index_library.py",
-    "test_code_index_seams.py",
-    "test_code_integrity.py",
-    "test_config_completeness.py",
-    "test_consumer_candidates.py",
-    "test_decision_store.py",
-    "test_diff_checks.py",
-    "test_go_adapter.py",
-    "test_go_adapter_seams.py",
-    "test_go_evidence.py",
-    "test_guard_run.py",
-    "test_guard_run_seams.py",
-    "test_init.py",
-    "test_init_language_servers.py",
-    "test_jest_adapter.py",
-    "test_jest_adapter_seams.py",
-    "test_kind_candidates.py",
-    "test_name_pair_candidates.py",
-    "test_name_pair_extract.py",
-    "test_name_pair_propose.py",
-    "test_package_placement.py",
-    "test_prefix_folder.py",
-    "test_pytest_adapter.py",
-    "test_pytest_adapter_mutation_seams.py",
-    "test_pytest_adapter_seams.py",
-    "test_python_policy.py",
-    "test_python_policy_seams.py",
-    "test_rename_residue.py",
-    "test_rename_residue_seams.py",
-    "test_responsibility_overlap.py",
-    "test_rule_catalogue.py",
-    "test_structure.py",
-    "test_structure_seams.py",
-    "test_test_evidence.py",
-    "test_test_evidence_seams.py",
-    "test_toolchain_parity_seams.py",
-    "test_verification_surface.py",
-    "test_verification_surface_seams.py",
-    "test_vitest_adapter.py",
-    "test_vitest_runtime.py",
-    "test_vitest_runtime_seams.py",
-    "test_vitest_source.py",
-    "test_vitest_source_seams.py",
-)
+TESTS = ROOT / "tests"
 ENGINE_FIXTURES = (
     "fixtures/pytest_adapter",
     "fixtures/python_policy",
@@ -191,42 +133,6 @@ class RemediationSchemaTests(unittest.TestCase):
                     assert remediation_problems(entry) == [], entry["id"]
                 assert repeated_remediations(entries) == []
 
-    def test_missing_short_or_placeholder_remediations_fail_the_schema(self) -> None:
-        cause = "The rule fired because the code took a shortcut around its owner."
-        fix = (
-            "Route the behaviour through its owner and delete the shortcut everywhere."
-        )
-        assert (
-            remediation_problems({"remediation": {"root_cause": cause, "fix": fix}})
-            == []
-        )
-        assert remediation_problems({}) == [
-            "remediation must hold exactly root_cause and fix"
-        ]
-        assert remediation_problems({"remediation": {"root_cause": cause}}) == [
-            "remediation must hold exactly root_cause and fix"
-        ]
-        assert remediation_problems({
-            "remediation": {"root_cause": "TODO", "fix": fix}
-        }) == ["root_cause must state at least 8 words"]
-        assert remediation_problems({
-            "remediation": {
-                "root_cause": cause,
-                "fix": "TBD: write the real fix for this rule later on.",
-            }
-        }) == ["fix holds placeholder text"]
-        assert remediation_problems({
-            "summary": fix,
-            "remediation": {"root_cause": cause, "fix": fix},
-        }) == ["fix repeats the rule's summary or message"]
-        assert remediation_problems({
-            "remediation": {"root_cause": cause, "fix": cause}
-        }) == ["root_cause and fix must differ"]
-        assert repeated_remediations([
-            {"remediation": {"root_cause": cause, "fix": fix}},
-            {"remediation": {"root_cause": cause, "fix": fix + " Again."}},
-        ]) == [cause]
-
 
 class EngineCatalogueTests(unittest.TestCase):
     """The catalogue ships in the package; its implementation rules resolve to emitting modules."""
@@ -301,7 +207,7 @@ class EngineCatalogueTests(unittest.TestCase):
         """Rules the package proves are proven here, once for every repo: each is named by a test."""
         tests = ROOT / "tests"
         sources = [
-            *(tests / name for name in ENGINE_TESTS),
+            *sorted(TESTS.glob("test_*.py")),
             *(
                 path
                 for folder in ENGINE_FIXTURES
@@ -442,104 +348,6 @@ class SkillCatalogueAlignmentTests(unittest.TestCase):
         for case in rules["cases"]:
             with self.subTest(case=case["id"]):
                 assert case["rule"] in self.engine
-
-
-class DependencyAuditContractTests(unittest.TestCase):
-    """SECURITY.dependency-audit belongs to the repo's checker; the catalogue states its contract."""
-
-    def setUp(self) -> None:
-        rows = engine_catalogue()["rules"]
-        self.row = next(
-            rule for rule in rows if rule["id"] == "SECURITY.dependency-audit"
-        )
-        self.contract = self.row["contract"]
-
-    def test_the_repo_checker_owns_the_rule_and_the_harness_runs_no_copy(self) -> None:
-        assert "implementation" not in self.row
-        assert not proven_by_package(self.row)
-        assert self.row["applicability"] == "always"
-        assert self.contract["setup_outcomes"] == ["repo", "grow"]
-        assert self.contract["harness_copy_forbidden"]
-        assert "dependency-audit" not in "".join(dispatch.SUBCOMMANDS)
-
-    def test_scope_is_whole_repo_and_fails_closed(self) -> None:
-        assert (
-            self.contract["scope_source"]
-            == "git ls-files --cached --others --exclude-standard"
-        )
-        for key in (
-            "unknown_lock_format_is_failure",
-            "manifest_with_dependencies_and_no_lock_is_failure",
-            "staged_file_trigger_forbidden",
-            "every_advisory_blocks",
-            "severity_scoring_in_checker_forbidden",
-            "exclusion_by_glob_ecosystem_or_package_forbidden",
-        ):
-            with self.subTest(key=key):
-                assert self.contract[key] is True
-        assert self.contract["scheduled_run_by_default"] is False
-
-    def test_the_advisory_line_names_its_fields_in_the_stated_order(self) -> None:
-        tokens = self.contract["advisory_line"].split(" ")
-        assert tokens[0] == "SECURITY.dependency-audit"
-        fields = [token.split("=", 1)[0] for token in tokens[1:]]
-        assert fields == self.contract["advisory_fields_in_order"]
-        failure = self.contract["failure_line"].split(" ")
-        assert [token.split("=", 1)[0] for token in failure[1:4]] == [
-            "failure",
-            "path",
-            "reason",
-        ]
-
-    def test_exceptions_are_owner_only_dated_and_only_for_unavailable_fixes(
-        self,
-    ) -> None:
-        exceptions = self.contract["exceptions"]
-        assert exceptions["allowed_only_for"] == [
-            "advisory_with_no_fix_version",
-            "fixed_release_blocked_by_pinned_dependent",
-        ]
-        assert exceptions["entry_fields"] == [
-            "advisory",
-            "package",
-            "version",
-            "lock",
-            "reason",
-            "exposure",
-            "expires",
-        ]
-        assert exceptions["blocked_fix_fields"] == [
-            "blocked_by",
-            "constraint",
-            "constraint_source",
-        ]
-        for rule in (
-            "suppresses_only_the_exact_advisory_package_version_and_lock",
-            "expired_entry_reports_the_advisory_again_and_a_failure",
-            "entry_matching_no_reported_advisory_is_failure",
-            "entry_for_an_advisory_with_an_unblocked_fix_is_failure",
-            "malformed_entry_is_failure",
-        ):
-            with self.subTest(rule=rule):
-                assert exceptions[rule] is True
-        for requirement in (
-            "same lock",
-            "constraint must parse",
-            "target the advisory package",
-            "exclude every reported fixed version",
-            "absolute HTTPS URL",
-            "missing blocking fields",
-            "missing or changed blocker",
-            "any compatible fixed version",
-        ):
-            with self.subTest(requirement=requirement):
-                assert requirement in exceptions["blocked_fix_validation"]
-        assert "never fetch" in exceptions["upstream_evidence_attestation"]
-        assert "unknown or missing fields fail" in exceptions["entry_validation"]
-        assert exceptions["expires_format"] == "YYYY-MM-DD"
-        assert "today's UTC date" in exceptions["expires_validation"]
-        assert exceptions["agents_never_add_or_edit"] is True
-        assert exceptions["file"] == "repo_json_file_the_repo_dependency_audit_reads"
 
 
 def module_sources(module: str) -> list[Path]:

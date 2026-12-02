@@ -114,6 +114,7 @@ tests/*
 !tests/test_check_coverage.py
 !tests/test_check_coverage_seams.py
 !tests/test_tune_threshold.py
+!tests/test_judgments.py
 !tests/test_check_labels.py
 !tests/test_experiments.py
 !tests/test_experiments_seams.py
@@ -131,13 +132,11 @@ tests/*
 !tests/test_code_index_library.py
 !tests/test_code_index_seams.py
 !tests/test_code_integrity.py
-!tests/test_config_completeness.py
 !tests/test_consumer_candidates.py
 !tests/test_decision_store.py
 !tests/test_diff_checks.py
 !tests/test_go_adapter.py
 !tests/test_go_adapter_seams.py
-!tests/test_go_adapter_syntax.py
 !tests/test_bats_adapter.py
 !tests/test_bats_adapter_seams.py
 !tests/test_jest_adapter.py
@@ -145,6 +144,7 @@ tests/*
 !tests/test_go_evidence.py
 !tests/test_guard_run.py
 !tests/test_guard_run_seams.py
+!tests/test_init_units.py
 !tests/test_init.py
 !tests/test_init_language_servers.py
 !tests/test_kind_candidates.py
@@ -170,6 +170,7 @@ tests/*
 !tests/test_source_tree.py
 !tests/test_source_typescript.py
 !tests/test_rule_catalogue.py
+!tests/test_toolchain_parity.py
 !tests/test_toolchain_parity_seams.py
 !tests/test_structure.py
 !tests/test_structure_import_languages.py
@@ -214,17 +215,11 @@ tests/fixtures/*
 !tests/agent-rails-owner-approvals-seams.test.ts
 !tests/agent-rails-owner-approvals.test.ts
 !tests/test_skill_references.py
-!tests/test_test_enforcement.py
 !tests/test_delivery_policy.py
-!tests/test_implementation_integrity_judgment.py
 !tests/test_rails_kernel.py
-!tests/test_extension_impact_judgment.py
 !tests/test_orca_install_seams.py
 !tests/test_rails_kernel_seams.py
 !tests/test_device_rollout_seams.py
-!tests/test_skill_references_seams.py
-!tests/test_in_scope_judgment.py
-!tests/test_judgment_*.py
 
 !.omp/
 .omp/*

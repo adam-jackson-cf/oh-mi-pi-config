@@ -47,7 +47,8 @@ def build_project(root: Path, case: dict[str, Any]) -> conformance.Project:
     project = root / "project"
     (project / "shop").mkdir(parents=True)
     (project / "tests").mkdir()
-    run_bytes(["git", "init", "-q", str(project)], check=True, timeout=30)
+    if case["evidence"] in conformance.RUNTIME_EVIDENCE:
+        run_bytes(["git", "init", "-q", str(project)], check=True, timeout=30)
     (project / "shop/core.sh").write_text(
         fixture_source("owned-package"), encoding="utf-8"
     )
@@ -57,7 +58,8 @@ def build_project(root: Path, case: dict[str, Any]) -> conformance.Project:
         fixture_source(conformance.fixture_case(case["id"])), encoding="utf-8"
     )
     conformance.place_companions(project, case, COMPANIONS, fixture_source)
-    run_bytes(["git", "-C", str(project), "add", "."], check=True, timeout=30)
+    if case["evidence"] in conformance.RUNTIME_EVIDENCE:
+        run_bytes(["git", "-C", str(project), "add", "."], check=True, timeout=30)
     config = copy.deepcopy(BASE_CONFIG)
     config["exceptions"] = conformance.case_exceptions(case, placed)
     return conformance.Project(root, placed, config)
@@ -68,7 +70,12 @@ def check_source(
 ) -> conformance.Verdict:
     from guardrails.commands.adapters.bats.lint import lint
 
-    reported = lint(project.path, project.config, [project.placed])
+    reported = lint(
+        project.path,
+        project.config,
+        [project.placed],
+        inventory=conformance.fixture_paths(project.path),
+    )
     return conformance.source_verdict(case, reported)
 
 

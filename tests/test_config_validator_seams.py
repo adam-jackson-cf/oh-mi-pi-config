@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -7,13 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
+from unittest.mock import patch
 
 import pytest
 
+from guardrails.commands.config import command as config_command
 from guardrails.context.config import validator
 from guardrails.context.config.validator import ConfigError
 from guardrails.host.process import run_text
@@ -24,10 +24,6 @@ PROCESS_TIMEOUT = 60
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "agent/extensions/agent-rails/engine"
 MINIMAL = ROOT / "tests/fixtures/agentrails/valid/minimal.json"
-ENTRY = (
-    "import sys; sys.path.insert(0, sys.argv.pop(1)); "
-    "from guardrails.commands.cli import main; raise SystemExit(main())"
-)
 COMMIT = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit")
 
 
@@ -35,37 +31,37 @@ def git(*args: str) -> str:
     return run_text(["git", *args], check=True, timeout=PROCESS_TIMEOUT).stdout
 
 
-def config_check(
-    *args: str, env: dict[str, str] | None = None
-) -> tuple[int, dict[str, Any]]:
-    result = run_text(
-        [sys.executable, "-c", ENTRY, str(ENGINE), "config-check", *args],
-        env=env,
-        timeout=PROCESS_TIMEOUT,
-    )
-    assert result.returncode in {0, 1}, result.stderr
-    return result.returncode, json.loads(result.stdout)
-
-
 class Repositories(unittest.TestCase):
-    def setUp(self) -> None:
+    temp: Path
+    main: Path
+    worktree: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
         temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.temp = Path(os.path.realpath(temp.name))
-        self.main = self.temp / "ledger"
-        git("init", "-q", "-b", "main", str(self.main))
-        git("-C", str(self.main), *COMMIT, "-q", "--allow-empty", "-m", "init")
-        self.worktree = self.temp / "ledger-feature"
+        cls.addClassCleanup(temp.cleanup)
+        cls.temp = Path(os.path.realpath(temp.name))
+        cls.main = cls.temp / "ledger"
+        git("init", "-q", "-b", "main", str(cls.main))
+        git("-C", str(cls.main), *COMMIT, "-q", "--allow-empty", "-m", "init")
+        cls.worktree = cls.temp / "ledger-feature"
         git(
             "-C",
-            str(self.main),
+            str(cls.main),
             "worktree",
             "add",
             "-q",
             "-b",
             "feature",
-            str(self.worktree),
+            str(cls.worktree),
         )
+
+    def setUp(self) -> None:
+        for path in (self.main / ".git/config", self.main / ".agentrails/config.json"):
+            if path.exists():
+                self.addCleanup(path.write_bytes, path.read_bytes())
+            else:
+                self.addCleanup(path.unlink, missing_ok=True)
 
     def add_origin(self, url: str) -> None:
         git("-C", str(self.main), "remote", "add", "origin", url)
@@ -178,20 +174,33 @@ class Repositories(unittest.TestCase):
         assert (code, result["kind"], result["path"]) == (1, "unresolved", None)
         assert "could not run" in result["problems"][0]
 
-    def test_help_describes_the_three_forms(self) -> None:
-        result = run_text(
-            [sys.executable, "-c", ENTRY, str(ENGINE), "config-check", "--help"],
-            timeout=PROCESS_TIMEOUT,
-        )
-        assert result.returncode == 0, result.stderr
-        for word in (
-            "guardrails config-check",
-            "--repo",
+
+def config_check(
+    *args: str, env: dict[str, str] | None = None
+) -> tuple[int, dict[str, Any]]:
+    with (
+        contextlib.redirect_stdout(io.StringIO()) as out,
+        patch.dict(os.environ, env or {}),
+    ):
+        code = config_command.main(list(args))
+    return code, json.loads(out.getvalue())
+
+
+def test_config_check_cli_smoke() -> None:
+    result = run_text(
+        [
+            sys.executable,
+            "-c",
+            "from guardrails.commands.cli import main; raise SystemExit(main())",
+            "config-check",
             "--file",
-            "--section",
-            "--slug",
-        ):
-            assert word in result.stdout
+            str(MINIMAL),
+        ],
+        cwd=ENGINE,
+        check=True,
+        timeout=PROCESS_TIMEOUT,
+    )
+    assert json.loads(result.stdout)["ok"] is True
 
 
 if __name__ == "__main__":

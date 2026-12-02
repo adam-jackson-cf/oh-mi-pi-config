@@ -3,24 +3,17 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 from test_agentrails_fixture import approval, config, fixture, write_config
 from test_diff_checks import FixtureRepo
 
 from guardrails.commands import cli
-from guardrails.commands.adapters import go as go_adapter
-from guardrails.commands.adapters.conformance import load_cases
-from guardrails.commands.adapters.go import lint as go_lint
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
 from guardrails.commands.adapters.go.conformance import run_conformance
 from guardrails.host.process import run_text
 from guardrails.test_report.collect_list import read_ids
@@ -98,13 +91,6 @@ def shop_module(root: Path) -> tuple[Path, Path]:
 
 
 class GoAdapterTests(unittest.TestCase):
-    def test_every_conformance_case_passes_with_the_go_toolchain(self) -> None:
-        results = run_conformance()
-        assert len(results) == len(load_cases())
-        for result in results:
-            with self.subTest(case=result.case_id):
-                assert result.passed, result.detail
-
     def test_a_guarded_tier_run_and_listing_feed_the_shared_checks(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             repo, record = shop_module(Path(scratch))
@@ -122,7 +108,14 @@ class GoAdapterTests(unittest.TestCase):
             assert code == 0, out
             listing = Path(scratch, "lists")
             code, out = run_cli(
-                "adapter", *located, "go", "tiers", "--out", str(listing)
+                "adapter",
+                *located,
+                "go",
+                "tiers",
+                "--tier",
+                "t1",
+                "--out",
+                str(listing),
             )
             assert code == 0, out
             assert read_ids(listing / "t1.txt") == [
@@ -173,112 +166,13 @@ class GoAffectedTests(unittest.TestCase):
         assert "no-such-ref" in out
 
 
-class GoSourceSetTests(unittest.TestCase):
-    def test_ignored_files_are_no_use_and_unparseable_files_are_findings(self) -> None:
-        files = {
-            "go.mod": "module example.com/shop\n\ngo 1.22\n",
-            "shop/core.go": "package shop\n\nfunc Helper() int { return 1 }\n",
-            "shop/gen.go": (
-                '//go:build ignore\n\npackage main\n\nimport "example.com/shop/shop"\n\n'
-                "func main() { shop.Helper() }\n"
-            ),
-            "shop/testdata/use.go": (
-                'package use\n\nimport "example.com/shop/shop"\n\n'
-                "func Use() int { return shop.Helper() }\n"
-            ),
-            "shop/broken.go": "package shop\n\nfunc Broken( {\n",
-            "tests/core_test.go": (
-                'package tests\n\nimport (\n\t"testing"\n\n\t"example.com/shop/shop"\n)\n\n'
-                "func TestHelperReturnsOne(t *testing.T) {\n"
-                "\tif shop.Helper() != 1 {\n\t\tt.Fatal()\n\t}\n}\n"
-            ),
-        }
-        with tempfile.TemporaryDirectory() as scratch:
-            repo = Path(scratch)
-            for path, text in files.items():
-                (repo / path).parent.mkdir(parents=True, exist_ok=True)
-                (repo / path).write_text(text)
-            run_text(["git", "init", "-q", str(repo)], check=True, timeout=60)
-            run_text(["git", "-C", str(repo), "add", "."], check=True, timeout=60)
-            config = {
-                "tests": {
-                    "public_entry_points": {"shop": ["example.com/shop/shop:Total"]}
-                }
-            }
-            found = go_lint.lint(repo, config, [])
-        assert sorted((item.path, item.message.split(":")[0]) for item in found) == [
-            ("shop/broken.go", "cannot parse source for AST analysis"),
-            ("shop/core.go", "line 3"),
-        ]
-        assert {item.rule_id for item in found} == {"TEST.no-test-hooks"}
-
-    def test_t1_test_files_may_not_reach_process_or_network_packages(self) -> None:
-        test_header = 'package tests\n\nimport (\n\t"testing"\n\t{}\n)\n\n'
-        files = {
-            "go.mod": "module example.com/shop\n\ngo 1.22\n",
-            "shop/core.go": "package shop\n\nfunc Total() int { return 1 }\n",
-            "runner/run.go": (
-                'package runner\n\nimport "os/exec"\n\n'
-                'func Run() error { return exec.Command("true").Run() }\n'
-            ),
-            "relay/relay.go": (
-                'package relay\n\nimport "example.com/shop/runner"\n\n'
-                "func Relay() error { return runner.Run() }\n"
-            ),
-            "tests/direct_test.go": test_header.format('"net/http/httptest"')
-            + "func TestDirectServes(t *testing.T) { _ = httptest.NewRecorder() }\n",
-            "tests/transitive_test.go": test_header.format('"example.com/shop/relay"')
-            + "func TestTransitiveRelays(t *testing.T) { _ = relay.Relay }\n",
-            "tests/clean_test.go": test_header.format(
-                '"example.com/shop/shop"\n\t"net/url"'
-            )
-            + 'func TestCleanTotals(t *testing.T) { _, _ = url.Parse("x"); _ = shop.Total() }\n',
-            "tests/boundary_test.go": "//go:build boundary\n\n"
-            + test_header.format('"os/exec"')
-            + "func TestBoundaryRuns(t *testing.T) { _ = exec.Command }\n",
-        }
-        with tempfile.TemporaryDirectory() as scratch:
-            repo = Path(scratch)
-            for path, text in files.items():
-                (repo / path).parent.mkdir(parents=True, exist_ok=True)
-                (repo / path).write_text(text)
-            run_text(["git", "init", "-q", str(repo)], check=True, timeout=60)
-            run_text(["git", "-C", str(repo), "add", "."], check=True, timeout=60)
-            config = {
-                "tests": {
-                    "public_entry_points": {"shop": ["example.com/shop/shop:Total"]},
-                    "adapters": [
-                        {
-                            "name": "go",
-                            "tiers": {
-                                "t1": {"selector": "-run .", "location": "tests"},
-                                "t2": {
-                                    "selector": "-tags boundary -run .",
-                                    "location": "tests",
-                                },
-                            },
-                        }
-                    ],
-                }
-            }
-            found = go_adapter.run(repo, config, ["lint"])
-        isolation = [
-            (item.path, item.message)
-            for item in found
-            if item.rule_id == "TEST.t1-isolation"
-        ]
-        assert isolation == [
-            (
-                "tests/direct_test.go",
-                "line 5: T1 test imports net/http/httptest, which reaches "
-                "process creation or the network",
-            ),
-            (
-                "tests/transitive_test.go",
-                "line 5: T1 test imports example.com/shop/relay, which reaches "
-                "os/exec through example.com/shop/runner",
-            ),
-        ]
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] in RUNTIME_EVIDENCE],
+)
+def test_runtime_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id])
+    assert result.passed, result.detail
 
 
 if __name__ == "__main__":

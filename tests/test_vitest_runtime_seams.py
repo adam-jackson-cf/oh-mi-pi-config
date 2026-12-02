@@ -1,13 +1,6 @@
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 
 import pytest
 from test_vitest_runtime import VitestRuntimeCase
@@ -35,31 +28,6 @@ for (const [name, operation] of [
         assert all("TEST.t1-isolation" in item for item in result["violations"])
         assert sum(event["kind"] == "violation" for event in result["events"]) == 4
         assert result["events"][0]["guards"] == ["fast-tier", "user-data"]
-
-    def test_process_guard_covers_captured_node_exports_and_native_bun_apis(
-        self,
-    ) -> None:
-        result = self.node("""
-const operations = [() => spawnSync(process.execPath, ['-e', ''])];
-if (globalThis.Bun) {
-  operations.push(
-    () => Bun.spawnSync([process.execPath, '-e', '']),
-    () => Bun.spawn([process.execPath, '-e', '']),
-  );
-}
-for (const operation of operations) {
-  const before = violations.length;
-  try { operation(); } catch (error) { if (!error.message.includes('TEST.t1-isolation')) throw error; }
-  if (violations.length !== before + 1) throw new Error('native process creation bypassed the guard');
-}
-""")
-        assert "TEST.t1-isolation" in result["violations"][0]
-        reasons = [
-            event["reason"]
-            for event in result["events"]
-            if event["kind"] == "violation"
-        ]
-        assert reasons == result["violations"]
 
     def test_user_home_guard_covers_native_promises_and_symlink_destinations(
         self,

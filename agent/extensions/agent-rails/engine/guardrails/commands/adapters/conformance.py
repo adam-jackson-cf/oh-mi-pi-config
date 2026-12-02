@@ -101,6 +101,14 @@ def select_cases(case_ids: Sequence[str]) -> list[dict[str, Any]]:
     return [case for case in cases if not case_ids or case["id"] in case_ids]
 
 
+def fixture_paths(project: Path) -> list[str]:
+    return sorted(
+        path.relative_to(project).as_posix()
+        for path in project.rglob("*")
+        if path.is_file()
+    )
+
+
 def fixture_case(case_id: str) -> str:
     """The case whose fixture file this case runs."""
     return REUSED_FIXTURES.get(case_id, case_id)

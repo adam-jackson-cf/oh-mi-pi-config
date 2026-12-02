@@ -2,22 +2,19 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
-
 import pytest
 
 from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
-from guardrails.commands.adapters.jest.conformance import run_conformance
+from guardrails.commands.adapters.jest.conformance import run_cases, run_conformance
 from guardrails.host.process import run_text
+
+ROOT = Path(__file__).resolve().parents[1]
+
 
 pytestmark = pytest.mark.seam
 
@@ -93,22 +90,25 @@ class JestGuardSetupTests(unittest.TestCase):
         assert found["failures"] == [None]
 
 
-class JestConformanceTests(unittest.TestCase):
-    def test_every_source_and_static_case_passes_and_runtime_cases_need_jest(
-        self,
-    ) -> None:
-        runtime = {
-            case["id"] for case in load_cases() if case["evidence"] in RUNTIME_EVIDENCE
-        }
-        with tempfile.TemporaryDirectory() as scratch:
-            results = run_conformance([], repo=Path(scratch), config={})
-        assert len(results) == len(load_cases())
-        for result in results:
-            with self.subTest(case=result.case_id):
-                assert result.passed or (
-                    result.case_id in runtime
-                    and result.detail.startswith("not run: Jest is not installed")
-                ), result.detail
+@pytest.mark.skipif(
+    not (ROOT / "node_modules/jest/bin/jest.js").is_file(),
+    reason="native jest runner is absent",
+)
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] in RUNTIME_EVIDENCE],
+)
+def test_runtime_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id], repo=ROOT, config={})
+    assert result.passed, result.detail
+
+
+def test_missing_jest_reports_a_prerequisite(tmp_path: Path) -> None:
+    findings = run_cases(["t1-clean"], repo=tmp_path, config={})
+    assert [finding.rule_id for finding in findings] == [
+        "GUARDRAILS.adapter-prerequisite"
+    ]
+    assert "Jest is not installed locally" in findings[0].message
 
 
 if __name__ == "__main__":

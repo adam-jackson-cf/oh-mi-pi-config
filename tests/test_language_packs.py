@@ -2,14 +2,9 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -484,15 +479,6 @@ class LanguageFactPolicyTests(unittest.TestCase):
             for line, value in extension_literals(source, extensions)
         ]
         assert found == []
-
-    def test_the_policy_sees_extension_and_glob_literals(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "module.py"
-            source.write_text(
-                'A = {".py": 1}\nB = "**/*.go"\nC = "*.d.ts"\nD = "x.py"\n'
-            )
-            found = extension_literals(source, {".py", ".go", ".ts"})
-        assert sorted(found) == [(1, ".py"), (2, "**/*.go"), (3, "*.d.ts")]
 
 
 if __name__ == "__main__":

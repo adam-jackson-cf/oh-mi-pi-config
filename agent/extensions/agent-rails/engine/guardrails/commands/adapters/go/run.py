@@ -8,7 +8,8 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,19 @@ def go_environment(
         )
     values = json.loads(result.stdout)
     return {key: str(value) for key, value in values.items()}
+
+
+def fixture_go_environment(config: dict[str, Any]) -> dict[str, str]:
+    return cached_go_environment(
+        tuple(command(config)), Path.cwd(), tuple(sorted(repo_environment().items()))
+    )
+
+
+@lru_cache(maxsize=8)
+def cached_go_environment(
+    go: tuple[str, ...], cwd: Path, environment: tuple[tuple[str, str], ...]
+) -> dict[str, str]:
+    return go_environment(list(go), cwd, dict(environment))
 
 
 def path_variants(*paths: Path) -> str:
@@ -207,20 +221,51 @@ def run_tier(
     out: Path,
     base: Mapping[str, str] | None = None,
 ) -> int:
-    arguments, patterns = tier_selection(config, tier)
+    selection = tier_selection(config, tier)
     go = command(config)
     environment = repo_environment(base)
     go_values = go_environment(go, repo, environment)
-    packages = list_packages(
-        go, repo, patterns, build_arguments(arguments), environment
+    return run_resolved(
+        Invocation(repo, tier, environment, go_values), go, selection, config, out
     )
-    invocation = Invocation(repo, tier, environment, go_values)
+
+
+def run_fixture_tier(invocation: Invocation, config: dict[str, Any], out: Path) -> int:
+    selection = tier_selection(config, invocation.tier)
+    resolved = replace(invocation, environment=repo_environment(invocation.environment))
+    return run_resolved(resolved, command(config), selection, config, out)
+
+
+def run_resolved(
+    invocation: Invocation,
+    go: list[str],
+    selection: tuple[list[str], list[str]],
+    config: dict[str, Any],
+    out: Path,
+) -> int:
+    arguments, patterns = selection
+    packages = list_packages(
+        go,
+        invocation.repo,
+        patterns,
+        build_arguments(arguments),
+        invocation.environment,
+    )
     result, wall, violations = guarded_test(
         invocation, [*arguments, *patterns], run_timeout(config)
     )
     cases = convert(read_stream(result.stdout), packages, violations)
     write_junit(
-        out, cases, run_properties(repo, tier, go_values, result.returncode, wall), wall
+        out,
+        cases,
+        run_properties(
+            invocation.repo,
+            invocation.tier,
+            invocation.go_values,
+            result.returncode,
+            wall,
+        ),
+        wall,
     )
     failing = [case for case in cases if case.outcome in FAILING]
     for case in failing:
@@ -228,8 +273,3 @@ def run_tier(
     if result.stderr.strip():
         print(result.stderr.strip()[-2000:], file=sys.stderr)
     return result.returncode or (1 if failing else 0)
-
-
-def kept_go_environment(config: dict[str, Any]) -> dict[str, str]:
-    values = go_environment(command(config), Path.cwd(), repo_environment())
-    return {key: values[key] for key in (*KEPT_GO_ENV, "GOROOT") if values.get(key)}

@@ -4,18 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import io
-import sys
-import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
-from test_agentrails_fixture import write_config
 
 from guardrails.commands import cli
 from guardrails.context.scope import Scope
@@ -25,7 +17,7 @@ from guardrails.foundation.findings import (
     format_findings,
     remediations,
 )
-from guardrails.host.process import run_text
+from guardrails.subcommand import dispatch
 
 pytestmark = pytest.mark.fast
 
@@ -99,25 +91,44 @@ class RailsStateTests(unittest.TestCase):
         assert scope.existing_paths == set(owned_paths)
 
 
-class CliCase(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="omp-cli-")
-        self.addCleanup(scratch.cleanup)
-        self.repo = Path(scratch.name).resolve() / "repo"
-        self.repo.mkdir()
-        run_text(["git", "init", "-q", str(self.repo)], check=True, timeout=60)
-
+class CliTests(unittest.TestCase):
     def run_cli(self, *args: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(list(args))
         return code, out.getvalue(), err.getvalue()
 
-    def write_config(self, config: dict[str, Any]) -> None:
-        write_config(self.repo, config)
+    def test_every_contract_subcommand_is_listed(self) -> None:
+        assert set(dispatch.SUBCOMMANDS) == CONTRACT_SUBCOMMANDS
+        code, out, _ = self.run_cli("--help")
+        assert code == 0
+        for name in CONTRACT_SUBCOMMANDS:
+            assert name in out
 
-    def located(self, *args: str) -> tuple[str, ...]:
-        return (*args[:1], "--repo", str(self.repo), *args[1:])
+    def test_subcommand_help_lists_each_checker_module_s_catalogue_rules(self) -> None:
+        code, out, _ = self.run_cli("diff-check", "--help")
+        assert code == 0
+        assert (
+            "guardrails.commands.check.integrity:\n"
+            "  CODE.no-comments: Block added comments of every supported syntax, "
+            "including Python docstrings; preserve tool directives.\n"
+        ) in out
+        assert (
+            "  TEST.duplicate-path: Reject new tests duplicating an existing call path "
+            "and assertion."
+        ) in out
+
+    def test_config_check_help_lists_the_input_forms(self) -> None:
+        with (
+            pytest.raises(SystemExit) as caught,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            cli.main(["config-check", "--help"])
+        assert caught.value.code == 0
+        assert all(
+            option in out.getvalue()
+            for option in ("--repo", "--file", "--section", "--slug")
+        )
 
 
 if __name__ == "__main__":

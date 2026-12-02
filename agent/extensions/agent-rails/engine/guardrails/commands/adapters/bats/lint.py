@@ -217,7 +217,13 @@ def test_only(
     ]
 
 
-def lint(repo: Path, config: dict[str, Any], paths: list[str]) -> list[Finding]:
+def lint(
+    repo: Path,
+    config: dict[str, Any],
+    paths: list[str],
+    *,
+    inventory: list[str] | None = None,
+) -> list[Finding]:
     points = owned_source.configured_entry_points(config)
     if isinstance(points, Finding):
         return [points]
@@ -233,7 +239,7 @@ def lint(repo: Path, config: dict[str, Any], paths: list[str]) -> list[Finding]:
             for root in roots
         )
 
-    tracked = owned_source.repository_paths(repo)
+    tracked = owned_source.repository_paths(repo, inventory)
     chosen = set(
         shell_files(owned_source.repository_paths(repo, paths) if paths else tracked)
     )
