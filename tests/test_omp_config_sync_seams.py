@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from test_device_rollout import CURRENT, Runner, execute, row
 from test_omp_config_sync import sync
 
 from guardrails.host.process import run_bytes
@@ -75,6 +76,12 @@ class Fixture(unittest.TestCase):
     def commit(self) -> None:
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
+
+    def publish_main(self) -> None:
+        upstream = self.root / "upstream.git"
+        self.git("init", "--bare", str(upstream))
+        self.git("remote", "add", "origin", str(upstream))
+        self.git("push", "origin", "main")
 
     def rename(self) -> None:
         self.git(
@@ -182,12 +189,45 @@ class DeploymentTests(Fixture):
             self.deploy()
         assert config.is_dir()
 
+    def test_blocked_runtime_ancestors_fail_before_backups_or_writes(self) -> None:
+        self.rename()
+        self.write("blocked/deeper/nested/file", b"new")
+        self.commit()
+        blocker = self.runtime / "blocked"
+        blocker.write_bytes(b"keep")
+        journal = self.root / "pending.json"
+        deployment = self.deployment(journal)
+        with pytest.raises(RuntimeError, match="Runtime ancestor is not a directory"):
+            sync.deploy(deployment, self.previous)
+        blocker.unlink()
+        blocker.symlink_to(self.root / "missing")
+        with pytest.raises(RuntimeError, match="Refusing runtime symlink"):
+            sync.deploy(deployment, self.previous)
+        assert not journal.exists()
+        assert not deployment.backups.exists()
+        assert (self.runtime / CONFIG).read_bytes() == b"old config"
+        assert (self.runtime / "agent/skills/workflow-templates/SKILL.md").exists()
+
     def test_symlink_in_source_is_unsupported(self) -> None:
         (self.source / "link").symlink_to("agent/config.yml")
         self.commit()
         with pytest.raises(RuntimeError, match="Unsupported tracked file: link"):
             self.deploy()
         assert not (self.runtime / "link").exists()
+
+    def test_unsupported_entries_only_block_their_own_host(self) -> None:
+        other = self.source / "hosts/other-host"
+        other.mkdir(parents=True)
+        (other / "link").symlink_to("missing")
+        self.write(f"hosts/{HOST}/{CONFIG}", b"host config")
+        self.commit()
+
+        self.deploy()
+        assert (self.runtime / CONFIG).read_bytes() == b"host config"
+        with pytest.raises(
+            RuntimeError, match="Unsupported tracked file: hosts/other-host/link"
+        ):
+            sync.tracked(self.source, self.head(), "other-host")
 
     def test_modified_current_file_is_preserved_before_other_changes(self) -> None:
         self.rename()
@@ -215,7 +255,10 @@ class DeploymentTests(Fixture):
         with pytest.raises(RuntimeError, match="revision is unavailable"):
             sync.load_state(self.source, state)
         state.unlink()
-        assert sync.load_state(self.source, state)["revision"] == self.previous
+        assert sync.load_state(self.source, state) == {
+            "revision": None,
+            "installed_revision": self.previous,
+        }
 
 
 class HostOverlayTests(Fixture):
@@ -226,10 +269,7 @@ class HostOverlayTests(Fixture):
         self.commit()
 
     def test_main_fast_forward_deploys_overlay_from_previous_branch_state(self) -> None:
-        upstream = self.root / "upstream.git"
-        self.git("init", "--bare", str(upstream))
-        self.git("remote", "add", "origin", str(upstream))
-        self.git("push", "origin", "main")
+        self.publish_main()
 
         self.git("switch", "-c", "previous-release")
         self.write("agent/AGENTS.md", b"previous host guidance")
@@ -237,8 +277,11 @@ class HostOverlayTests(Fixture):
         previous = self.deploy()
         self.state.mkdir()
         state_file = self.state / "deployment.json"
-        sync.save_state(
-            state_file, previous, sync.runtime_hashes(self.deployment(), previous)
+        state_file.write_text(
+            json.dumps({
+                "revision": previous,
+                "hashes": sync.runtime_hashes(self.deployment(), previous),
+            })
         )
 
         self.git("switch", "-c", "publish-main", "main")
@@ -258,12 +301,41 @@ class HostOverlayTests(Fixture):
         assert not (self.runtime / "hosts").exists()
         state = sync.load_state(self.source, state_file)
         assert state["revision"] == revision
+        assert state["host"] == HOST
         assert state["hashes"][CONFIG] == sync.digest(b"host configuration")
         assert state["hashes"][PROJECTS_RULE] == sync.digest(b"host rule")
         assert all(not name.startswith("hosts/") for name in state["hashes"])
         (backup,) = (self.state / "backups").glob(f"*/{CONFIG}")
         assert backup.read_bytes() == b"old config"
         assert backup.stat().st_mode & 0o777 == 0o600
+
+    def test_changing_hosts_reconciles_the_previous_overlay_during_recovery(
+        self,
+    ) -> None:
+        self.publish_main()
+        self.publish_overlay()
+        self.git("push", "origin", "main")
+        self.git("reset", "--hard", self.previous)
+        state_file = self.state / "deployment.json"
+        pending_file = self.state / "pending.json"
+        with self.home(), self.linux(), self.cli():
+            sync.main()
+        assert (self.runtime / PROJECTS_RULE).exists()
+        with self.home(), self.linux(), self.cli("--host", "mac-cf3"):
+            with (
+                patch.object(sync, "back_up", side_effect=OSError("interrupted")),
+                pytest.raises(OSError, match="interrupted"),
+            ):
+                sync.main()
+            pending = sync.load_pending(self.source, pending_file, "mac-cf3")
+            assert pending["host"] == "mac-cf3"
+            assert pending["previous_host"] == HOST
+            sync.main()
+        assert not pending_file.exists()
+        assert not (self.runtime / PROJECTS_RULE).exists()
+        assert (self.runtime / "agent/rules/mac.md").read_bytes() == b"other host rule"
+        assert (self.runtime / CONFIG).read_bytes() == b"old config"
+        assert sync.load_state(self.source, state_file)["host"] == "mac-cf3"
 
     def test_host_without_an_overlay_gets_only_base_files(self) -> None:
         self.publish_overlay()
@@ -335,9 +407,10 @@ class HostOverlayTests(Fixture):
 class CommandTests(Fixture):
     def test_failed_overlay_records_hashes_and_retry_succeeds(self) -> None:
         self.rename()
+        self.publish_main()
         self.state.mkdir()
         state_file = self.state / "deployment.json"
-        sync.save_state(state_file, self.previous, {})
+        sync.save_state(state_file, self.previous, {}, HOST)
         config = self.runtime / "agent/config.yml"
         failure = self.root / "overlay-fails"
         failure.touch()
@@ -346,30 +419,73 @@ class CommandTests(Fixture):
             f"printf 'managed overlay' > {shlex.quote(str(config))}\n"
             f"if [ -e {shlex.quote(str(failure))} ]; then exit 1; fi",
         )
-        original_run = subprocess.run
-
-        def managed_run(command: list[str], *args: Any, **kwargs: Any) -> Any:
-            if command[0] == "git" and "pull" in command:
-                return subprocess.CompletedProcess(command, 0)
-            return original_run(command, *args, **kwargs)
-
-        with (
-            self.home(),
-            self.linux(),
-            self.cli("--runtime", str(self.runtime)),
-            patch.object(sync.subprocess, "run", side_effect=managed_run),
-        ):
+        with self.home(), self.linux(), self.cli():
             with pytest.raises(subprocess.CalledProcessError):
                 sync.main()
             recorded = sync.load_state(self.source, state_file)
-            assert recorded["revision"] == self.head()
+            assert recorded["revision"] == self.previous
             assert recorded["hashes"]["agent/config.yml"] == sync.digest(
                 b"managed overlay"
             )
             failure.unlink()
             sync.main()
+        completed = sync.load_state(self.source, state_file)
+        assert completed["revision"] == self.head()
+        assert "installed_revision" not in completed
         assert state_file.stat().st_mode & 0o777 == 0o600
         assert config.read_bytes() == b"managed overlay"
+
+    def test_failed_first_bun_install_keeps_revision_null(self) -> None:
+        self.publish_main()
+        self.rename()
+        self.git("push", "origin", "main")
+        self.git("reset", "--hard", self.previous)
+        state_file = self.state / "deployment.json"
+        bun = f".local/share/mise/installs/bun/{sync.BUN_VERSION}/bin/bun"
+        version = f'if [ "$1" = --version ]; then echo {sync.BUN_VERSION}; exit 0; fi'
+        self.tool(bun, version + "\nexit 1")
+        with self.home(), self.linux(), self.cli():
+            with pytest.raises(subprocess.CalledProcessError):
+                sync.main()
+            failed = sync.load_state(self.source, state_file)
+            assert failed["revision"] is None
+            assert failed["host"] == HOST
+            assert failed["hashes"][CONFIG] == sync.digest(b"new config")
+            self.tool(bun, version)
+            sync.main()
+        assert sync.load_state(self.source, state_file)["revision"] == self.head()
+
+    def test_rollout_check_rejects_incomplete_post_install_at_current_sha(self) -> None:
+        runner = Runner(
+            deployment_state=json.dumps({
+                "revision": CURRENT,
+                "installed_revision": CURRENT,
+                "host": HOST,
+            })
+        )
+        rollout, code = execute(runner, check=True)
+        assert code == 1
+        assert row(rollout, "ci-host", "omp")[2:] == [
+            CURRENT,
+            CURRENT,
+            "complete",
+            "failed",
+        ]
+
+    def test_local_only_commits_are_refused_after_fast_forward_only_pull(self) -> None:
+        self.publish_main()
+        self.rename()
+        with (
+            self.home(),
+            self.linux(),
+            self.cli(),
+            pytest.raises(RuntimeError, match="Source HEAD does not match origin/main"),
+        ):
+            sync.main()
+        assert self.head() != self.git("rev-parse", "origin/main").decode().strip()
+        assert (self.runtime / CONFIG).read_bytes() == b"old config"
+        assert not (self.state / "pending.json").exists()
+        assert not (self.state / "backups").exists()
 
     def test_lock_prevents_overlapping_sync_before_source_or_runtime_mutation(
         self,
@@ -491,8 +607,14 @@ class RecoveryTests(Fixture):
             if command[0] == "git" and "pull" in command:
                 assert command[-4:] == ["pull", "--ff-only", "origin", "main"]
                 baseline = json.loads(state_file.read_text())
-                assert baseline == {"revision": self.previous, "hashes": {}}
+                assert baseline == {
+                    "revision": None,
+                    "installed_revision": self.previous,
+                    "hashes": {},
+                    "host": HOST,
+                }
                 self.rename()
+                self.git("update-ref", "refs/remotes/origin/main", self.head())
                 return subprocess.CompletedProcess(command, 0)
             return original_run(command, *args, **kwargs)
 
@@ -515,6 +637,8 @@ class RecoveryTests(Fixture):
         self.state.mkdir()
         journal.replace(self.state / "pending.json")
         original_run = subprocess.run
+        original_fsync = sync.fsync_directory
+        synced: set[Path] = set()
 
         def managed_run(command: list[str], *args: Any, **kwargs: Any) -> Any:
             if command[0] == "git" and "pull" in command:
@@ -523,13 +647,27 @@ class RecoveryTests(Fixture):
                 )
             return original_run(command, *args, **kwargs)
 
+        def record_fsync(path: Path) -> None:
+            original_fsync(path)
+            if path.is_relative_to(self.runtime):
+                assert (self.state / "pending.json").exists()
+                assert not (self.state / "deployment.json").exists()
+                synced.add(path)
+
         with (
             self.home(),
             self.linux(),
             self.cli(),
             patch.object(sync.subprocess, "run", side_effect=managed_run),
+            patch.object(sync, "fsync_directory", side_effect=record_fsync),
         ):
             sync.main()
+        assert synced == {
+            self.runtime,
+            self.runtime / "agent",
+            self.runtime / "agent/skills",
+            self.runtime / "agent/skills/omp-dyna-workflows",
+        }
         assert not (self.state / "pending.json").exists()
         completed = sync.load_state(self.source, self.state / "deployment.json")
         assert completed["revision"] == self.head()

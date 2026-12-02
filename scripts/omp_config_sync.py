@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
@@ -42,20 +43,27 @@ def head(source: Path) -> str:
 def tracked(source: Path, revision: str, host: str) -> Tracked:
     base: Tracked = {}
     overrides: Tracked = {}
-    prefix = f"hosts/{host}/"
+    overlay = f"hosts/{host}"
+    prefix = f"{overlay}/"
     for record in git(source, "ls-tree", "-rz", revision).split(b"\0"):
         if not record:
             continue
         metadata, name = record.split(b"\t", 1)
         mode, kind, oid = metadata.split()
         path = os.fsdecode(name)
+        if (
+            path.startswith("hosts/")
+            and path != overlay
+            and not path.startswith(prefix)
+        ):
+            continue
         if kind != b"blob" or mode not in {b"100644", b"100755"}:
             raise RuntimeError(f"Unsupported tracked file: {path}")
         if not safe_path(path):
             raise RuntimeError(f"Unsafe tracked path: {path}")
         if path.startswith(prefix):
             target, path = overrides, path.removeprefix(prefix)
-        elif path == "hosts" or path.startswith("hosts/"):
+        elif path in {"hosts", overlay}:
             continue
         else:
             target = base
@@ -142,9 +150,12 @@ def read_state(state_file: Path) -> State:
 
 def load_state(source: Path, state_file: Path) -> State:
     if not state_file.exists():
-        return {"revision": head(source)}
+        return {"revision": None, "installed_revision": head(source)}
     state = read_state(state_file)
-    validate_revision(source, state["revision"])
+    if "installed_revision" in state:
+        validate_revision(source, state["installed_revision"])
+    if state["revision"] is not None or "installed_revision" not in state:
+        validate_revision(source, state["revision"])
     return state
 
 
@@ -156,19 +167,34 @@ def save_json(path: Path, value: object) -> None:
         os.fsync(stream.fileno())
     temporary.chmod(0o600)
     temporary.replace(path)
-    directory = os.open(path.parent, os.O_RDONLY)
+    fsync_directory(path.parent)
+
+
+def fsync_directory(path: Path) -> None:
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(directory)
     finally:
         os.close(directory)
 
 
-def save_state(state_file: Path, revision: str, hashes: Hashes) -> None:
-    save_json(state_file, {"revision": revision, "hashes": hashes})
+def save_state(
+    state_file: Path,
+    revision: str | None,
+    hashes: Hashes,
+    host: str,
+    *,
+    installed_revision: str | None = None,
+) -> None:
+    state = {"revision": revision, "hashes": hashes, "host": host}
+    if installed_revision is not None:
+        state["installed_revision"] = installed_revision
+    save_json(state_file, state)
 
 
 def load_pending(source: Path, pending_file: Path, host: str) -> State:
-    pending = load_state(source, pending_file)
+    pending = read_state(pending_file)
+    validate_revision(source, pending["revision"])
     validate_revision(source, pending.get("previous_revision"))
     if head(source) != pending["revision"]:
         raise RuntimeError(
@@ -188,6 +214,7 @@ class Deployment:
     backups: Path
     host: str
     journal: Path | None = None
+    target_revision: str | None = None
 
 
 def runtime_hashes(deployment: Deployment, revision: str) -> Hashes:
@@ -210,7 +237,7 @@ class Release:
     def __post_init__(self) -> None:
         object.__setattr__(self, "retired", self.previous.keys() - self.current.keys())
 
-    def changed(self) -> list[str]:
+    def verify_runtime(self) -> list[str]:
         return [
             name
             for name in self.current.keys() | self.retired
@@ -219,6 +246,12 @@ class Release:
 
     def needs_write(self, name: str) -> bool:
         path = destination(self.runtime, name)
+        if name in self.current:
+            for parent in path.parents:
+                if parent == self.runtime.parent:
+                    break
+                if parent.exists() and not parent.is_dir():
+                    raise RuntimeError(f"Runtime ancestor is not a directory: {parent}")
         if path.exists() and not path.is_file():
             raise RuntimeError(f"Runtime destination is not a file: {name}")
         if name in self.retired:
@@ -279,10 +312,27 @@ def retire(runtime: Path, path: Path) -> None:
 def install(path: Path, data: bytes, mode: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
-        temporary.write(data)
         temporary_path = Path(temporary.name)
-    temporary_path.chmod(mode)
-    temporary_path.replace(path)
+        try:
+            temporary.write(data)
+            temporary.flush()
+            os.fchmod(temporary.fileno(), mode)
+            os.fsync(temporary.fileno())
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+
+def fsync_runtime_directories(runtime: Path, names: Iterable[str]) -> None:
+    directories = set()
+    for name in names:
+        for parent in (runtime / name).parents:
+            directories.add(parent)
+            if parent == runtime.parent:
+                break
+    for directory in sorted(directories, key=lambda path: -len(path.parts)):
+        if directory.is_dir():
+            fsync_directory(directory)
 
 
 def deploy(
@@ -290,20 +340,23 @@ def deploy(
     previous_revision: str,
     expected_hashes: Hashes | None = None,
     recovering: bool = False,
+    *,
+    previous_host: str | None = None,
 ) -> str:
     """Refuse runtime divergence, back up changed files and deploy source changes."""
     source, runtime = deployment.source, deployment.runtime
     validate_revision(source, previous_revision)
-    target_revision = head(source)
+    target_revision = deployment.target_revision or head(source)
+    previous_host = previous_host or deployment.host
     expected_hashes = expected_hashes or {}
     release = Release(
         runtime,
         tracked(source, target_revision, deployment.host),
-        tracked(source, previous_revision, deployment.host),
+        tracked(source, previous_revision, previous_host),
         expected_hashes,
         recovering,
     )
-    changed = release.changed()
+    changed = release.verify_runtime()
     if head(source) != target_revision:
         raise RuntimeError(
             "Source HEAD changed during deployment; restore the pinned revision before retrying"
@@ -317,6 +370,7 @@ def deploy(
                 "previous_revision": previous_revision,
                 "hashes": expected_hashes,
                 "host": deployment.host,
+                "previous_host": previous_host,
             },
         )
     back_up(runtime, deployment.backups, changed)
@@ -326,6 +380,11 @@ def deploy(
             retire(runtime, path)
         else:
             install(path, *release.current[name])
+    # Recovery can find earlier mutations already applied even if their directory
+    # entries were never flushed.
+    fsync_runtime_directories(
+        runtime, release.current.keys() | release.retired if recovering else changed
+    )
     return target_revision
 
 
@@ -385,23 +444,43 @@ def check_source(source: Path) -> None:
         raise RuntimeError("Source checkout must be clean")
 
 
-def baseline(source: Path, state: Path, host: str) -> tuple[str, Hashes, bool]:
+def baseline(source: Path, state: Path, host: str) -> tuple[State, str, bool]:
     state_file = state / "deployment.json"
+    previous = load_state(source, state_file)
     # A pending journal pins recovery before any network operation can move HEAD.
     pending_file = state / "pending.json"
     if pending_file.exists():
         pending = load_pending(source, pending_file, host)
-        return pending["previous_revision"], pending.get("hashes", {}), True
-    previous = load_state(source, state_file)
+        previous.update(
+            installed_revision=pending["previous_revision"],
+            hashes=pending.get("hashes", {}),
+            host=pending.get("previous_host") or host,
+        )
+        return previous, pending["revision"], True
     if not state_file.exists():
-        save_state(state_file, previous["revision"], {})
+        save_state(
+            state_file,
+            None,
+            {},
+            host,
+            installed_revision=previous["installed_revision"],
+        )
     subprocess.run(
         ["git", "-C", str(source), "pull", "--ff-only", "origin", DEFAULT_BRANCH],
         check=True,
         capture_output=True,
         timeout=120,
     )
-    return previous["revision"], previous.get("hashes", {}), False
+    target = (
+        git(source, "rev-parse", f"refs/remotes/origin/{DEFAULT_BRANCH}")
+        .decode()
+        .strip()
+    )
+    if head(source) != target:
+        raise RuntimeError(
+            f"Source HEAD does not match origin/{DEFAULT_BRANCH}; push or remove local-only commits before syncing"
+        )
+    return previous, target, False
 
 
 def configure(runtime: Path, bun: Path, overlay: Path) -> None:
@@ -441,20 +520,42 @@ def synchronize(source: Path, runtime: Path, state: Path, host: str) -> None:
         check_source(source)
         state_file = state / "deployment.json"
         pending_file = state / "pending.json"
-        previous_revision, expected, recovering = baseline(source, state, host)
-        deployment = Deployment(source, runtime, state / "backups", host, pending_file)
-        revision = deploy(deployment, previous_revision, expected, recovering)
-        save_state(state_file, revision, runtime_hashes(deployment, revision))
+        previous, target, recovering = baseline(source, state, host)
+        dep = Deployment(source, runtime, state / "backups", host, pending_file, target)
+        previous_host = previous.get("host") or dep.host
+        previous_revision = previous["revision"]
+        revision = deploy(
+            dep,
+            previous.get("installed_revision") or previous_revision,
+            previous.get("hashes", {}),
+            recovering,
+            previous_host=previous_host,
+        )
+        # The runtime is installed, but rollout must wait for both commands to finish.
+        save_state(
+            state_file,
+            previous_revision,
+            runtime_hashes(dep, revision),
+            dep.host,
+            installed_revision=revision,
+        )
         pending_file.unlink()
+        fsync_directory(state)
         try:
             configure(runtime, bun, overlay)
         except BaseException:
             # A failed overlay may still have changed tracked bytes. Record only hashes,
             # so retries accept changes made by this managed command, never secret values.
             with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
-                save_state(state_file, revision, runtime_hashes(deployment, revision))
+                save_state(
+                    state_file,
+                    previous_revision,
+                    runtime_hashes(dep, revision),
+                    dep.host,
+                    installed_revision=revision,
+                )
             raise
-        save_state(state_file, revision, runtime_hashes(deployment, revision))
+        save_state(state_file, revision, runtime_hashes(dep, revision), dep.host)
         print("NUC configuration synchronized; restart OMP sessions to load changes.")
 
 
