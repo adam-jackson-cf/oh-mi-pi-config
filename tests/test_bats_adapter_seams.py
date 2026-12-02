@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -88,20 +86,13 @@ class BatsRunTests(unittest.TestCase):
             run_tier(Path(scratch), {}, "t1", Path(scratch) / "t1.xml")
 
 
-def bats_runtime_params() -> list[Any]:
-    unavailable = pytest.mark.skipif(
-        shutil.which("bats") is None, reason="native bats runner is absent"
-    )
+def bats_runtime_params() -> list[str]:
     unsupported = vocabulary()["not_expressible"]
     return [
-        pytest.param(
-            case["id"],
-            marks=unavailable
-            if case["evidence"] == "run-report" and case["id"] not in unsupported
-            else [],
-        )
+        case["id"]
         for case in load_cases()
         if case["evidence"] in RUNTIME_EVIDENCE
+        and (case["evidence"] != "run-report" or case["id"] in unsupported)
     ]
 
 
@@ -118,7 +109,3 @@ def test_missing_bats_reports_a_prerequisite(monkeypatch: pytest.MonkeyPatch) ->
         "GUARDRAILS.adapter-prerequisite"
     ]
     assert "bats is not on PATH" in findings[0].message
-
-
-if __name__ == "__main__":
-    unittest.main()

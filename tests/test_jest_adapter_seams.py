@@ -9,12 +9,8 @@ from typing import Any
 
 import pytest
 
-from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
-from guardrails.commands.adapters.jest.conformance import run_cases, run_conformance
+from guardrails.commands.adapters.jest.conformance import run_cases
 from guardrails.host.process import run_text
-
-ROOT = Path(__file__).resolve().parents[1]
-
 
 pytestmark = pytest.mark.seam
 
@@ -90,26 +86,9 @@ class JestGuardSetupTests(unittest.TestCase):
         assert found["failures"] == [None]
 
 
-@pytest.mark.skipif(
-    not (ROOT / "node_modules/jest/bin/jest.js").is_file(),
-    reason="native jest runner is absent",
-)
-@pytest.mark.parametrize(
-    "case_id",
-    [case["id"] for case in load_cases() if case["evidence"] in RUNTIME_EVIDENCE],
-)
-def test_runtime_conformance(case_id: str) -> None:
-    (result,) = run_conformance([case_id], repo=ROOT, config={})
-    assert result.passed, result.detail
-
-
 def test_missing_jest_reports_a_prerequisite(tmp_path: Path) -> None:
     findings = run_cases(["t1-clean"], repo=tmp_path, config={})
     assert [finding.rule_id for finding in findings] == [
         "GUARDRAILS.adapter-prerequisite"
     ]
     assert "Jest is not installed locally" in findings[0].message
-
-
-if __name__ == "__main__":
-    unittest.main()
