@@ -143,6 +143,32 @@ class DuplicationCandidateTests(unittest.TestCase):
         })
         assert self.run_range(head)["targets"] == ["lib/text.py::word_total"]
 
+    def test_excluded_paths_are_skipped_as_targets_and_index_neighbours(self) -> None:
+        head = self.work.commit({
+            "vendor/copy.py": RENAMED_COPY,
+            "lib/other.py": RENAMED_COPY.replace("to_url_name", "slug_copy"),
+        })
+        args = argparse.Namespace(event="range", base=self.base, head=head)
+        with mock.patch.object(
+            library, "pairs", return_value={"pairs": [], "uncovered": []}
+        ):
+            found = duplication.candidates(self.work.repo, args, excluded=["vendor/**"])
+        assert found["targets"] == ["lib/other.py::slug_copy"]
+        assert all(not p["existing"].startswith("vendor/") for p in found["pairs"])
+        proposed = self.work.root / "proposed_vendor.py"
+        proposed.write_text(RENAMED_COPY)
+        edit_args = argparse.Namespace(
+            event="edit", path="vendor/copy.py", content_file=str(proposed)
+        )
+        with mock.patch.object(
+            library, "pairs", return_value={"pairs": [], "uncovered": []}
+        ):
+            edit_found = duplication.candidates(
+                self.work.repo, edit_args, excluded=["vendor/**"]
+            )
+        assert edit_found["targets"] == []
+        assert edit_found["pairs"] == []
+
 
 class HomeFolderCandidateTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -205,6 +231,20 @@ class HomeFolderCandidateTests(unittest.TestCase):
         assert (
             home._description(self.work.repo, head, "shipping")
             == "Route and weigh parcels."
+        )
+
+    def test_excluded_paths_are_not_proposed_or_indexed(self) -> None:
+        stray = 'def invoice_tax(invoice):\n    """Invoice tax for an invoice total."""\n    return invoice_total(invoice) * 0.2\n'
+        head = self.work.commit({"shipping/tax.py": stray})
+        assert (
+            home.candidates(
+                self.work.repo,
+                self.base,
+                head,
+                ("python",),
+                excluded=["shipping/tax.py"],
+            )
+            == []
         )
 
 
