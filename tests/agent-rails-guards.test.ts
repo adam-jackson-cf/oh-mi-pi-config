@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { commitHookReason, hookBypassReason, prMerge, prMergeReason } from "../agent/extensions/agent-rails/lib/guards.ts";
+import { prChecks } from "../agent/extensions/agent-rails/lib/pr-checks.ts";
 import { CI_RUNNER, gitActions, loadMapping, shellCommands, subagentPathReason } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
+import type { AgentRailsConfig, Ci } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 import { evalReason } from "../agent/extensions/agent-rails/lib/trust.ts";
 
 const cwd = resolve(import.meta.dir, "..");
 const mapping = loadMapping(resolve(cwd, "agent/extensions/agent-rails/rails.yml"));
 const ciHead = "a".repeat(40);
+const ciRunner = resolve(cwd, "scripts/ci_runner.py");
 
 const wrappedPublishing = [
 	"sudo git push", "sudo -u root git push", "env git push", "env -i git push", "env FOO=x git push",
@@ -247,4 +250,67 @@ test("shell commands and wrappers track the effective checkout", async () => {
 			assert.equal(action.cwd, undefined, prefix);
 		}
 	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+const greenCi = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }];
+const minimal: AgentRailsConfig = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8"));
+
+async function ciRefusal(statusCheckRollup: readonly object[], ci: Ci) {
+	const root = mkdtempSync(join(tmpdir(), "agent-rails-pr-ci-"));
+	try {
+		mkdirSync(join(root, ".git"));
+		const pr = {
+			number: 3, title: "Fix the checkout", body: "", state: "OPEN", files: [],
+			baseRefName: "main", headRefName: "agent/test", headRefOid: ciHead, baseRefOid: "b".repeat(40),
+			url: "https://github.com/base-owner/base-repo/pull/3", statusCheckRollup,
+		};
+		const checks = prChecks({
+			async exec(command, args) {
+				assert.deepEqual([command, ...args.slice(0, 2)], command === "gh" ? ["gh", "pr", "view"] : ["git", "remote", "get-url"]);
+				const stdout = command === "gh" ? JSON.stringify(pr) : "git@github.com:base-owner/base-repo.git";
+				return { code: 0, killed: false, stdout, stderr: "" };
+			},
+		}, { configOf: async () => ({ ...minimal, ci }), storePath: join(root, "unused.db"), reviewTransport: undefined });
+		const state = await checks.read(root, "3");
+		assert.ok("ciReason" in state, JSON.stringify(state));
+		return state.ciReason;
+	} finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+test.each([
+	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }] },
+	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "external", state: "PENDING" }] },
+	{ name: "no checks", rollup: [] },
+	{ name: "green", rollup: greenCi },
+])("CI disabled ignores $name", async ({ rollup }) => {
+	assert.equal(await ciRefusal(rollup, { enabled: false }), undefined);
+});
+
+const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). After babysitting is clean, submit once if no run exists: python3 ${ciRunner} submit ci-gate base-owner/base-repo ${ciHead}. Wait with python3 ${ciRunner} wait ci-gate base-owner/base-repo ${ciHead} --context gate. see skill://git-tool/references/merge-and-recover.md for failures.`;
+test.each([
+	{ name: "missing among other green checks", rollup: [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], state: "missing" },
+	{ name: "missing with no checks", rollup: [], state: "missing" },
+	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "gate", state: "PENDING" }], state: "PENDING" },
+	{ name: "failed context beside a passing check of the same name", rollup: [
+		{ __typename: "StatusContext", context: "gate", state: "FAILURE" },
+		{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" },
+	], state: "FAILURE" },
+	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "FAILURE" }], state: "FAILURE" },
+	{ name: "pending CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "QUEUED", conclusion: null }], state: "QUEUED" },
+	{ name: "success as StatusContext", rollup: [
+		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
+		{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" },
+	] },
+	{ name: "success as CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" }] },
+	{ name: "success while other checks are red or pending", rollup: [
+		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
+		{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
+		{ __typename: "StatusContext", context: "docs-preview", state: "PENDING" },
+	] },
+])("required context: $name", async scenario => {
+	const result = await ciRefusal(scenario.rollup, { enabled: true, requiredContext: "gate", runner: "ci-gate" });
+	if ("state" in scenario) {
+		assert.equal(result?.code, "merge-ci");
+		assert.equal(result?.reason, requiredRefusal(scenario.state));
+	} else assert.equal(result, undefined);
 });

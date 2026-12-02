@@ -55,6 +55,11 @@ agent/*
 !agent/RULES.md
 !agent/config.yml
 !agent/lsp.json
+!agent/rules/
+agent/rules/*
+!agent/rules/omp-extensions.md
+!agent/rules/agent-rails-design.md
+!agent/rules/nuc-deployment.md
 !agent/skills/
 agent/skills/*
 !agent/skills/omp-config-optimise/
@@ -224,11 +229,6 @@ tests/fixtures/*
 !.omp/
 .omp/*
 !.omp/lsp.json
-!.omp/rules/
-.omp/rules/*
-!.omp/rules/omp-extensions.md
-!.omp/rules/agent-rails-design.md
-!.omp/rules/nuc-deployment.md
 
 !.devcontainer/
 .devcontainer/*

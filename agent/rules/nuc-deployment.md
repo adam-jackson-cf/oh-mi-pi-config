@@ -1,7 +1,7 @@
 ---
-agents: [main, task]
 repeatMode: once
-condition: ['(?i)(?:nuc-config|device_rollout|omp-config-pull|codex-omarchy-nuc|~/\.omp)']
+condition:
+  - '(?i)(?:nuc-config|device_rollout|omp-config-pull|codex-omarchy-nuc|\bomarchy\b|/\.omp(?:$|[\s/),;]|\\?["''`]))'
 scope: [text, tool:bash]
 ---
 
