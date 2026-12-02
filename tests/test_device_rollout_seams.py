@@ -54,6 +54,7 @@ class RunnerConfigTests(unittest.TestCase):
             document = json.loads(written)
             assert document["schemaVersion"] == 1
             assert sorted(document["runners"]) == ["ci-gate", "github-actions"]
+            assert document["runners"]["ci-gate"]["timeout"] == 2400
             target.write_text("{}")
             deployment.runners("dev", 0)
             assert deployment.rows[-1][5] == "stale"

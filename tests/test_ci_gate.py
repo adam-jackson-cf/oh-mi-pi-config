@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,15 @@ def mentions(call: list[str], text: str) -> bool:
     return any(text in arg for arg in call)
 
 
+def success_description(result: dict[str, Any]) -> str:
+    times = result["timings"]
+    return (
+        f"success: passed (run {result['durationSeconds']:.0f}s "
+        f"[boot {times['bootstrapSeconds']:.0f}s, audit {times['auditSeconds']:.0f}s, "
+        f"gate {times['gateSeconds']:.0f}s], queued {result['queuedSeconds']:.0f}s)"
+    )
+
+
 FAKE = r"""#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys, time
 name = pathlib.Path(sys.argv[0]).name
@@ -59,6 +69,12 @@ if name == 'git':
 if name == 'systemd-run':
     (root / 'launched').write_text('yes')
     sys.exit(0)
+if name == 'cp':
+    assert args[:3] == ['--reflink=auto', '-a', '--']
+    if os.environ.get('FAIL_COPY') and os.environ['FAIL_COPY'] in args[-1]:
+        pathlib.Path(args[-1]).mkdir()
+        sys.exit(1)
+    sys.exit(subprocess.call(['/bin/cp', '-a', *args[3:]]))
 if name == 'infisical':
     if os.environ.get('FAKE_INFISICAL_TOKEN'):
         os.environ['NUC_GATE_GITHUB_TOKEN_ADAM_JACKSON_CF'] = os.environ['FAKE_INFISICAL_TOKEN']
@@ -164,7 +180,7 @@ class GateFixture(unittest.TestCase):
         binary.mkdir()
         real_git = shutil.which("git")
         assert real_git is not None, "the tests drive a real git"
-        for name in ("git", "podman", "systemd-run", "infisical"):
+        for name in ("git", "podman", "systemd-run", "infisical", "cp"):
             file = binary / name
             file.write_text(FAKE)
             file.chmod(0o755)
@@ -172,6 +188,7 @@ class GateFixture(unittest.TestCase):
             **os.environ,
             "XDG_STATE_HOME": str(self.root / "state"),
             "XDG_DATA_HOME": str(self.root / "data"),
+            "XDG_CACHE_HOME": str(self.root / "cache"),
             "FAKE_ROOT": str(self.root),
             "FAKE_REPO": str(self.source),
             "REAL_GIT": real_git,
@@ -180,7 +197,10 @@ class GateFixture(unittest.TestCase):
             "CI_GATE_INFISICAL_ENV": "test-env",
             TOKEN_ENV: "test-super-secret-token",
         }
-        for name in ("git", "podman", "systemd-run", "infisical"):
+        self.env.pop("CI_GATE_SLOTS", None)
+        self.env.pop("CI_GATE_TIMEOUT", None)
+        self.env.pop("CI_GATE_QUEUE_TIMEOUT", None)
+        for name in ("git", "podman", "systemd-run", "infisical", "cp"):
             self.env["CI_GATE_" + name.upper().replace("-", "_")] = str(binary / name)
         self.children: list[subprocess.Popen[bytes]] = []
         self.run_logs: dict[int, Path] = {}
@@ -277,6 +297,23 @@ class GateFixture(unittest.TestCase):
 
 
 class CiGateTests(GateFixture):
+    def _assert_package_caches(self, online: list[str], offline: list[str]) -> None:
+        caches = {
+            "uv": "UV_CACHE_DIR",
+            "bun": "BUN_INSTALL_CACHE_DIR",
+            "go-mod": "GOMODCACHE",
+            "go-build": "GOCACHE",
+        }
+        assert [online[i + 1] for i, arg in enumerate(online) if arg == "-e"] == [
+            f"{variable}=/ci-gate-cache/{name}" for name, variable in caches.items()
+        ]
+        for name in caches:
+            cache = self.root / "cache/ci-gate" / name
+            assert stat.S_IMODE(cache.stat().st_mode) == 0o700
+            assert f"{cache}:/ci-gate-cache/{name}:rw" in online
+        assert not mentions(offline, "/ci-gate-cache")
+        assert "-e" not in offline
+
     def test_rejects_unlisted_repositories_and_malformed_shas_before_execution(
         self,
     ) -> None:
@@ -318,10 +355,13 @@ class CiGateTests(GateFixture):
         assert [r["body"]["description"] for r in self.requests] == [
             "Queued on NUC (0s)",
             "Running on NUC (slot 0)",
-            f"success: passed (run {result['durationSeconds']:.0f}s, "
-            f"queued {result['queuedSeconds']:.0f}s)",
+            success_description(result),
         ]
         assert result["queuedSeconds"] >= 0
+        assert all(
+            value > 0 and value == round(value, 3)
+            for value in result["timings"].values()
+        )
         for request in self.requests:
             assert request["body"]["context"] == CONTEXT
             assert len(request["body"]["description"]) <= 140
@@ -353,7 +393,12 @@ class CiGateTests(GateFixture):
         assert gate[-1] == "exec bash 'gate script.sh' 'a'\"'\"'b'"
         assert "commit only.sh" not in json.dumps([args, gate])
         assert not any(arg.startswith("--userns") for arg in args + gate)
-        assert "-e" not in args
+        self._assert_package_caches(args, gate)
+        assert "RuntimeMaxSec=2520" in self.calls("systemd-run")[0]
+        assert (
+            f"--setenv=XDG_CACHE_HOME={self.root / 'cache'}"
+            in self.calls("systemd-run")[0]
+        )
         assert "--env-host" not in args
         assert (
             self.env[TOKEN_ENV]
@@ -481,6 +526,8 @@ class CiGateTests(GateFixture):
         result = json.loads(self.cli("wait", REPO, self.sha, expected=1).stdout)
         assert (result["state"], result["exitCode"]) == ("failure", 3)
         assert result["error"] == "dependency audit failed"
+        assert result["timings"]["auditSeconds"] > 0
+        assert result["timings"]["gateSeconds"] == 0
         assert self.requests[-1]["body"]["state"] == "failure"
         runs = [argv for argv in self.calls("podman") if argv[0] == "run"]
         assert len(runs) == 1
@@ -630,6 +677,12 @@ class CiGateTests(GateFixture):
                 "nuc-ci",
                 "context in .devcontainer/devcontainer.json must be a non-empty string",
             ),
+            "bad-budget": ({**GATE, "budgetSeconds": True}, CONTEXT, "budgetSeconds"),
+            "bad-cache-dir": (
+                {**GATE, "envCacheDirs": [".venv", ".venv/nested"]},
+                CONTEXT,
+                "envCacheDirs",
+            ),
             "not-an-object": (["true"], "nuc-ci", "declares no customizations.ci-gate"),
         }
         for failure, (gate, context, named) in cases.items():
@@ -721,9 +774,8 @@ class CiGateTests(GateFixture):
                     "resubmit must POST the cached final status again"
                 )
                 assert self.requests[-1]["body"]["state"] == "success"
-                assert (
-                    self.requests[-1]["body"]["description"]
-                    == f"success: passed (run {saved['durationSeconds']:.0f}s, queued {saved['queuedSeconds']:.0f}s)"
+                assert self.requests[-1]["body"]["description"] == success_description(
+                    saved
                 )
                 assert "publicationError" not in retried
                 assert retried == {
@@ -752,7 +804,7 @@ class CiGateTests(GateFixture):
                             "publish",
                             str(self.job(sha)),
                             "success",
-                            f"success: passed (run {saved['durationSeconds']:.0f}s, queued {saved['queuedSeconds']:.0f}s)",
+                            success_description(saved),
                         ]
                         for call in self.calls("infisical")
                     )
@@ -833,8 +885,7 @@ class CiGateTests(GateFixture):
 class SlotTests(GateFixture):
     """Slots, CPU shares, the queue and gate limits, and `hold`."""
 
-    def test_global_slot_serializes_runs(self) -> None:
-        self.env["CI_GATE_SLOTS"] = "1"
+    def test_default_slot_serializes_runs(self) -> None:
         self.submit()
         (self.source / "second").write_text("second")
         second = self.commit()
@@ -858,7 +909,8 @@ class SlotTests(GateFixture):
         assert self.run_output(other) == ""
         assert (first.returncode, other.returncode) == (0, 0)
 
-    def test_two_default_slots_run_side_by_side_and_a_third_job_queues(self) -> None:
+    def test_two_configured_slots_run_side_by_side_and_a_third_job_queues(self) -> None:
+        self.env["CI_GATE_SLOTS"] = "2"
         shas = [self.sha]
         for name in ("second", "third"):
             (self.source / name).write_text(name)
@@ -944,6 +996,97 @@ class AuditGateTests(GateFixture):
         assert "audit script.sh" not in setup[-1]
         assert "--network=none" in gate
         assert gate[-1] == "exec bash 'gate script.sh'"
+        assert result["timings"]["auditSeconds"] == 0
+
+    def test_a_passing_gate_over_budget_publishes_failure_with_its_actual_exit_code(
+        self,
+    ) -> None:
+        self.devcontainer({**GATE, "budgetSeconds": 0.001})
+        sha = self.commit()
+        self.submit(sha)
+        self.cli("run", self.job(sha), expected=1)
+        result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
+        assert (result["state"], result["exitCode"]) == ("failure", 0)
+        assert result["timings"]["gateSeconds"] > 0.001
+        assert result["error"].startswith("CI budget exceeded (")
+        assert result["error"].endswith(" > 0.001s)")
+        assert result["error"] in self.requests[-1]["body"]["description"]
+        assert self.requests[-1]["body"]["state"] == "failure"
+
+
+class EnvironmentCacheTests(GateFixture):
+    def prepare(self, *directories: str, **gate: object) -> None:
+        post = ["echo installing-environments"]
+        checks = []
+        for directory in directories:
+            post.extend([
+                f"mkdir -p {directory}",
+                f"printf payload > {directory}/installed",
+            ])
+            checks.append(f"test -s {directory}/installed")
+        self.devcontainer(
+            {**GATE, **gate, "command": ["bash", "-ec", "\n".join(checks)]},
+            postCreateCommand=" && ".join(post),
+        )
+        (self.source / "audit script.sh").write_text("echo auditing-environments\n")
+
+    def run_revision(self, **env: str) -> str:
+        sha = self.commit()
+        self.submit(sha)
+        self.cli("run", self.job(sha), env={**self.env, **env})
+        return (self.job(sha) / "log").read_text()
+
+    def snapshots(self) -> list[Path]:
+        return sorted((self.root / "cache/ci-gate/envs").glob("*/*"))
+
+    def test_lock_and_image_changes_invalidate_the_snapshot(self) -> None:
+        self.prepare(".venv", ".venv-engine", "node_modules")
+        lockfile = self.source / "engine/package-lock.json"
+        lockfile.parent.mkdir()
+        lockfile.write_text("locked")
+        assert "installing-environments" in self.run_revision()
+        [snapshot] = self.snapshots()
+        assert {item.name for item in snapshot.iterdir()} == {
+            ".venv",
+            ".venv-engine",
+            "node_modules",
+        }
+        (self.source / "unrelated").touch()
+        log = self.run_revision()
+        assert "installing-environments" not in log
+        assert "auditing-environments" in log
+        assert len(self.calls("cp")) == 6
+        lockfile.write_text("updated lock")
+        assert "installing-environments" in self.run_revision()
+        (self.source / ".devcontainer/Containerfile").write_text("FROM changed-image\n")
+        assert "installing-environments" in self.run_revision()
+        assert len(self.snapshots()) == 3
+
+    def test_explicit_cache_dirs_skip_existing_paths_and_recover_from_copy_errors(
+        self,
+    ) -> None:
+        self.prepare(
+            "deps/one", "deps/two", envCacheDirs=["deps/one", "deps/two", "existing"]
+        )
+        (self.source / "existing").mkdir()
+        (self.source / "existing/tracked").touch()
+        log = self.run_revision(FAIL_COPY="snapshot/deps/two")
+        assert "Environment cache save failed" in log
+        assert self.snapshots() == []
+        (self.source / "retry-save").touch()
+        assert "installing-environments" in self.run_revision()
+        [snapshot] = self.snapshots()
+        assert not (snapshot / "existing").exists()
+        assert (snapshot / "deps/one/installed").read_text() == "payload"
+        assert (snapshot / "deps/two/installed").read_text() == "payload"
+        (self.source / "retry-restore").touch()
+        # A partially copied snapshot stays in staging until every directory is ready.
+        log = self.run_revision(FAIL_COPY="deps/two")
+        assert "Environment cache unavailable" in log
+        assert "installing-environments" in log
+        assert self.snapshots() == [snapshot]
+        (self.source / "restored").touch()
+        assert "installing-environments" not in self.run_revision()
 
 
 class ImageCleanupTests(GateFixture):

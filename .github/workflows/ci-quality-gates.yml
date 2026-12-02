@@ -1,12 +1,15 @@
 name: CI quality gates
 
 on:
+  pull_request:
+    types: [ready_for_review, synchronize, reopened]
   workflow_dispatch:
   schedule:
     - cron: "23 4 * * 1"
 
 jobs:
   quality-gates:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     strategy:
@@ -25,6 +28,12 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: 0.13.7
+          enable-cache: true
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26.13.0
