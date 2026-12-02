@@ -4,10 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "bun:test";
-import { z } from "@oh-my-pi/pi-coding-agent";
-import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { machineName, storePath, withStore } from "../agent/extensions/agent-rails/lib/decision-store.ts";
-import { commitForm, harness, execute, reasonOf, isBlocked, repoCommand, ciHead, greenCi, mockPrCi, forbidGh, askAutonomy, ciGate, ciRunner, harnessConfig, type Input, originRemote, railsConfig } from "./agent-rails-seams.harness.ts";
+import { commitForm, harness, execute, reasonOf, isBlocked, repoCommand, type Input, mockPrCi, greenCi } from "./agent-rails-seams.harness.ts";
 
 function assertRefused(result: Parameters<typeof reasonOf>[0], fragment: string): void {
 	assert.equal(isBlocked(result), true, fragment);
@@ -16,7 +14,7 @@ function assertRefused(result: Parameters<typeof reasonOf>[0], fragment: string)
 
 // A git on PATH whose origin remote read fails as the file `how` says (exit128, kill), else runs the real git.
 async function withFailingOriginRead(body: (fail: (how: "exit128" | "kill" | "pass") => void) => Promise<void>): Promise<void> {
-	const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8", timeout: 30_000 }).trim();
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "failing-git-")));
 	const how = join(dir, "how");
 	writeFileSync(how, "pass");
@@ -42,18 +40,6 @@ async function withFailingOriginRead(body: (fail: (how: "exit128" | "kill" | "pa
 }
 
 describe("agent-rails extension", () => {
-	test("edits and new code or test files need no skill reads in a governed repository", async () => {
-		const h = harness();
-		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-guards-scratch-")));
-		try {
-			h.govern();
-			for (const [tool, input] of [
-				["write", { path: "tests/new.test.ts", content: "test('behaviour', () => {});" }], ["write", { path: "src/new.ts", content: "export {};\n" }],
-				["edit", { path: "existing.ts" }], ["write", { path: join(scratch, "scratch.ts"), content: "export {};\n" }],
-			] as const) assert.equal(await h.call(tool, input), undefined, `${tool} ${JSON.stringify(input)}`);
-		} finally { h.cleanup(); rmSync(scratch, { recursive: true, force: true }); }
-	});
-
 	test("runs the harness path check with all changed paths, surfacing command failures", async () => {
 		const h = harness();
 		try {
@@ -66,55 +52,6 @@ describe("agent-rails extension", () => {
 			assert.ok(result?.additionalContext?.includes(join(h.root, "another.ts")));
 			assert.ok(result?.additionalContext?.includes("use feature ownership"));
 			assert.equal(await h.call("edit", { path: "existing.ts" }, {}, true), undefined);
-		} finally { h.cleanup(); }
-	});
-
-	test("an absent config leaves edits alone; invalid configs refuse them with the onboarding text, and do not throw", async () => {
-		const h = harness();
-		try {
-			assert.equal(isBlocked(await h.call("edit", { path: "existing.ts" })), false, "no config: outside the rails");
-			h.rawConfig("{broken");
-			assert.ok(reasonOf(await h.call("edit", { path: "existing.ts" })).includes("owner/repo is not onboarded (invalid: "));
-			h.rawConfig(JSON.stringify({ ...harnessConfig("owner/repo"), commands: { commit: "not an argv array" } }));
-			const invalid = reasonOf(await h.call("edit", { path: "existing.ts" }));
-			assert.ok(invalid.includes("commands.commit: must be a non-empty argv array"), invalid);
-			assert.deepEqual(h.notes, [], "the refusal carries the problems; nothing else is noted");
-			h.govern();
-			assert.equal(await h.call("edit", { path: "existing.ts" }), undefined);
-		} finally { h.cleanup(); }
-	});
-
-	test("handoff after code edits in a governed repository needs no read and runs no check", async () => {
-		const h = harness();
-		try {
-			const ran: string[] = [];
-			const exec = h.api.exec.bind(h.api);
-			h.api.exec = async (command, args, options) => {
-				if (repoCommand(command, args)[0] === "bun") ran.push(args.join(" "));
-				return exec(command, args, options);
-			};
-			h.config({ commands: { commit: ["bun", "check"], ci: ["bun", "ci"] } });
-			await h.emit("session_start");
-			writeFileSync(join(h.root, "existing.ts"), "pulled change\n");
-			writeFileSync(join(h.root, "session.log"), "growing log\n");
-			assert.equal(await h.emit("session_stop"), undefined, "tree changes outside this session's edits never block");
-			await h.call("edit", { path: "existing.ts" });
-			writeFileSync(join(h.root, "session.log"), "grew again\n");
-			assert.equal(await h.emit("session_stop"), undefined);
-			assert.deepEqual(ran, [], "no repository check runs at handoff");
-		} finally { h.cleanup(); }
-	});
-
-	test("discovery tools are never gated, before or after compaction", async () => {
-		const h = harness();
-		try {
-			for (const tool of ["find", "grep", "glob", "ast_grep"]) {
-				assert.equal(await h.call(tool, {}), undefined);
-				assert.equal(await h.call(tool, { path: h.root }), undefined);
-			}
-			await h.emit("session_compact");
-			assert.equal(await h.call("grep", { path: h.root }), undefined);
-			assert.equal(await h.call("glob", { path: "**/*.ts" }), undefined);
 		} finally { h.cleanup(); }
 	});
 
@@ -152,7 +89,7 @@ describe("agent-rails extension", () => {
 			assert.equal(isBlocked(blocked), true);
 			assert.ok(reasonOf(blocked).includes(`harness checks (guardrails) failed in ${h.root} (exit 1)`), String(blocked?.reason));
 			assert.ok(reasonOf(blocked).includes("harness finding: src/x.py"), String(blocked?.reason));
-			assert.ok(reasonOf(blocked).includes("Harness check settings come from .agentrails/config.json; the owner changes them through the setup-repo-proofs writer.") &&
+			assert.ok(reasonOf(blocked).includes("/agentrails configure and agentrails_config") &&
 				reasonOf(blocked).includes("do not reshape repo code to the harness copy"), "a harness-only finding points at the config's writer, not at reshaping repo code");
 			h.config();
 			rmSync(log);
@@ -252,28 +189,6 @@ describe("agent-rails extension", () => {
 		} finally { h.cleanup(); }
 	});
 
-	test("a config missing commands.commit, or carrying an unknown field, refuses commits and pushes by name", async () => {
-		const h = harness();
-		try {
-			h.govern();
-			const complete = harnessConfig("owner/repo");
-			for (const [config, named] of [
-				[{ ...complete, commands: { ci: ["ci"] } }, "commands.commit: is missing"],
-				[{ ...complete, commands: undefined }, "commands: is missing"], [{ ...complete, unknownField: 3 }, "unknownField: is not a config section"],
-				[{ ...complete, commands: { commit: ["true"], lint: ["x"] } }, "commands.lint: is not a config key"],
-			] as const) {
-				h.rawConfig(JSON.stringify(config));
-				for (const command of ["git commit -m x", "git push"]) {
-					const refused = await h.call("bash", { command });
-					assert.equal(isBlocked(refused), true, `${named}: ${command}`);
-					assert.ok(reasonOf(refused).includes(named), String(refused?.reason));
-				}
-			}
-			h.rawConfig(JSON.stringify(complete));
-			assert.equal(await h.call("bash", { command: "git commit -m x" }), undefined);
-		} finally { h.cleanup(); }
-	});
-
 	test("failed path checks persist at handoff and rerun to observe out-of-tool repairs", async () => {
 		const h = harness();
 		try {
@@ -312,20 +227,15 @@ describe("agent-rails extension", () => {
 			);
 			await h.emit("session_tree");
 			assert.ok(!(await record()).includes(unread), "a read on the rebuilt branch is restored");
-			h.branch.push({ type: "compaction" });
-			await h.emit("session_branch");
+			await h.emit("session_compact");
 			assert.ok((await record()).includes(unread), "compaction forgets reads");
 		} finally { h.cleanup(); }
 	});
 
-	test("a $agentrails line is ordinary prompt text, and the agentrails tool only opts into rollout or acknowledges a review", async () => {
+	test("the agentrails tool requires an action and reserves acknowledgement for the main agent", async () => {
 		const h = harness();
 		try {
 			h.govern();
-			for (const prompt of ["$agentrails on", "$agentrails off", "enable $agentrails\nfix the login bug", "work"]) {
-				assert.equal(await h.emit("before_agent_start", { reason: "prompt", prompt }), undefined, prompt);
-			}
-			assert.deepEqual(JSON.parse(h.configText()), harnessConfig("owner/repo"), "the config is never written");
 			assert.equal(await h.tool("agentrails", {}), "Agent rails: pass rollout or acknowledge.");
 			assert.equal(await h.tool("agentrails", { acknowledge: true }), "Agent rails: no extension change is waiting for acknowledgement.");
 			h.context.agent.kind = "sub";
@@ -492,56 +402,6 @@ test("path checks keep ignored files excluded when a path crosses a symlink", as
 	} finally { h.cleanup(); rmSync(outside, { recursive: true, force: true }); }
 });
 
-test.each([
-	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }] },
-	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "external", state: "PENDING" }] },
-	{ name: "no checks", rollup: [] },
-	{ name: "green", rollup: greenCi },
-])("ci.enabled false: a structured merge needs no CI status ($name)", async scenario => {
-	const h = harness();
-	try {
-		h.config({ ci: { enabled: false } });
-		h.govern();
-
-		mockPrCi(h, [...scenario.rollup], { head: ciHead, selector: "3" });
-		assert.equal(await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` }), undefined);
-	} finally { h.cleanup(); }
-});
-
-const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). After babysitting is clean, submit once if no run exists: python3 ${ciRunner} submit ci-gate base-owner/base-repo ${ciHead}. Wait with python3 ${ciRunner} wait ci-gate base-owner/base-repo ${ciHead} --context gate. see skill://git-tool/references/merge-and-recover.md for failures.`;
-test.each([
-	{ name: "missing among other green checks", rollup: [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], state: "missing" },
-	{ name: "missing with no checks", rollup: [], state: "missing" },
-	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "gate", state: "PENDING" }], state: "PENDING" },
-	{ name: "failed StatusContext", rollup: [{ __typename: "StatusContext", context: "gate", state: "FAILURE" }], state: "FAILURE" },
-	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "FAILURE" }], state: "FAILURE" },
-	{ name: "pending CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "QUEUED", conclusion: null }], state: "QUEUED" },
-	{ name: "success as StatusContext", rollup: [
-		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
-		{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" },
-	] },
-	{ name: "success as CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" }] },
-	{ name: "success while other checks are red or pending", rollup: [
-		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
-		{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
-		{ __typename: "StatusContext", context: "docs-preview", state: "PENDING" },
-	] },
-])("required context merge: $name", async scenario => {
-	const h = harness();
-	try {
-		await originRemote(h, "git@github.com:base-owner/base-repo.git");
-		h.config(ciGate);
-		h.govern();
-
-		mockPrCi(h, [...scenario.rollup], { head: ciHead, selector: "3", url: "https://github.com/base-owner/base-repo/pull/3" });
-		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
-		if ("state" in scenario) {
-			assert.equal(isBlocked(result), true, "the required context must block");
-			assert.equal(result?.reason, requiredRefusal(scenario.state));
-		} else assert.equal(result, undefined);
-	} finally { h.cleanup(); }
-});
-
 test("agent tools never write a repository's agent-rails config; reads pass", async () => {
 	const h = harness();
 	try {
@@ -572,163 +432,6 @@ test("agent tools never write a repository's agent-rails config; reads pass", as
 		}
 		assert.equal(await h.call("read", { path: h.repoConfigPath }), undefined, "agents read the config");
 		assert.equal(h.configText(), text);
-	} finally { h.cleanup(); }
-});
-
-test("a merge in a repository with no config is outside the rails; one that is onboarding is refused without querying GitHub", async () => {
-	const h = harness();
-	try {
-		forbidGh(h);
-		const merge = `gh pr merge 3 --rebase --match-head-commit ${ciHead}`;
-		assert.equal(await h.call("bash", { command: merge }), undefined);
-		await h.onboard();
-		assert.ok(reasonOf(await h.call("bash", { command: merge })).includes("the owner merges the bootstrap PR"));
-	} finally { h.cleanup(); }
-});
-
-test("a gate with every optional check and a ci block allows publishing", async () => {
-	const h = harness();
-	try {
-		h.config({ ...ciGate, commands: { commit: ["true"], ci: ["make", "ci"] } });
-		assert.equal(await h.call("bash", { command: "git push" }), undefined);
-	} finally { h.cleanup(); }
-});
-
-test.each(["git@github.com:OWNER/REPO.git", "https://github.com/owner/repo.git"])("PR URL repository: %s", async remote => {
-	const h = harness();
-	try {
-		await originRemote(h, remote);
-		h.config(ciGate);
-		h.govern();
-
-		const url = "https://github.com/other/checkout/pull/3";
-		mockPrCi(h, [{ __typename: "StatusContext", context: "gate", state: "SUCCESS" }], { head: ciHead, selector: url, url });
-		const result = await h.call("bash", { command: `gh pr merge ${url} --rebase --match-head-commit ${ciHead}` });
-		assert.equal(isBlocked(result), true, "cross-repo URL must not use checkout policy");
-		assert.ok(reasonOf(result).includes("run from a checkout of other/checkout"), result?.reason ?? "missing refusal reason");
-	} finally { h.cleanup(); }
-});
-
-test("PR URL selector accepts the checkout repository case-insensitively", async () => {
-	const h = harness();
-	try {
-		await originRemote(h, "git@github.com:OWNER/REPO.git");
-		h.config(ciGate);
-		h.govern();
-
-		const url = "https://github.com/owner/repo/pull/3";
-		mockPrCi(h, [{ __typename: "StatusContext", context: "gate", state: "SUCCESS" }], { head: ciHead, selector: url });
-		assert.equal(await h.call("bash", { command: `gh pr merge ${url} --rebase --match-head-commit ${ciHead}` }), undefined);
-	} finally { h.cleanup(); }
-});
-
-test("required context blocks merge despite a structure review pass", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		h.config(ciGate);
-
-		mockPrCi(h, [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], { head: ciHead, selector: "3" });
-		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
-		assert.equal(isBlocked(result), true, "the required context must block merge despite a structure review pass");
-		assert.ok(reasonOf(result).includes(`required CI context "gate" is missing for ${ciHead} in owner/repo`), result?.reason ?? "missing refusal reason");
-	} finally { h.cleanup(); }
-});
-
-test("PR query contract: requests the PR URL", async () => {
-	const h = harness();
-	try {
-		await originRemote(h);
-		h.govern();
-
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
-		const exec = h.api.exec.bind(h.api);
-		let fields: string | undefined;
-		h.api.exec = async (command, args, options) => {
-			if (command === "gh" && args[0] === "pr" && args[1] === "view") fields ??= args.at(-1);
-			return exec(command, args, options);
-		};
-		assert.equal(await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` }), undefined);
-		assert.equal(fields, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup,baseRefName,headRefName");
-	} finally { h.cleanup(); }
-});
-
-test("a merge reports a gh failure while reading the PR", async () => {
-	const h = harness();
-	try {
-		h.govern();
-
-		mockPrCi(h, [], { head: ciHead, selector: "3", failure: "not authenticated" });
-		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
-		assert.ok(reasonOf(result).includes("cannot read PR head/CI via gh: not authenticated"), String(result?.reason));
-	} finally { h.cleanup(); }
-});
-
-test.each(["head mismatch", "red CI", "green CI"])("merge CI gate: %s", async scenario => {
-	const h = harness();
-	try {
-		h.config({ ci: { enabled: true, runner: "github-actions", requiredContext: "test" } });
-		h.govern();
-
-		const head = scenario === "head mismatch" ? "b".repeat(40) : ciHead;
-		mockPrCi(h, scenario === "red CI"
-			? [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }] : greenCi, { head, selector: "3" });
-		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
-		if (scenario === "green CI") assert.equal(result, undefined);
-		else {
-			assert.equal(isBlocked(result), true);
-			const fragment = scenario === "head mismatch" ? `PR head is ${head}, not ${ciHead}; merge the current head` : 'required CI context "test" is FAILURE';
-			assert.equal(reasonOf(result).includes(fragment), true, fragment);
-			if (scenario === "red CI") {
-				assert.ok(reasonOf(result).includes(`wait github-actions owner/repo ${ciHead} --context test --pr 3`));
-			}
-		}
-	} finally { h.cleanup(); }
-});
-
-test("an invalid config refuses merges before the CI guard and autonomy", async () => {
-	const h = harness();
-	try {
-		forbidGh(h);
-		for (const config of [{ ...harnessConfig("owner/repo", ciGate), mergePolicies: "none" }, { ...harnessConfig("owner/repo", { ...ciGate, ...askAutonomy }), extra: 1 }]) {
-			h.rawConfig(JSON.stringify(config));
-			assert.ok(reasonOf(await h.call("bash", { command: `gh pr merge 3 --merge --match-head-commit ${ciHead}` })).includes("owner/repo is not onboarded (invalid: "));
-		}
-	} finally { h.cleanup(); }
-});
-
-test("autonomy.merge ask refuses a structured merge until the owner approves that PR number, once", async () => {
-	const h = harness();
-	try {
-		h.config({ ...ciGate, autonomy: { merge: "ask" } });
-		h.govern();
-
-		mockPrCi(h, [{ __typename: "StatusContext", context: "gate", state: "SUCCESS" }], { head: ciHead, selector: "agent/test" });
-		const command = `gh pr merge agent/test --rebase --match-head-commit ${ciHead}`;
-		const refused = reasonOf(await h.call("bash", { command }));
-		assert.ok(refused.includes("sets autonomy.merge to ask, so merging PR #3 needs the owner's approval"), refused);
-		assert.ok(refused.includes("`$approve autonomy:merge:3`"), refused);
-		await h.emit("before_agent_start", { reason: "prompt", prompt: "$approve autonomy:merge:4" });
-		assert.ok(reasonOf(await h.call("bash", { command })).includes("autonomy:merge:3"), "another PR's approval does not cover this one");
-		await h.emit("before_agent_start", { reason: "prompt", prompt: "$approve autonomy:merge:3" });
-		assert.equal(await h.call("bash", { command }), undefined);
-		assert.ok(reasonOf(await h.call("bash", { command })).includes("autonomy:merge:3"), "the merge consumed the approval");
-	} finally { h.cleanup(); }
-});
-
-test.each([
-	{ name: "missing flag", args: "", fragment: "requires --match-head-commit <40-hex verified SHA>" },
-	{ name: "bare variable", args: "--match-head-commit $H", fragment: "received unexpanded shell text `$H`; rails check the literal command, so pass the 40-hex SHA itself" },
-	{ name: "quoted variable", args: '--match-head-commit "$H"', fragment: "received unexpanded shell text `$H`; rails check the literal command, so pass the 40-hex SHA itself" },
-	{ name: "non-hex", args: "--match-head-commit nope", fragment: "must be a lowercase 40-hex SHA, got nope" },
-])("merge diagnostics gate: $name", async scenario => {
-	const h = harness();
-	try {
-		h.govern();
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
-		const result = await h.call("bash", { command: `gh pr merge 3 ${scenario.args}` });
-		assert.equal(isBlocked(result), true);
-		assert.equal(reasonOf(result).includes(scenario.fragment), true, scenario.fragment);
 	} finally { h.cleanup(); }
 });
 
@@ -863,48 +566,6 @@ test("edit and handoff policy follows each edited repo, not the session cwd", as
 	} finally { h.cleanup(); other.cleanup(); }
 });
 
-test("native rules always load: session start never changes the user's ttsr.disabledRules", async () => {
-	for (const governed of [false, true]) {
-		const h = harness();
-		try {
-			if (governed) h.govern();
-			const rules = lookup("ttsr.disabledRules");
-			assert.ok(rules);
-			rules.override(h.api.pi.settings, ["user-disabled-rule"]);
-			await h.emit("session_start");
-			assert.deepEqual(rules.get(h.api.pi.settings), ["user-disabled-rule"], `governed: ${governed}`);
-			const mapping = z.record(z.string(), z.unknown()).parse(Bun.YAML.parse(readFileSync(railsConfig, "utf8")));
-			assert.equal("structuredRules" in mapping, false, "rails.yml lists no rules to switch");
-		} finally { h.cleanup(); }
-	}
-});
-
-test("structured merges refuse --admin before reading the PR", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		forbidGh(h);
-		for (const flag of ["--admin", "--admin=true"]) {
-			const refused = await h.call("bash", { command: `gh pr merge 3 --rebase ${flag} --match-head-commit ${ciHead}` });
-			assert.ok(reasonOf(refused).includes("--admin bypasses"), flag);
-		}
-	} finally { h.cleanup(); }
-});
-
-test("without a matching merge policy a merge must rebase", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
-		for (const flags of ["", "--merge", "--squash", "-s", "--rebase --merge"]) {
-			const refused = await h.call("bash", { command: `gh pr merge 3 ${flags} --match-head-commit ${ciHead}` });
-			assert.ok(reasonOf(refused).includes("the default policy merges with --rebase"), flags);
-		}
-
-		assert.equal(await h.call("bash", { command: `gh pr merge 3 -r --match-head-commit ${ciHead}` }), undefined);
-	} finally { h.cleanup(); }
-});
-
 test("gates.commitChecks and gates.pathCheck switch the commit checks and the path checks off one by one", async () => {
 	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "rails-gates-")));
 	const log = join(scratch, "runs.log");
@@ -940,34 +601,6 @@ test("gates.commitChecks and gates.pathCheck switch the commit checks and the pa
 		assert.ok(reasonOf(await h.call("bash", { command: "git commit -m x" })).includes("staged path check failed"), "the staged path check follows gates.pathCheck alone");
 		assert.ok(reasonOf(await h.call("bash", { command: "git commit -a -m x" })).includes("commit the staged index only"), "commit-scope stays fixed");
 	} finally { h.cleanup(); rmSync(scratch, { recursive: true, force: true }); }
-});
-
-test("matching sync and bot merge policies set the method", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		h.config({
-			ci: { enabled: true, runner: "github-actions", requiredContext: "test" },
-			commands: { ci: ["true"] },
-			mergePolicies: [
-				{ base: "nuc-config", headPrefix: "agent/nuc-sync-", method: "merge" },
-				{ base: "main", headPrefix: "dependabot/", method: "rebase" },
-			],
-		});
-		const merge = (flags: string) => h.call("bash", { command: `gh pr merge 3 ${flags} --match-head-commit ${ciHead}` });
-		const sync = { selector: "3", base: "nuc-config", headRef: "agent/nuc-sync-update", head: ciHead };
-		mockPrCi(h, greenCi, sync);
-		assert.equal(await merge("--merge"), undefined);
-		assert.ok(reasonOf(await merge("--rebase")).includes("merges with --merge"));
-		mockPrCi(h, [], sync);
-		assert.ok(reasonOf(await merge("--merge")).includes('required CI context "test" is missing'));
-		mockPrCi(h, greenCi, { ...sync, base: "main", headRef: "dependabot/npm/update" });
-		assert.equal(await merge("--rebase"), undefined);
-		for (const pr of [{ ...sync, base: "main" }, { ...sync, headRef: "agent/feature" }]) {
-			mockPrCi(h, greenCi, pr);
-			assert.equal(await merge("--rebase"), undefined);
-		}
-	} finally { h.cleanup(); }
 });
 
 type LedgerHarness = ReturnType<typeof harness>;

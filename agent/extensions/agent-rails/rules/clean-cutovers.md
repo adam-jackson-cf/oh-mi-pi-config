@@ -17,12 +17,7 @@ same change.
 - Migrate every caller, test and doc to the new design.
 - Remove the obsolete implementation, its aliases, re-exports, compatibility shims, comments and
   dual paths in the same change.
-- Never implement backward compatibility, and never refactor code to serve both the new and the
-  legacy objective.
-- Never add fallback modes, flags or temporary strategies that keep the old path alive.
-- Remove legacy references and legacy-only items. Never name a file or module with a version
-  suffix (`parser-v2.py`); a `<name>/v<N>` folder is allowed only where the repository's
-  structure rules define one.
+- Avoid fallback modes and flags that keep the old path alive.
 - Reuse the exact wording and styling of existing concepts, constraints, labels and user phrases.
   Never introduce a semantically equivalent rewrite of canonical wording, labels, limits or
   instructions in one project.

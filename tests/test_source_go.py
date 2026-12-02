@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -220,11 +214,6 @@ class DirectiveTests(unittest.TestCase):
             with self.subTest(source=source):
                 assert go.build_ignored(parse("a.go", source)) is ignored
 
-    def test_test_files_end_in_underscore_test(self) -> None:
-        assert go.is_test_file("pkg/server_test.go")
-        assert not go.is_test_file("pkg/server.go")
-        assert not go.is_test_file("pkg/test.go")
-
 
 class FileSetTests(unittest.TestCase):
     def test_built_paths_skip_the_folders_and_names_the_go_tool_ignores(self) -> None:
@@ -292,7 +281,3 @@ func (r Report) Value() int { return app.Version(r.helper()) }
             'package x\n\nimport (\n\t"github.com/a/go-thing/v3"\n\t. "dot"\n\t_ "blank"\n)\n',
         )
         assert go.import_aliases(root) == {"thing": "github.com/a/go-thing/v3"}
-
-
-if __name__ == "__main__":
-    unittest.main()

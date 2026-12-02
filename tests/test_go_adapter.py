@@ -2,26 +2,27 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
+from unittest.mock import patch
 
 import pytest
 
 import guardrails.commands.adapters.go.lint as go_lint
 from guardrails.checker.growth import Snapshot, growth_findings
-from guardrails.commands.adapters.go.cases import collect
+from guardrails.commands.adapters import go as go_adapter
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
+from guardrails.commands.adapters.go.cases import CollectionError, collect
+from guardrails.commands.adapters.go.conformance import run_conformance
 from guardrails.commands.adapters.go.mutation import normalise
 from guardrails.commands.adapters.go.packages import build_arguments
+from guardrails.commands.adapters.go.syntax import defined_tests
 from guardrails.commands.adapters.go.tiers import flag_value, listed_names, top_level
 from guardrails.commands.adapters.go.toolchain import package_patterns
 from guardrails.context.config.adapter_declarations import installed
 from guardrails.foundation.source import go, tree
+from guardrails.foundation.source.tree import SourceError
 
 pytestmark = pytest.mark.fast
 
@@ -377,6 +378,172 @@ class MutationTests(unittest.TestCase):
         assert len(re.findall(r"(amd64|arm64)\) sum=[0-9a-f]{64} ;;", text)) == 2
         assert "sha256sum -c -" in text
         assert 'ENV PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=local' in text
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] not in RUNTIME_EVIDENCE],
+)
+def test_source_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id])
+    assert result.passed, result.detail
+
+
+class GoSourceSetTests(unittest.TestCase):
+    def test_ignored_files_are_no_use_and_unparseable_files_are_findings(self) -> None:
+        files = {
+            "go.mod": "module example.com/shop\n\ngo 1.22\n",
+            "shop/core.go": "package shop\n\nfunc Helper() int { return 1 }\n",
+            "shop/gen.go": (
+                '//go:build ignore\n\npackage main\n\nimport "example.com/shop/shop"\n\n'
+                "func main() { shop.Helper() }\n"
+            ),
+            "shop/testdata/use.go": (
+                'package use\n\nimport "example.com/shop/shop"\n\n'
+                "func Use() int { return shop.Helper() }\n"
+            ),
+            "shop/broken.go": "package shop\n\nfunc Broken( {\n",
+            "tests/core_test.go": (
+                'package tests\n\nimport (\n\t"testing"\n\n\t"example.com/shop/shop"\n)\n\n'
+                "func TestHelperReturnsOne(t *testing.T) {\n"
+                "\tif shop.Helper() != 1 {\n\t\tt.Fatal()\n\t}\n}\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            for path, text in files.items():
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(text)
+            config = {
+                "tests": {
+                    "public_entry_points": {"shop": ["example.com/shop/shop:Total"]}
+                }
+            }
+            with patch(
+                "guardrails.foundation.inventory.listed_paths",
+                return_value=sorted(files),
+            ):
+                found = go_lint.lint(repo, config, [])
+        assert sorted((item.path, item.message.split(":")[0]) for item in found) == [
+            ("shop/broken.go", "cannot parse source for AST analysis"),
+            ("shop/core.go", "line 3"),
+        ]
+        assert {item.rule_id for item in found} == {"TEST.no-test-hooks"}
+
+    def test_t1_test_files_may_not_reach_process_or_network_packages(self) -> None:
+        test_header = 'package tests\n\nimport (\n\t"testing"\n\t{}\n)\n\n'
+        files = {
+            "go.mod": "module example.com/shop\n\ngo 1.22\n",
+            "shop/core.go": "package shop\n\nfunc Total() int { return 1 }\n",
+            "runner/run.go": (
+                'package runner\n\nimport "os/exec"\n\n'
+                'func Run() error { return exec.Command("true").Run() }\n'
+            ),
+            "relay/relay.go": (
+                'package relay\n\nimport "example.com/shop/runner"\n\n'
+                "func Relay() error { return runner.Run() }\n"
+            ),
+            "tests/direct_test.go": test_header.format('"net/http/httptest"')
+            + "func TestDirectServes(t *testing.T) { _ = httptest.NewRecorder() }\n",
+            "tests/transitive_test.go": test_header.format('"example.com/shop/relay"')
+            + "func TestTransitiveRelays(t *testing.T) { _ = relay.Relay }\n",
+            "tests/clean_test.go": test_header.format(
+                '"example.com/shop/shop"\n\t"net/url"'
+            )
+            + 'func TestCleanTotals(t *testing.T) { _, _ = url.Parse("x"); _ = shop.Total() }\n',
+            "tests/boundary_test.go": "//go:build boundary\n\n"
+            + test_header.format('"os/exec"')
+            + "func TestBoundaryRuns(t *testing.T) { _ = exec.Command }\n",
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            for path, text in files.items():
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(text)
+            config = {
+                "tests": {
+                    "public_entry_points": {"shop": ["example.com/shop/shop:Total"]},
+                    "adapters": [
+                        {
+                            "name": "go",
+                            "tiers": {
+                                "t1": {"selector": "-run .", "location": "tests"},
+                                "t2": {
+                                    "selector": "-tags boundary -run .",
+                                    "location": "tests",
+                                },
+                            },
+                        }
+                    ],
+                }
+            }
+            with patch(
+                "guardrails.foundation.inventory.listed_paths",
+                return_value=sorted(files),
+            ):
+                found = go_adapter.run(repo, config, ["lint"])
+        isolation = [
+            (item.path, item.message)
+            for item in found
+            if item.rule_id == "TEST.t1-isolation"
+        ]
+        assert isolation == [
+            (
+                "tests/direct_test.go",
+                "line 5: T1 test imports net/http/httptest, which reaches "
+                "process creation or the network",
+            ),
+            (
+                "tests/transitive_test.go",
+                "line 5: T1 test imports example.com/shop/relay, which reaches "
+                "os/exec through example.com/shop/runner",
+            ),
+        ]
+
+
+SOURCE = """package shop
+
+import "testing"
+
+const listing = `
+func TestInsideRawString(t *testing.T) {
+`
+
+// func TestInsideComment(t *testing.T) {
+
+func TestTotal(t *testing.T) {}
+
+func FuzzParse(f *testing.F) {}
+
+func ExampleTotal() {}
+
+func Testing() {}
+
+func (s suite) TestMethod(t *testing.T) {}
+
+func helper() {}
+"""
+
+
+class DefinedTestTests(unittest.TestCase):
+    def test_only_top_level_test_functions_are_definitions(self) -> None:
+        assert defined_tests("shop/total_test.go", SOURCE) == [
+            "TestTotal",
+            "FuzzParse",
+            "ExampleTotal",
+        ]
+
+    def test_a_file_that_does_not_parse_names_its_path(self) -> None:
+        with pytest.raises(SourceError, match="shop/total_test.go as go: line 3"):
+            defined_tests("shop/total_test.go", "package shop\n\nfunc (\n")
+
+
+class SyntaxCollectionTests(unittest.TestCase):
+    def test_a_missing_token_is_a_parse_error(self) -> None:
+        with pytest.raises(CollectionError, match="does not parse as Go"):
+            collect(
+                "shop/total_test.go", "package shop\n\nfunc TestTotal(t *testing.T) {\n"
+            )
 
 
 if __name__ == "__main__":

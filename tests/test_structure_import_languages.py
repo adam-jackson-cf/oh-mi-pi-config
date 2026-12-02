@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -453,7 +448,3 @@ class PythonImportTests(RepoCase):
                 (path, "restore readable Python imports")
             ]
             assert "cannot parse" in problems[0].message
-
-
-if __name__ == "__main__":
-    unittest.main()

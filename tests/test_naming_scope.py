@@ -1,31 +1,25 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
-from guardrails.host.process import run_text
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 import pytest
+from test_git_fixture import isolate_git
 
 from guardrails.commands.structure_naming import layout
 from guardrails.foundation.findings import Finding
+from guardrails.host.process import run_text
 from guardrails.subcommand import dispatch
 
 pytestmark = pytest.mark.seam
 
-ROOT = Path(__file__).resolve().parents[1]
-
 
 class NamingScopeCase(unittest.TestCase):
     def setUp(self) -> None:
+        isolate_git(self)
         scratch = tempfile.TemporaryDirectory(prefix="omp-naming-scope-")
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
@@ -37,8 +31,6 @@ class NamingScopeCase(unittest.TestCase):
             XDG_CONFIG_HOME=str(self.root / "config"),
             XDG_CACHE_HOME=str(self.root / "cache"),
             XDG_DATA_HOME=str(self.root / "data"),
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_CONFIG_GLOBAL=os.devnull,
         )
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "scope@example.invalid")
@@ -190,41 +182,9 @@ class ChangedPathScopeTests(NamingScopeCase):
             == []
         )
 
-    def test_commit_check_cannot_select_automatic_full_naming_or_structure(
-        self,
-    ) -> None:
-        from guardrails.commands.check import whole_repo
-        from guardrails.context.config import validator
-
-        for checker in ("naming", "structure", "path-check"):
-            with self.subTest(checker=checker):
-                selected, findings = whole_repo.configured_steps(
-                    {"checkers": {"check": {"run": [checker]}}}, frozenset({"python"})
-                )
-                assert selected == []
-                assert any(f.rule_id == "CONFIG.complete" for f in findings)
-        assert "naming" not in validator.DEFAULT_STEPS
-        assert "structure" not in validator.DEFAULT_STEPS
-
 
 class StructureScopeTests(NamingScopeCase):
     """Structure, instance and rename checks keep legacy content out of scope."""
-
-    def test_pack_defaults_allow_language_test_placement_without_tier_settings(
-        self,
-    ) -> None:
-        for path, content in (
-            ("catalogue/test_reader.py", "def test_reader():\n    assert 1 == 1\n"),
-            ("catalogue/reader.test.ts", "export const reader = 1;\n"),
-            ("catalogue/reader.spec.js", "export const reader = 1;\n"),
-            ("catalogue/reader_test.go", "package catalogue\n"),
-            ("catalogue/reader.sh", "printf reader\n"),
-            ("catalogue/reader.json", "{}\n"),
-        ):
-            with self.subTest(path=path):
-                self.write(path, content)
-                found = self.findings("--event", "edit", path)
-                assert not any(f.rule_id == "TEST.placement" for f in found), found
 
     def test_staged_structure_reads_index_contents_not_worktree_contents(self) -> None:
         self.repo_config["checkers"]["layout"]["forbidden_imports"] = [

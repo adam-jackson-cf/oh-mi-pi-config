@@ -5,11 +5,7 @@ theme:
 setupVersion: 3
 extensions:
   - ~/.agents/response-shaping/adapters/omp/response-shaping.ts
-  - ~/.omp/agent/extensions/analyse.ts
-  - ~/.omp/agent/extensions/agent-autocomplete.ts
-  - ~/.omp/agent/extensions/quota-gate.ts
   - ~/.omp/agent/extensions/agent-rails
-  - ~/.omp/agent/extensions/agy-cli.ts
 modelRoles:
   plan: anthropic/claude-opus-5-5:medium
   slow: anthropic/claude-opus-5-5:medium

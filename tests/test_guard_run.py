@@ -10,19 +10,12 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 import pytest
 
+from guardrails.checker.real_home import changed_entries, snapshot
 from guardrails.commands.guard_run import command
 
 pytestmark = pytest.mark.fast
-
-ROOT = Path(__file__).resolve().parents[1]
-
-ENGINE = ROOT / "agent/extensions/agent-rails/engine"
 
 
 def python(code: str) -> list[str]:
@@ -64,6 +57,25 @@ class GuardRunTests(GuardRunCase):
     def test_network_none_without_prefix_is_a_fast_tier_isolation_finding(self) -> None:
         findings = self.guard(["--network-none", "--", *python("pass")])
         assert [finding.rule_id for finding in findings] == ["TEST.t1-isolation"]
+
+
+def test_watch_snapshot_reports_changes_inside_its_scope(tmp_path: Path) -> None:
+    watched = [".config/app"]
+    ignore = [".config/app/*.log"]
+    app = tmp_path / ".config/app"
+    app.mkdir(parents=True)
+    settings = app / "settings.json"
+    settings.write_text("{}")
+    before = snapshot(tmp_path, watched, ignore)
+    settings.write_text('{"changed": true}')
+    (app / "new.db").touch()
+    (app / "history.log").touch()
+    (tmp_path / "unwatched.txt").touch()
+    after = snapshot(tmp_path, watched, ignore)
+    assert sorted(changed_entries(before, after)) == [
+        "added .config/app/new.db",
+        "modified .config/app/settings.json",
+    ]
 
 
 if __name__ == "__main__":

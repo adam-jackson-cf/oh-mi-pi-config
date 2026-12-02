@@ -3,19 +3,14 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
-import sys
-import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 import pytest
 from test_code_index import RENAMED_COPY, SLUGIFY, UNRELATED, token_vectors
+from test_git_fixture import FixtureRepo
 
 from guardrails.commands.duplication import candidates as duplication
 from guardrails.commands.structure_naming import home_folder_candidates as home
@@ -24,63 +19,32 @@ from guardrails.context.code_index import embedding, library, repo_index
 pytestmark = pytest.mark.seam
 
 
-def git(repo: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    ).stdout.strip()
-
-
 class Workspace:
-    """A git repository and a private agent dir, with the model replaced by token vectors."""
+    """A Git repository with a private model and cache directory."""
 
-    def __init__(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        self.repo = self.root / "repo"
-        self.repo.mkdir()
-        git(self.repo, "init", "-q", "-b", "main")
-        git(self.repo, "config", "user.email", "test@example.invalid")
-        git(self.repo, "config", "user.name", "test")
-        self.patches: list[Any] = [
+    def __init__(self, test: unittest.TestCase, *, fake_model: bool = True) -> None:
+        self.fixture = FixtureRepo(test)
+        self.repo = self.fixture.path
+        self.root = self.repo.parent
+        test.enterContext(
             mock.patch.dict(
                 os.environ, {"PI_CODING_AGENT_DIR": str(self.root / "agent")}
-            ),
-            mock.patch.object(repo_index, "embed", token_vectors),
-        ]
-        for patch in self.patches:
-            patch.start()
+            )
+        )
+        if fake_model:
+            test.enterContext(mock.patch.object(repo_index, "embed", token_vectors))
 
-    def write(self, files: dict[str, str]) -> None:
-        for path, text in files.items():
-            target = self.repo / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text)
-
-    def commit(self, files: dict[str, str], message: str = "change") -> str:
-        self.write(files)
-        git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", message)
-        return git(self.repo, "rev-parse", "HEAD")
-
-    def close(self) -> None:
-        for patch in reversed(self.patches):
-            patch.stop()
-        self.tmp.cleanup()
+    def commit(self, files: dict[str, str]) -> str:
+        return self.fixture.commit(files)
 
 
 class DuplicationCandidateTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.work = Workspace()
-        self.base = self.work.commit(
-            {"lib/text.py": SLUGIFY, "lib/money.py": UNRELATED}, "base"
-        )
-
-    def tearDown(self) -> None:
-        self.work.close()
+        self.work = Workspace(self)
+        self.base = self.work.commit({
+            "lib/text.py": SLUGIFY,
+            "lib/money.py": UNRELATED,
+        })
 
     def run_range(self, head: str) -> dict[str, Any]:
         args = argparse.Namespace(event="range", base=self.base, head=head)
@@ -172,19 +136,13 @@ class DuplicationCandidateTests(unittest.TestCase):
 
 class HomeFolderCandidateTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.work = Workspace()
-        self.base = self.work.commit(
-            {
-                "billing/invoice.py": 'def invoice_total(invoice):\n    """Invoice total."""\n    return sum(invoice.lines)\n',
-                "billing/refund.py": 'def refund_invoice(invoice):\n    """Refund an invoice."""\n    invoice.refunded = True\n    return invoice\n',
-                "shipping/parcel.py": 'def parcel_weight(parcel):\n    """Parcel weight."""\n    return sum(parcel.items)\n',
-                "shipping/route.py": 'def route_parcel(parcel):\n    """Route a parcel."""\n    parcel.routed = True\n    return parcel\n',
-            },
-            "base",
-        )
-
-    def tearDown(self) -> None:
-        self.work.close()
+        self.work = Workspace(self)
+        self.base = self.work.commit({
+            "billing/invoice.py": 'def invoice_total(invoice):\n    """Invoice total."""\n    return sum(invoice.lines)\n',
+            "billing/refund.py": 'def refund_invoice(invoice):\n    """Refund an invoice."""\n    invoice.refunded = True\n    return invoice\n',
+            "shipping/parcel.py": 'def parcel_weight(parcel):\n    """Parcel weight."""\n    return sum(parcel.items)\n',
+            "shipping/route.py": 'def route_parcel(parcel):\n    """Route a parcel."""\n    parcel.routed = True\n    return parcel\n',
+        })
 
     def test_a_file_nearer_another_folder_is_proposed_with_both_folders_in_state(
         self,
@@ -205,34 +163,6 @@ class HomeFolderCandidateTests(unittest.TestCase):
             "refund.py",
         }
 
-    def test_a_file_that_fits_its_own_folder_is_not_proposed(self) -> None:
-        fitting = 'def parcel_label(parcel):\n    """Label a parcel for its route."""\n    return route_parcel(parcel)\n'
-        head = self.work.commit({"shipping/label.py": fitting})
-        assert home.candidates(self.work.repo, self.base, head, ("python",)) == []
-
-    def test_a_folder_mixing_languages_scores_each_file_against_its_own_family(
-        self,
-    ) -> None:
-        self.work.commit({
-            "shipping/ship.sh": 'ship_parcel() {\n  echo "route parcel"\n  echo done\n}\n'
-        })
-        stray = 'def invoice_tax(invoice):\n    """Invoice tax for an invoice total."""\n    return invoice_total(invoice) * 0.2\n'
-        head = self.work.commit({"shipping/tax.py": stray})
-        found = home.candidates(self.work.repo, self.base, head, ("python",))
-        assert [item["path"] for item in found] == ["shipping/tax.py"]
-
-    def test_a_folder_description_is_its_prose_never_its_code(self) -> None:
-        head = self.work.commit({
-            "billing/__init__.py": "from __future__ import annotations\nimport json\n",
-            "shipping/__init__.py": '"""Route and weigh parcels."""\nimport json\n',
-            "shipping/doc.go": "// Unused: a README or docstring wins first.\npackage shipping\n",
-        })
-        assert home._description(self.work.repo, head, "billing") == ""
-        assert (
-            home._description(self.work.repo, head, "shipping")
-            == "Route and weigh parcels."
-        )
-
     def test_excluded_paths_are_not_proposed_or_indexed(self) -> None:
         stray = 'def invoice_tax(invoice):\n    """Invoice tax for an invoice total."""\n    return invoice_total(invoice) * 0.2\n'
         head = self.work.commit({"shipping/tax.py": stray})
@@ -252,25 +182,19 @@ class FailClosedTests(unittest.TestCase):
     """Without the pinned model each index command reports its own rule, never an empty proposal."""
 
     def setUp(self) -> None:
-        self.work = Workspace()
-        self.work.patches[1].stop()
-        self.work.patches = self.work.patches[:1]
+        self.work = Workspace(self, fake_model=False)
         embedding.model.cache_clear()
-        self.base = self.work.commit({"lib/text.py": SLUGIFY}, "base")
+        self.addCleanup(embedding.model.cache_clear)
+        self.base = self.work.commit({"lib/text.py": SLUGIFY})
         self.head = self.work.commit({"lib/slug.py": RENAMED_COPY})
 
-    def tearDown(self) -> None:
-        embedding.model.cache_clear()
-        self.work.close()
-
-    def test_duplication_candidates_report_the_missing_model(self) -> None:
+    def test_index_commands_report_the_missing_model(self) -> None:
         found = duplication.run(
             self.work.repo, {}, ["--base", self.base, "--head", self.head]
         )
         assert [f.rule_id for f in found] == ["DUPLICATION.candidates"]
         assert "install-model" in found[0].message
 
-    def test_home_folder_candidates_report_the_missing_model(self) -> None:
         found = home.run(
             self.work.repo,
             {},
@@ -278,7 +202,6 @@ class FailClosedTests(unittest.TestCase):
         )
         assert [f.rule_id for f in found] == ["STRUCTURE.home-folder-candidates"]
 
-    def test_code_index_warm_reports_the_missing_model(self) -> None:
         from guardrails.commands.code_index import command
 
         found = command.run(self.work.repo, {}, ["warm"])

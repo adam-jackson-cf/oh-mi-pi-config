@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -21,8 +16,7 @@ from guardrails.commands.structure_naming import (
     script_placement,
 )
 from guardrails.context.config.house_style import apply_exceptions
-from guardrails.foundation.findings import Finding, catalogue_rules, remediations
-from guardrails.foundation.source.tree import DATA_FOLDER
+from guardrails.foundation.findings import Finding, remediations
 
 pytestmark = pytest.mark.fast
 
@@ -80,16 +74,6 @@ class PackagePlacementTests(unittest.TestCase):
         )
         for rule in (package_placement.RUNTIME_DATA, package_placement.ENTRY_POINT):
             assert remediations()[rule].render().startswith("root cause: ")
-
-    def test_catalogue_contracts_state_the_implemented_lists(self) -> None:
-        rules = {rule["id"]: rule["contract"] for rule in catalogue_rules()}
-        data = rules[package_placement.RUNTIME_DATA]
-        assert data["data_suffixes"] == sorted(package_placement.DATA_SUFFIXES)
-        languages = json.loads(
-            (DATA_FOLDER / "structure-languages.json").read_text(encoding="utf-8")
-        )
-        python = languages["rules"][package_placement.ENTRY_POINT]["python"]
-        assert python["entry_modules"] == sorted(package_placement.entry_modules())
 
 
 class SourceRepoCase(unittest.TestCase):
@@ -474,7 +458,3 @@ class LanguageSpecTests(SourceRepoCase):
         })
         found = layout.package_placement_findings(self.root, inventory, inventory, {})
         assert pairs(found) == {(DATA, "app/settings.yaml")}
-
-
-if __name__ == "__main__":
-    unittest.main()

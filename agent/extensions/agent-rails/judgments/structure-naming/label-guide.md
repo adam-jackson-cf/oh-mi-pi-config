@@ -1,7 +1,7 @@
 # Structure and naming label guide
 
 Version `@6`. Each case is one code-proposed file or name pair, built exactly as
-`structure_review()` builds it: `kind-candidates` and `consumer-candidates` propose files and
+`lib/structure-naming.ts` builds it: `kind-candidates` and `consumer-candidates` propose files and
 `name-pairs` proposes pairs. A labeller sees the case's state, the questions it is labelled for and
 this guide; never Jev's scores, the sampling stratum or another labeller's label. For each question
 give 1 when the violation the question asks about is present, else 0, the rule ID that decided it

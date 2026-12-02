@@ -12,8 +12,8 @@ function intro(env: MergeEnv): string[] {
 	const policies = env.current.mergePolicies;
 	const after = env.current.afterMerge;
 	return [
-		`<p><strong>Merge settings for ${escape(env.slug)}</strong>. A pull request no policy matches merges by rebase, with structure review when enabled. ` +
-		"A matching policy sets the merge method and skips structure review. Use policies for sync and bot branches. " +
+		`<p><strong>Merge settings for ${escape(env.slug)}</strong>. A pull request without a matching policy merges by rebase. ` +
+		"A matching policy sets the merge method. Use policies for sync and bot branches. " +
 		"Selected means kept.</p>",
 		policies.length
 			? table(["Policy", "Base", "Head prefix", "Method"], policies.map((policy, index) => [

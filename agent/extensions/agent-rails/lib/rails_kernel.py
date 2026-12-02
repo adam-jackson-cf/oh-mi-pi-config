@@ -1,5 +1,5 @@
-"""The rails' eval-kernel API: the judgment registry (decide, rail_bridge),
-dependency-advisory triage and blind labels; %load it in the OMP Python eval kernel."""
+"""The rails' eval-kernel API: the judgment registry (decide, rail_bridge)
+and dependency-advisory triage; %load it in the OMP Python eval kernel."""
 
 import dataclasses
 import hashlib
@@ -17,7 +17,6 @@ from types import ModuleType
 from typing import Any, TypeGuard
 from urllib.parse import urlsplit
 
-MAX_AGENTS = 16
 CHECK_TIMEOUT = 900
 # A refusal for an invalid or unresolvable .agentrails/config.json routes to onboarding.
 ONBOARDING_PREREQUISITE = "ask the owner to run /agentrails onboard"
@@ -30,7 +29,7 @@ class RailsKernelError(RuntimeError):
 
 
 StrPath = str | os.PathLike[str]
-# What Git, gh, a file write or an eval kernel call (agent, wait, judge) raises when
+# What Git, gh, a file write or an eval kernel call (judge) raises when
 # its infrastructure fails. Each is recorded as a blocking error; any other exception is a bug and
 # propagates.
 INFRASTRUCTURE_ERRORS = (
@@ -52,7 +51,7 @@ _LOADED_FROM = globals().get("__file__")
 
 
 def _kernel(name: str) -> Callable[..., Any]:
-    """An OMP eval kernel global (agent, wait, judge, judge_batch); the kernel injects them when it %load-s this file."""
+    """An OMP eval kernel global (such as judge); the kernel injects them when it %load-s this file."""
     function: object = globals().get(name)
     if not callable(function):
         raise RailsKernelError(
@@ -229,160 +228,6 @@ def run_check(
     except (OSError, ValueError) as exc:
         raise RailsKernelError(f"launch error: {exc}") from exc
     return p.returncode == 0, p.stdout + p.stderr
-
-
-LABEL_FIELDS = frozenset({"id", "label", "evidence", "rationale"})
-LABELLERS = ("scout", "reviewer")
-
-
-def blind_label(
-    batch_files: list[StrPath],
-    rubric_path: StrPath,
-    labels: list[str],
-) -> dict[str, list[dict[str, Any]]]:
-    """Two independent read-only sessions; humans confirm every label before writing."""
-    if not isinstance(batch_files, (list, tuple)) or 2 * len(batch_files) > MAX_AGENTS:
-        raise RailsKernelError(f"labellers exceeds cap {MAX_AGENTS}; merge batches")
-    if (
-        not isinstance(labels, (list, tuple))
-        or not labels
-        or any(not isinstance(x, str) or not x.strip() for x in labels)
-    ):
-        raise RailsKernelError("labels must be nonblank strings")
-    batches = [_label_batch(filename) for filename in batch_files]
-    failed: list[dict[str, Any]] = []
-    jobs = _start_labellers(batch_files, rubric_path, labels, LABELLERS, failed)
-    try:
-        results = _kernel("wait")([handle for _, _, handle in jobs], raise_errors=False)
-    except INFRASTRUCTURE_ERRORS as exc:
-        results = [exc] * len(jobs)
-    votes: dict[tuple[int, str], dict[str, dict[str, Any]]] = {}
-    duplicates: set[tuple[int, str]] = set()
-    for index, (n, who, _) in enumerate(jobs):
-        result = results[index] if index < len(results) else None
-        cases = result.get("cases") if isinstance(result, dict) else None
-        if not isinstance(cases, list) or any(
-            not _valid_label(c, labels, batches[n]) for c in cases
-        ):
-            failed.append({
-                "batch": n,
-                "labeller": who,
-                "error": f"invalid labeller result: {result!r}",
-            })
-            continue
-        for case in cases:
-            key = (n, case["id"])
-            if who in votes.setdefault(key, {}):
-                duplicates.add(key)
-            votes[key][who] = case
-    agreed, disputed = _tally(batches, votes, duplicates, LABELLERS)
-    return {"agreed": agreed, "disputed": disputed, "failed": failed}
-
-
-def _label_batch(filename: StrPath) -> list[str]:
-    """The case IDs of one batch file: nonblank, unique strings."""
-    try:
-        batch = json.loads(Path(filename).read_text())
-    except (OSError, ValueError) as exc:
-        raise RailsKernelError(f"invalid batch: {exc}") from exc
-    cases = batch.get("cases") if isinstance(batch, dict) else batch
-    if not isinstance(cases, list) or any(
-        not isinstance(c, dict)
-        or not isinstance(c.get("id"), str)
-        or not c["id"].strip()
-        for c in cases
-    ):
-        raise RailsKernelError("batch must contain cases with nonblank string IDs")
-    ids = [c["id"] for c in cases]
-    if len(set(ids)) != len(ids):
-        raise RailsKernelError("duplicate case ID")
-    return ids
-
-
-def _start_labellers(
-    batch_files: list[StrPath],
-    rubric_path: StrPath,
-    labels: list[str],
-    labellers: tuple[str, str],
-    failed: list[dict[str, Any]],
-) -> list[tuple[int, str, Any]]:
-    """Spawn one read-only labeller per batch and selector; a spawn failure joins `failed`."""
-    schema = {
-        "type": "object",
-        "required": ["cases"],
-        "additionalProperties": False,
-        "properties": {
-            "cases": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "required": ["id", "label", "evidence", "rationale"],
-                    "additionalProperties": False,
-                    "properties": {
-                        "id": {"type": "string"},
-                        "label": {"enum": list(labels)},
-                        "evidence": {"type": "string"},
-                        "rationale": {"type": "string"},
-                    },
-                },
-            }
-        },
-    }
-    jobs = []
-    for n, filename in enumerate(batch_files):
-        for who in labellers:
-            try:
-                handle = _kernel("agent")(
-                    f"Read-only. Label every case in {filename} using rubric {rubric_path}. Read only those two files. "
-                    "Quote deciding evidence; rationale in 1-2 plain sentences. Human confirms every label before writing.",
-                    agent=who,
-                    label=f"Label{n:02d}{who[:3]}",
-                    schema=schema,
-                )
-                jobs.append((n, who, handle))
-            except INFRASTRUCTURE_ERRORS as exc:
-                failed.append({"batch": n, "labeller": who, "error": repr(exc)})
-    return jobs
-
-
-def _valid_label(case: object, labels: list[str], ids: list[str]) -> bool:
-    return (
-        isinstance(case, dict)
-        and set(case) == LABEL_FIELDS
-        and all(
-            isinstance(case.get(k), str)
-            for k in ("id", "label", "evidence", "rationale")
-        )
-        and case["label"] in labels
-        and case["id"] in ids
-    )
-
-
-def _tally(
-    batches: list[list[str]],
-    votes: dict[tuple[int, str], dict[str, dict[str, Any]]],
-    duplicates: set[tuple[int, str]],
-    labellers: tuple[str, str],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Cases both labellers gave the same single label, and every other case with its votes."""
-    agreed, disputed = [], []
-    for n, ids in enumerate(batches):
-        for ident in ids:
-            key = (n, ident)
-            value = votes.get(key, {})
-            if (
-                key not in duplicates
-                and len(value) == 2
-                and value[labellers[0]]["label"] == value[labellers[1]]["label"]
-            ):
-                agreed.append({
-                    "batch": n,
-                    "id": ident,
-                    "label": value[labellers[0]]["label"],
-                })
-            else:
-                disputed.append({"batch": n, "id": ident, "votes": value})
-    return agreed, disputed
 
 
 # Dependency advisories: the commit gate's SECURITY.dependency-audit findings, assessed by the

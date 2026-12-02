@@ -5,15 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 
 import pytest
 
@@ -24,9 +18,6 @@ from guardrails.commands.test_evidence.mutation import load_report
 from guardrails.context.config.section_schema import CHECKER_SECTIONS
 
 pytestmark = pytest.mark.fast
-
-ROOT = Path(__file__).resolve().parents[1]
-ENGINE = ROOT / "agent/extensions/agent-rails/engine"
 
 
 class VitestAdapterTests(unittest.TestCase):
@@ -42,12 +33,19 @@ class VitestAdapterTests(unittest.TestCase):
             "mutation-report",
             "conformance",
         }
-        parser = vitest.parser()
-        choices = next(
-            action.choices for action in parser._actions if action.dest == "action"
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            pytest.raises(SystemExit) as caught,
+        ):
+            vitest.run(Path.cwd(), {}, ["--help"])
+        assert caught.value.code == 0
+        actions = next(
+            line for line in out.getvalue().splitlines() if line.strip().startswith("{")
         )
-        assert choices is not None
-        assert set(choices) == expected
+        assert (
+            set(actions.strip().removeprefix("{").partition("}")[0].split(","))
+            == expected
+        )
 
     def test_outputs_cannot_be_inside_target(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:

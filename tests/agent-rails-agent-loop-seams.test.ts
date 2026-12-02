@@ -25,8 +25,20 @@ const repoConfig = (() => {
 })();
 // The rails ask the engine (lib/engine-run.ts: uv run --project <extension>/engine) for the config's verdict. The test HOME
 // moves uv's default cache and Python directories, so the real ones are passed through.
-const uvDirs = Object.fromEntries(([["UV_CACHE_DIR", "cache"], ["UV_PYTHON_INSTALL_DIR", "python"]] as const).map(([name, verb]) =>
-	[name, Bun.spawnSync({ cmd: ["uv", verb, "dir"], stdout: "pipe" }).stdout.toString().trim()]));
+let uvDirs: Record<string, string> | undefined;
+function uvDirectories(): Record<string, string> {
+	if (uvDirs === undefined) {
+		uvDirs = {
+			UV_CACHE_DIR: run(["uv", "cache", "dir"], repoRoot, process.env).trim(),
+			UV_PYTHON_INSTALL_DIR: run(["uv", "python", "dir"], repoRoot, process.env).trim(),
+		};
+		for (const name of ["UV_OFFLINE", "UV_NO_SYNC"]) {
+			const value = process.env[name];
+			if (value !== undefined) uvDirs[name] = value;
+		}
+	}
+	return uvDirs;
+}
 const requestSchema = z.object({ messages: z.array(z.object({ role: z.string() })), tools: z.array(z.object({ type: z.string() })).optional() });
 
 const eventSchema = z.object({
@@ -43,9 +55,9 @@ function chunk(delta: Delta, finish: string | null): string {
 	return `data: ${JSON.stringify({ id: "scripted", object: "chat.completion.chunk", created: 0, model: "turns", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 }
 
-function completion(turn: ScriptedCall[] | undefined): Response {
+function completion(turn: ScriptedCall[] | undefined, turnIndex: number): Response {
 	const calls = (turn ?? []).map((call, index) => chunk({
-		tool_calls: [{ index, id: `call_${index}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } }],
+		tool_calls: [{ index, id: `call_${turnIndex}_${index}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } }],
 	}, null));
 	const body = turn ? [...calls, chunk({}, "tool_calls")] : [chunk({ content: "done" }, null), chunk({}, "stop")];
 	return new Response([chunk({ role: "assistant", content: "" }, null), ...body, "data: [DONE]\n\n"].join(""), {
@@ -60,12 +72,12 @@ function scriptedModel(turns: ScriptedCall[][]) {
 		async fetch(request) {
 			const body = requestSchema.parse(await request.json());
 			const replies = body.messages.filter(message => message.role === "assistant").length;
-			return completion(body.tools ? turns[replies] : undefined);
+			return completion(body.tools ? turns[replies] : undefined, replies);
 		},
 	});
 }
 
-function run(cmd: string[], cwd: string, env: Record<string, string>): string {
+function run(cmd: string[], cwd: string, env: NodeJS.ProcessEnv): string {
 	const result = Bun.spawnSync({ cmd, cwd, env, timeout: processTimeout, stdout: "pipe", stderr: "pipe" });
 	if (result.exitCode !== 0) throw new Error(`${cmd.join(" ")} exited ${result.exitCode}: ${result.stderr.toString()}`);
 	return result.stdout.toString();
@@ -136,7 +148,7 @@ async function agentRun(governed: boolean, turns: ScriptedCall[][]): Promise<Run
 			XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"),
 			XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache"),
 			GIT_AUTHOR_NAME: "agent", GIT_AUTHOR_EMAIL: "agent@example.invalid",
-			GIT_COMMITTER_NAME: "agent", GIT_COMMITTER_EMAIL: "agent@example.invalid", ...uvDirs,
+			GIT_COMMITTER_NAME: "agent", GIT_COMMITTER_EMAIL: "agent@example.invalid", ...uvDirectories(),
 		};
 		const { repo, remote } = cloneWithRemote(scratch, env);
 		deployExtension(home, model.port ?? 0);
@@ -171,7 +183,7 @@ function outcome(result: Run, index: number): ToolOutcome {
 }
 
 describe("agent-rails in the omp agent loop", () => {
-	test("a clone with no config is outside the rails: commits, pushes, merges and edits run unchecked", async () => {
+	test.concurrent("a clone with no config is outside the rails: commits, pushes, merges and edits run unchecked", async () => {
 		const result = await agentRun(false, [
 			[bash("git commit --allow-empty --no-verify -m change")], [bash("git push origin agent/unit")],
 			[bash(`gh pr merge 1 --rebase --match-head-commit ${head}`)], [{ name: "write", arguments: { path: "src/app.ts", content: "export const app = 1;\n" } }],
@@ -182,36 +194,26 @@ describe("agent-rails in the omp agent loop", () => {
 		assert.equal(result.ghCalled, true, "the merge reached gh unchecked");
 	}, runTimeout);
 
-	test("a governed clone blocks a hook bypass and a default-branch push, and pushes the agent branch", async () => {
+	test.concurrent("a governed clone blocks bypasses and a changes-requested merge, then pushes its agent branch", async () => {
 		const result = await agentRun(true, [
 			[bash("git commit --allow-empty --no-verify -m change")],
-			[bash("git push origin HEAD:main")], [bash("git push origin agent/unit")],
-		]);
-		assert.ok(outcome(result, 0).isError && outcome(result, 0).text.includes("drop --no-verify"), outcome(result, 0).text);
-		assert.ok(outcome(result, 1).isError && outcome(result, 1).text.includes("default branch main is blocked"), outcome(result, 1).text);
-		assert.equal(outcome(result, 2).isError, false, outcome(result, 2).text);
-		assert.deepEqual(result.branches.toSorted(), ["agent/unit", "main"]);
-	}, runTimeout);
-
-	test("a governed clone blocks gh pr merge when GitHub requests changes", async () => {
-		const result = await agentRun(true, [
+			[bash("git push origin HEAD:main")],
 			[bash(`gh pr merge 1 --rebase --match-head-commit ${head}`)],
+			[{ name: "eval", arguments: { language: "js", code: "await (await commit.draft()).commit('change', { noVerify: true })" } }],
+			[{ name: "eval", arguments: { language: "py", code: "sh('git push origin HEAD:main')" } }],
+			[bash("git push origin agent/unit")],
 		]);
-		const merge = outcome(result, 0);
-		assert.ok(merge.isError && merge.text.includes("CHANGES_REQUESTED"), merge.text);
+		assert.equal(result.outcomes.length, 6);
+		const refusals = [
+			"drop --no-verify", "default branch main is blocked", "CHANGES_REQUESTED",
+			"eval commit namespace commits outside the rails", "eval may not run git",
+		];
+		for (const [index, message] of refusals.entries()) {
+			const call = outcome(result, index);
+			assert.ok(call.isError && call.text.includes(message), call.text);
+		}
+		assert.equal(outcome(result, 5).isError, false, outcome(result, 5).text);
+		assert.deepEqual(result.branches.toSorted(), ["agent/unit", "main"]);
 		assert.equal(result.ghCalled, true, "the merge policy comes from the PR's base and head");
 	}, runTimeout);
-
-	test("eval cannot commit or push around the rails in an onboarded clone", async () => {
-		for (const governed of [true]) {
-			const result = await agentRun(governed, [
-				[{ name: "eval", arguments: { language: "js", code: "await (await commit.draft()).commit('change', { noVerify: true })" } }],
-				[{ name: "eval", arguments: { language: "py", code: "sh('git push origin HEAD:main')" } }],
-			]);
-			assert.ok(outcome(result, 0).isError && outcome(result, 0).text.includes("eval commit namespace commits outside the rails"), outcome(result, 0).text);
-			assert.ok(outcome(result, 1).isError && outcome(result, 1).text.includes("eval may not run git"), outcome(result, 1).text);
-			assert.deepEqual(result.branches.toSorted(), ["main"]);
-		}
-	}, runTimeout * 2);
-
 });

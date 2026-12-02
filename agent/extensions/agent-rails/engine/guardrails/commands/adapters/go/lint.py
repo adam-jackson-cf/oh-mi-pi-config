@@ -422,11 +422,17 @@ def file_lint(
     return hook_findings(source)
 
 
-def lint(repo: Path, config: dict[str, Any], paths: list[str]) -> list[Finding]:
+def lint(
+    repo: Path,
+    config: dict[str, Any],
+    paths: list[str],
+    *,
+    inventory: list[str] | None = None,
+) -> list[Finding]:
     points = owned_source.configured_entry_points(config)
     if isinstance(points, Finding):
         return [points]
-    tracked = owned_source.repository_paths(repo)
+    tracked = owned_source.repository_paths(repo, inventory)
     chosen = set(
         go_files(owned_source.repository_paths(repo, paths) if paths else tracked)
     )

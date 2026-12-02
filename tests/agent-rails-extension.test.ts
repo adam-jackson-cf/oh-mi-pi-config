@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
+import { prChecks } from "../agent/extensions/agent-rails/lib/pr-checks.ts";
+import type { AgentRailsConfig, Ci } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 import { CI_RUNNER } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 
-const railsConfig = join(import.meta.dir, "../agent/extensions/agent-rails/rails.yml");
 const ciRunner = resolve(import.meta.dir, "../scripts/ci_runner.py");
 
 test("ci-runner commands come from the extension's own location, never a host literal", async () => {
@@ -15,12 +16,9 @@ test("ci-runner commands come from the extension's own location, never a host li
 	for (const literal of [homedir(), "/Users/", "ssh ", "BatchMode", "--timeout", "ci_gate.py"]) {
 		assert.equal(source.includes(literal), false, `rails source must not hold ${literal}`);
 	}
-	assert.equal(ciRunner, resolve(import.meta.dir, "..", "scripts", "ci_runner.py"));
 });
 
-test("rails.yml forces no skill reads, and every native rule always loads as self-contained guidance", () => {
-	const mapping = z.record(z.string(), z.unknown()).parse(Bun.YAML.parse(readFileSync(railsConfig, "utf8")));
-	for (const key of ["references", "testGlobs", "codeGlobs"]) assert.equal(key in mapping, false, `rails.yml has no ${key}`);
+test("native rules carry self-contained guidance for main agents and tasks", () => {
 	const directory = join(import.meta.dir, "../agent/extensions/agent-rails/rules");
 	const files = [...new Bun.Glob("*.md").scanSync(directory)].map(name => name.slice(0, -3));
 	assert.ok(files.length > 0);
@@ -39,15 +37,73 @@ test("rails.yml forces no skill reads, and every native rule always loads as sel
 	}
 });
 
-test("instructions the rails enforce or the owner dropped are gone; the unenforced ones stay as instructions", () => {
-	const root = join(import.meta.dir, "..");
-	const rules = readFileSync(join(root, "agent/RULES.md"), "utf8");
-	for (const removed of ["bypass git hooks", "merge when CI is green", "in-scope questions", "HANDOFF", "Resolve councils"]) {
-		assert.equal(rules.includes(removed), false, `agent/RULES.md still says ${removed}`);
-	}
-	for (const kept of ["## Security", "## Ask first", "## Code discovery order"]) assert.ok(rules.includes(kept), kept);
-	const policy = readFileSync(join(root, "agent/AGENTS.md"), "utf8");
-	for (const removed of ["Device rollout:", "Git: read", "device_rollout.py"]) assert.equal(policy.includes(removed), false, removed);
-	for (const kept of ["Never run Git in or copy into the NUC's", "Restart OMP sessions on each device"]) assert.ok(policy.includes(kept), kept);
-	assert.equal(existsSync(join(root, ".omp/AGENTS.md")), false, "repo facts live in the agent-rails config schema");
+
+test("the harness config disables omp's eval commit prelude", () => {
+	const config = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../agent/config.yml"), "utf8"));
+	assert.equal(JSON.stringify(config).includes('"commit":{"enabled":false}'), true);
+});
+
+
+const ciHead = "a".repeat(40);
+const greenCi = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }];
+const minimal: AgentRailsConfig = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8"));
+
+async function ciRefusal(statusCheckRollup: readonly object[], ci: Ci) {
+	const root = mkdtempSync(join(tmpdir(), "agent-rails-pr-ci-"));
+	try {
+		mkdirSync(join(root, ".git"));
+		const pr = {
+			number: 3, title: "Fix the checkout", body: "", state: "OPEN", files: [],
+			baseRefName: "main", headRefName: "agent/test", headRefOid: ciHead, baseRefOid: "b".repeat(40),
+			url: "https://github.com/base-owner/base-repo/pull/3", statusCheckRollup,
+		};
+		const checks = prChecks({
+			async exec(command, args) {
+				assert.deepEqual([command, ...args.slice(0, 2)], command === "gh" ? ["gh", "pr", "view"] : ["git", "remote", "get-url"]);
+				const stdout = command === "gh" ? JSON.stringify(pr) : "git@github.com:base-owner/base-repo.git";
+				return { code: 0, killed: false, stdout, stderr: "" };
+			},
+		}, { configOf: async () => ({ ...minimal, ci }), storePath: join(root, "unused.db"), reviewTransport: undefined });
+		const state = await checks.read(root, "3");
+		assert.ok("ciReason" in state, JSON.stringify(state));
+		return state.ciReason;
+	} finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+test.each([
+	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }] },
+	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "external", state: "PENDING" }] },
+	{ name: "no checks", rollup: [] },
+	{ name: "green", rollup: greenCi },
+])("CI disabled ignores $name", async ({ rollup }) => {
+	assert.equal(await ciRefusal(rollup, { enabled: false }), undefined);
+});
+
+const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). After babysitting is clean, submit once if no run exists: python3 ${ciRunner} submit ci-gate base-owner/base-repo ${ciHead}. Wait with python3 ${ciRunner} wait ci-gate base-owner/base-repo ${ciHead} --context gate. see skill://git-tool/references/merge-and-recover.md for failures.`;
+test.each([
+	{ name: "missing among other green checks", rollup: [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], state: "missing" },
+	{ name: "missing with no checks", rollup: [], state: "missing" },
+	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "gate", state: "PENDING" }], state: "PENDING" },
+	{ name: "failed context beside a passing check of the same name", rollup: [
+		{ __typename: "StatusContext", context: "gate", state: "FAILURE" },
+		{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" },
+	], state: "FAILURE" },
+	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "FAILURE" }], state: "FAILURE" },
+	{ name: "pending CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "QUEUED", conclusion: null }], state: "QUEUED" },
+	{ name: "success as StatusContext", rollup: [
+		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
+		{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" },
+	] },
+	{ name: "success as CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" }] },
+	{ name: "success while other checks are red or pending", rollup: [
+		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
+		{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
+		{ __typename: "StatusContext", context: "docs-preview", state: "PENDING" },
+	] },
+])("required context: $name", async scenario => {
+	const result = await ciRefusal(scenario.rollup, { enabled: true, requiredContext: "gate", runner: "ci-gate" });
+	if ("state" in scenario) {
+		assert.equal(result?.code, "merge-ci");
+		assert.equal(result?.reason, requiredRefusal(scenario.state));
+	} else assert.equal(result, undefined);
 });

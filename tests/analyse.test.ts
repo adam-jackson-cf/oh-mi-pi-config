@@ -61,8 +61,10 @@ function analyseSession() {
       const result = await fire("before_agent_start", { prompt, systemPrompt: ["base prompt"], toolName: "" });
       return result && "systemPrompt" in result ? result.systemPrompt : undefined;
     },
-    async toolCall(toolName: string) {
-      const result = await fire("tool_call", { prompt: "", systemPrompt: [], toolName });
+    async toolCall(toolName: string, input?: AnalyseToolCallEvent["input"]) {
+      const event: AnalyseStartEvent & AnalyseToolCallEvent = { prompt: "", systemPrompt: [], toolName };
+      if (input !== undefined) event.input = input;
+      const result = await fire("tool_call", event);
       return result && "block" in result ? result : undefined;
     },
     async end() {
@@ -72,12 +74,6 @@ function analyseSession() {
 }
 
 describe("analyse extension", () => {
-  test("the registration marker reports that analyse is loaded", async () => {
-    const session = analyseSession();
-    await session.command("extension-health-analyse", "");
-    assert.deepEqual(session.notifications, [{ message: "Extension registered: analyse", level: "info" }]);
-  });
-
   test("an empty request shows usage and sends nothing", async () => {
     const session = analyseSession();
     await session.command("analyse", "   ");
@@ -99,13 +95,45 @@ describe("analyse extension", () => {
     assert.ok(systemPrompt);
     assert.equal(systemPrompt[0], "base prompt");
     assert.match(systemPrompt[1] ?? "", /<analyse-mode>[\s\S]*MUST NOT modify files/);
-    assert.equal(await session.toolCall("read"), undefined);
-    assert.equal(await session.toolCall("grep"), undefined);
-    assert.equal(await session.toolCall("glob"), undefined);
+    for (const tool of ["read", "find", "grep", "glob", "ast_grep"]) {
+      assert.equal(await session.toolCall(tool), undefined, tool);
+    }
     const blocked = await session.toolCall("bash");
     assert.equal(blocked?.block, true);
     assert.match(blocked?.reason ?? "", /Blocked by \/analyse/);
     assert.equal((await session.toolCall("edit"))?.block, true);
+  });
+
+  test("the analysed turn allows OMP's read-only LSP actions", async () => {
+    const session = analyseSession();
+    await session.command("analyse", "audit the gate");
+    await session.start("audit the gate");
+    for (const action of [
+      "diagnostics",
+      "definition",
+      "type_definition",
+      "implementation",
+      "references",
+      "hover",
+      "symbols",
+      "status",
+      "capabilities",
+    ]) {
+      assert.equal(await session.toolCall("lsp", { action }), undefined, action);
+    }
+  });
+
+  test("the analysed turn blocks mutating, unknown, and malformed LSP actions", async () => {
+    const session = analyseSession();
+    await session.command("analyse", "audit the gate");
+    await session.start("audit the gate");
+    for (const action of ["rename", "rename_file", "code_actions", "reload", "request", "format", "unknown"]) {
+      assert.equal((await session.toolCall("lsp", { action }))?.block, true, action);
+    }
+    assert.equal((await session.toolCall("lsp", { action: "code_actions", apply: true }))?.block, true);
+    assert.equal((await session.toolCall("lsp", { action: ["hover"] }))?.block, true);
+    assert.equal((await session.toolCall("lsp", {}))?.block, true);
+    assert.equal((await session.toolCall("lsp"))?.block, true);
   });
 
   test("the block ends with the analysed turn", async () => {
@@ -114,6 +142,7 @@ describe("analyse extension", () => {
     await session.start("audit the gate");
     await session.end();
     assert.equal(await session.toolCall("bash"), undefined);
+    assert.equal(await session.toolCall("lsp", { action: "rename" }), undefined);
   });
 
   test("an ordinary prompt keeps its system prompt and every tool", async () => {

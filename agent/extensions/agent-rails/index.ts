@@ -196,8 +196,8 @@ const defaultIndexCommand = engineRun(guardrailsProject, ["--quiet", "guardrails
 // The judgment registry (lib/rails_kernel.py) as the rails call it: questions, then record.
 const defaultDecideCommand = engineRun(guardrailsProject, ["python", join(import.meta.dir, "lib", "decide.py")]);
 const harnessOnlyNote =
-	"Harness check settings come from .agentrails/config.json; the owner changes them through the " +
-	"setup-repo-proofs writer. If a repo control already enforces a failing rule, do not reshape repo code to " +
+	"Harness check settings come from .agentrails/config.json; the owner manages them with " +
+	"/agentrails configure and agentrails_config. If a repo control already enforces a failing rule, do not reshape repo code to " +
 	"the harness copy: report it to the owner, who can give the rule to the repo control (checkers.check.repo). " +
 	"A finding in a touched file is fixed now, however old; one that cannot be fixed in this change needs the owner's " +
 	"exceptions entry {rule, path, reason} in .agentrails/config.json, so ask the owner for it.";
@@ -936,9 +936,5 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			].filter(reply => reply !== undefined);
 			return toolReply(replies.join("\n") || "Agent rails: pass rollout or acknowledge.");
 		},
-	});
-	pi.registerCommand("extension-health-agent-rails", {
-		description: "Agent rails registration marker",
-		handler: async (_args, ctx) => { ctx.ui.notify(loadError ?? "Agent rails registered", loadError ? "error" : "info"); },
 	});
 }

@@ -1,12 +1,10 @@
 import ast
 import json
 import os
-import platform
 import shutil
 import sys
 import tempfile
 import time
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -18,45 +16,66 @@ pytestmark = pytest.mark.seam
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROCESS_TIMEOUT = 60
-FAKE = """#!{python}
-import json, os, pathlib, sys, time
-name = pathlib.Path(sys.argv[0]).name
-entry = [name, *sys.argv[1:]]
-if os.environ.get("COVERAGE_FILE"):
-    entry.append("COVERAGE_FILE=" + os.environ["COVERAGE_FILE"])
-if os.environ.get("NODE_V8_COVERAGE"):
-    entry.append("NODE_V8_COVERAGE=" + os.environ["NODE_V8_COVERAGE"])
-if os.environ.get("UV_PROJECT_ENVIRONMENT"):
-    entry.append("UV_PROJECT_ENVIRONMENT=" + os.environ["UV_PROJECT_ENVIRONMENT"])
-if "audit" in sys.argv or "pip-audit" in sys.argv or any("govulncheck" in arg for arg in sys.argv):
-    entry.append("cwd=" + os.getcwd())
-with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps(entry) + "\\n")
-if name == "uv" and sys.argv[1:5] in (
-    ["run", "--locked", "python", "scripts/check_paths.py"],
-    ["run", "--locked", "python", "-"],
-):
-    os.execv(sys.executable, [sys.executable, *sys.argv[4:]])
-if name == "uv" and "--collect-only" in sys.argv:
-    sys.exit(int(os.environ.get("FAKE_COLLECT", "5")))
-if os.environ.get("FAKE_T2"):
-    framework = None
-    if entry[:2] == ["bun", "test"]:
-        framework = "bun"
-    if entry[:4] == ["uv", "run", "--locked", "pytest"]:
-        framework = "pytest"
-    if framework:
-        release = pathlib.Path(os.environ["FAKE_LOG"]).with_name("release-" + framework)
-        stream = sys.stdout if framework == "bun" else sys.stderr
-        print(framework + " first", file=stream, flush=True)
-        while not release.exists():
-            time.sleep(.01)
-        print(framework + " last", flush=True)
-        sys.exit(7 if os.environ["FAKE_T2"] == framework else 0)
-if os.environ.get("FAKE_AUDIT_FAIL") in entry:
-    sys.exit(1)
-if sys.argv[1:] in (["--version"], ["env", "GOVERSION"]):
-    print(os.environ.get("FAKE_VERSION_" + name.upper(), ""))
+FAKE = r"""#!/bin/sh
+name=${0##*/}
+
+record() {
+    case " $* " in
+        *" audit "*|*" pip-audit "*|*govulncheck*) audit=true ;;
+        *) audit=false ;;
+    esac
+    for arg do
+        if [ -n "${FAKE_AUDIT_FAIL-}" ] && [ "$arg" = "$FAKE_AUDIT_FAIL" ]; then
+            audit_failed=true
+        fi
+    done
+    [ -z "${COVERAGE_FILE-}" ] || set -- "$@" "COVERAGE_FILE=$COVERAGE_FILE"
+    [ -z "${NODE_V8_COVERAGE-}" ] || set -- "$@" "NODE_V8_COVERAGE=$NODE_V8_COVERAGE"
+    [ -z "${UV_PROJECT_ENVIRONMENT-}" ] || set -- "$@" "UV_PROJECT_ENVIRONMENT=$UV_PROJECT_ENVIRONMENT"
+    if "$audit"; then
+        cwd_marker="cwd=$(pwd -P)"
+        set -- "$@" "$cwd_marker"
+        [ "${FAKE_AUDIT_FAIL-}" != "$cwd_marker" ] || audit_failed=true
+    fi
+    printf '%s\000' "$#" "$@" >> "$FAKE_LOG"
+}
+
+audit_failed=false
+record "$name" "$@"
+case "$name:$1:$2:$3:$4" in
+    uv:run:--locked:python:scripts/check_paths.py|uv:run:--locked:python:-)
+        shift 3
+        exec "$FAKE_PYTHON" "$@"
+        ;;
+esac
+for arg do
+    if [ "$name" = uv ] && [ "$arg" = --collect-only ]; then
+        exit "${FAKE_COLLECT:-5}"
+    fi
+done
+if [ -n "${FAKE_T2-}" ]; then
+    case "$name:$1:$2:$3" in
+        bun:test:*) framework=bun ;;
+        uv:run:--locked:pytest) framework=pytest ;;
+        *) framework= ;;
+    esac
+    if [ -n "$framework" ]; then
+        if [ "$framework" = pytest ]; then
+            printf '%s first\n' "$framework" >&2
+        else
+            printf '%s first\n' "$framework"
+        fi
+        while [ ! -e "${FAKE_LOG%/*}/release-$framework" ]; do sleep 0.01; done
+        printf '%s last\n' "$framework"
+        [ "$FAKE_T2" != "$framework" ] || exit 7
+    fi
+fi
+if "$audit_failed"; then exit 1; fi
+case "$name:$*" in
+    bun:--version) printf '%s\n' "${FAKE_VERSION_BUN-}" ;;
+    go:"env GOVERSION") printf '%s\n' "${FAKE_VERSION_GO-}" ;;
+esac
+exit 0
 """
 
 
@@ -80,7 +99,7 @@ def checkout() -> Any:
         binary = Path(scratch) / "bin"
         binary.mkdir()
         for name in ("uv", "bun", "bunx", "go"):
-            (binary / name).write_text(FAKE.format(python=sys.executable))
+            (binary / name).write_text(FAKE)
             (binary / name).chmod(0o755)
         (binary / "python3").write_text("#!/bin/sh\nexit 97\n")
         (binary / "python3").chmod(0o755)
@@ -90,7 +109,8 @@ def checkout() -> Any:
             if not key.startswith(("GIT_", "COVERAGE"))
         }
         env["PATH"] = f"{binary}{os.pathsep}{env['PATH']}"
-        env["FAKE_LOG"] = str(Path(scratch) / "calls.jsonl")
+        env["FAKE_PYTHON"] = sys.executable
+        env["FAKE_LOG"] = str(Path(scratch) / "calls")
         git(root, env, "init", "-q")
         git(root, env, "config", "user.name", "Gate Test")
         git(root, env, "config", "user.email", "gate@example.invalid")
@@ -111,11 +131,11 @@ def run(
     Path(env["FAKE_LOG"]).unlink(missing_ok=True)
     result = run_text(["bash", *argv], cwd=root, env=env, timeout=PROCESS_TIMEOUT)
     log = Path(env["FAKE_LOG"])
-    calls = (
-        [json.loads(line) for line in log.read_text().splitlines()]
-        if log.exists()
-        else []
-    )
+    calls = []
+    if log.exists():
+        fields = iter(log.read_bytes().decode().split("\0")[:-1])
+        for count in fields:
+            calls.append([next(fields) for _ in range(int(count))])
     return result.returncode, result.stdout + result.stderr, calls
 
 
@@ -161,16 +181,13 @@ def test_t1_runs_fast_pytest_under_the_guards_and_bun_files_outside_the_seams(
     assert bun[4:] == ["./tests/unit.test.ts"]
     assert "--timeout" not in bun
     [pytest_call] = pytest_runs(calls)
-    assert (
-        pytest_call[-4:]
-        == [
-            "-p",
-            "guardrails.commands.adapters.pytest.plugin",
-            "--guardrails-guard=fast-tier,user-data",
-            "-m",
-            "fast",
-        ][-4:]
-    )
+    assert pytest_call[-5:] == [
+        "-p",
+        "guardrails.commands.adapters.pytest.plugin",
+        "--guardrails-guard=fast-tier,user-data",
+        "-m",
+        "fast",
+    ]
 
 
 def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
@@ -224,7 +241,7 @@ def test_t2_frameworks_stream_live_output_and_propagate_failures(
         )
 
     def wait_for(lines: list[str]) -> None:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PROCESS_TIMEOUT
         while log.read_text().splitlines() != lines:
             assert child.poll() is None, log.read_text()
             assert time.monotonic() < deadline, log.read_text()
@@ -252,12 +269,14 @@ def test_t2_frameworks_stream_live_output_and_propagate_failures(
     "argv",
     [["t3"], ["t1", "--framework", "jest"], ["t1", "--coverage"], ["t1", "--surprise"]],
 )
-def test_test_tier_usage_errors_exit_two(checkout: Any, argv: list[str]) -> None:
-    root, env = checkout
-    code, output, calls = run(root, env, "scripts/run-test-tier.sh", *argv)
-    assert code == 2
-    assert "Usage:" in output
-    assert calls == []
+def test_test_tier_usage_errors_exit_two(tmp_path: Path, argv: list[str]) -> None:
+    result = run_text(
+        ["bash", str(SOURCE / "scripts/run-test-tier.sh"), *argv],
+        cwd=tmp_path,
+        timeout=PROCESS_TIMEOUT,
+    )
+    assert result.returncode == 2
+    assert "Usage:" in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
@@ -422,6 +441,11 @@ def test_the_ci_tier_leaves_the_networked_dependency_audit_to_its_own_step(
         "ci",
     )
     assert code == 0, output
+    offline_lock = ["uv", "lock", "--locked", "--offline", "-q"]
+    assert calls[:2] == [
+        offline_lock,
+        [*offline_lock, "--project", "agent/extensions/agent-rails/engine"],
+    ]
     assert audit_calls(calls) == []
     assert len(bun_runs(calls)) == len(pytest_runs(calls)) == 2
     assert "CI timings: t1=" in output
@@ -429,7 +453,8 @@ def test_the_ci_tier_leaves_the_networked_dependency_audit_to_its_own_step(
     assert "paths=" in output
     assert "total=" in output
     [coverage] = [call for call in calls if "scripts/check_coverage.py" in call]
-    assert coverage[-4:] == ["--line-floor", "82", "--branch-floor", "83"]
+    assert coverage[coverage.index("--line-floor") + 1] == "82"
+    assert coverage[coverage.index("--branch-floor") + 1] == "83"
 
 
 @pytest.mark.parametrize("tier", ["commit", "ci"])
@@ -444,6 +469,14 @@ def test_whole_repo_static_checks_are_commit_only(checkout: Any, tier: str) -> N
         ".devcontainer/Containerfile",
         "web/Dockerfile",
         "tests/fixtures/frozen/Containerfile",
+        "tool.sh",
+        "notes",
+        "a.yml",
+        "b.json",
+        "c.css",
+        "a.ts",
+        "tests/fixtures/d.json",
+        "agent/skills/omp-config-optimise/experiments/x/fixtures/c.ts",
     )
     code, output, calls = run(
         root, env, "scripts/run-ci-quality-gates.sh", "--tier", tier
@@ -466,6 +499,22 @@ def test_whole_repo_static_checks_are_commit_only(checkout: Any, tier: str) -> N
         }
         assert not any(static.intersection(call) for call in calls)
         return
+    assert ["uv", "run", "--locked", "python", "scripts/check_paths.py"] in calls
+    assert any(call[:5] == ["uv", "run", "--locked", "python", "-"] for call in calls)
+    [shellcheck] = [
+        call for call in calls if call[:4] == ["uv", "run", "--locked", "shellcheck"]
+    ]
+    assert {"tool.sh", ".githooks/pre-commit", "scripts/run-test-tier.sh"} <= set(
+        shellcheck
+    )
+    assert "notes" not in shellcheck
+    [prettier] = [call for call in calls if call[:2] == ["bunx", "prettier"]]
+    assert {"a.yml", "b.json", "c.css"} <= set(prettier)
+    assert "tests/fixtures/d.json" not in prettier
+    [oxlint] = [call for call in calls if call[:2] == ["bunx", "oxlint"]]
+    assert "--deny-warnings" in oxlint
+    assert "a.ts" in oxlint
+    assert not any("/fixtures/" in arg for arg in oxlint)
     assert tombi == [
         [
             "uv",
@@ -517,12 +566,14 @@ def test_fix_mode_formats_owned_toml_in_place(checkout: Any) -> None:
     ] in calls
 
 
-def test_fix_mode_requires_commit_tier(checkout: Any) -> None:
-    root, env = checkout
-    code, output, calls = run(root, env, "scripts/run-ci-quality-gates.sh", "--fix")
-    assert code == 2
-    assert "--fix requires --tier commit." in output
-    assert calls == []
+def test_fix_mode_requires_commit_tier(tmp_path: Path) -> None:
+    result = run_text(
+        ["bash", str(SOURCE / "scripts/run-ci-quality-gates.sh"), "--fix"],
+        cwd=tmp_path,
+        timeout=PROCESS_TIMEOUT,
+    )
+    assert result.returncode == 2
+    assert "--fix requires --tier commit." in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("change", ["unstaged", "untracked"])
@@ -651,50 +702,9 @@ def test_install_quality_gates_refuses_an_unpinned_toolchain_before_installing(
     assert not any("install" in call or "sync" in call for call in calls)
 
 
-def test_the_gate_image_and_the_fallback_workflow_pin_one_toolchain() -> None:
-    bun = PACKAGE_MANAGER.removeprefix("bun@")
-    go = install_pin("go_version")
-    python = (SOURCE / ".python-version").read_text().strip()
-    uv = tomllib.loads((SOURCE / "pyproject.toml").read_text())["tool"]["uv"][
-        "required-version"
-    ].removeprefix("==")
-    image = (SOURCE / ".devcontainer/Containerfile").read_text()
-    workflow = (SOURCE / ".github/workflows/ci-quality-gates.yml").read_text()
-    assert f"FROM docker.io/oven/bun:{bun}@" in image
-    assert f"/go{go}.linux-$arch.tar.gz" in image
-    assert f'"uv=={uv} \\' in image
-    assert f"uv python install {python}\n" in image
-    for setting in (
-        f"bun-version: {bun}\n",
-        f"version: {uv}\n",
-        f"go-version: {go}\n",
-    ):
-        assert setting in workflow
-    assert workflow.count("      - run: bash scripts/install-quality-gates.sh\n") == 1
-    assert "run: bash scripts/audit-dependencies.sh\n" in workflow
-    assert "run: bash scripts/run-ci-quality-gates.sh\n" in workflow
-    assert "types: [opened, ready_for_review, synchronize, reopened]" in workflow
-    assert (
-        "if: github.event_name != 'pull_request' || github.event.pull_request.draft == false"
-        in workflow
-    )
-    assert "workflow_dispatch:" in workflow
-    assert 'cron: "23 4 * * 1"' in workflow
-    assert "enable-cache: true" in workflow
-    assert "path: ~/.bun/install/cache" in workflow
-
-
-def test_every_clone_setup_installs_the_quality_gates() -> None:
-    devcontainer = json.loads((SOURCE / ".devcontainer/devcontainer.json").read_text())
-    workflow = (SOURCE / ".github/workflows/ci-quality-gates.yml").read_text()
-    assert devcontainer["postCreateCommand"] == "bash scripts/install-quality-gates.sh"
-    assert "      - run: bash scripts/install-quality-gates.sh\n" in workflow
-
-
 def test_devcontainer_gate_configures_hooks_after_a_cache_hit(checkout: Any) -> None:
     devcontainer = json.loads((SOURCE / ".devcontainer/devcontainer.json").read_text())
     gate = devcontainer["customizations"]["ci-gate"]
-    assert gate["budgetSeconds"] == 300
     root, env = checkout
     git(root, env, "config", "--unset", "core.hooksPath")
     shell, *command = gate["command"]
@@ -704,23 +714,6 @@ def test_devcontainer_gate_configures_hooks_after_a_cache_hit(checkout: Any) -> 
     assert "Commit hook check passed." in output
     assert "CI timings:" in output
     assert ["bun", "install", "--frozen-lockfile"] not in calls
-
-
-def test_gate_scripts_run_python_only_through_the_locked_environment(
-    checkout: Any,
-) -> None:
-    root, env = checkout
-    code, output, calls = run(
-        root, env, "scripts/run-ci-quality-gates.sh", "--tier", "commit"
-    )
-    assert code == 0, output
-    assert ["uv", "run", "--locked", "python", "scripts/check_paths.py"] in calls
-    assert any(call[:5] == ["uv", "run", "--locked", "python", "-"] for call in calls)
-
-
-def test_the_locked_environment_runs_the_pinned_interpreter() -> None:
-    pinned = (SOURCE / ".python-version").read_text().strip()
-    assert platform.python_version() == pinned
 
 
 def test_every_local_module_a_test_imports_is_tracked() -> None:

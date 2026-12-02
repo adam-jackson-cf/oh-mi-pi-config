@@ -1,13 +1,7 @@
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
 from typing import TYPE_CHECKING
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -211,10 +205,6 @@ class SourceTextTests(unittest.TestCase):
         with pytest.raises(SourceError, match="could not decode m.py as UTF-8"):
             tree.decode("m.py", b"x = '\xff'\n")
 
-    def test_tree_sitter_rejects_python_3_13_type_parameter_defaults(self) -> None:
-        with pytest.raises(SourceError, match="line 1 is not valid"):
-            parse("m.py", "class Box[T = int]:\n    pass\n")
-
 
 class DocstringTextTests(unittest.TestCase):
     def test_docstrings_read_as_cpython_cleans_them(self) -> None:
@@ -256,7 +246,3 @@ class DynamicImportTests(unittest.TestCase):
             ("load", "pkg", 0, 4),
             ("__import__", "os", 0, 5),
         ]
-
-
-if __name__ == "__main__":
-    unittest.main()

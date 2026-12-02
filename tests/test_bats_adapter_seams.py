@@ -1,21 +1,16 @@
 from __future__ import annotations
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
-
 import pytest
 
-from guardrails.commands.adapters.bats.conformance import run_conformance
+from guardrails.commands.adapters.bats.conformance import run_cases, run_conformance
 from guardrails.commands.adapters.bats.dialect import DIALECT, guard_evidence
 from guardrails.commands.adapters.bats.run import run_tier
-from guardrails.commands.adapters.conformance import load_cases
+from guardrails.commands.adapters.bats.syntax import vocabulary
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
 from guardrails.test_report.junit import parse_report
 
 pytestmark = pytest.mark.seam
@@ -31,17 +26,6 @@ cat > "$2/report.xml" <<'XML'
 XML
 echo receipt > "$LIVE_HOME/receipt.txt"
 """
-
-
-class BatsConformanceTests(unittest.TestCase):
-    def test_every_case_passes_or_is_not_expressible_or_needs_bats(self) -> None:
-        results = run_conformance([], config={})
-        assert len(results) == len(load_cases())
-        for result in results:
-            with self.subTest(case=result.case_id):
-                assert result.passed or result.detail.startswith(
-                    "not run: bats is not on PATH"
-                ), result.detail
 
 
 class BatsRunTests(unittest.TestCase):
@@ -102,5 +86,26 @@ class BatsRunTests(unittest.TestCase):
             run_tier(Path(scratch), {}, "t1", Path(scratch) / "t1.xml")
 
 
-if __name__ == "__main__":
-    unittest.main()
+def bats_runtime_params() -> list[str]:
+    unsupported = vocabulary()["not_expressible"]
+    return [
+        case["id"]
+        for case in load_cases()
+        if case["evidence"] in RUNTIME_EVIDENCE
+        and (case["evidence"] != "run-report" or case["id"] in unsupported)
+    ]
+
+
+@pytest.mark.parametrize("case_id", bats_runtime_params())
+def test_runtime_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id], config={})
+    assert result.passed, result.detail
+
+
+def test_missing_bats_reports_a_prerequisite(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "")
+    findings = run_cases(["t1-clean"], config={})
+    assert [finding.rule_id for finding in findings] == [
+        "GUARDRAILS.adapter-prerequisite"
+    ]
+    assert "bats is not on PATH" in findings[0].message
