@@ -25,7 +25,7 @@ import {
 	type ReviewTransport,
 } from "./lib/session-rails.ts";
 import { engineRun } from "./lib/engine-run.ts";
-import { registerOwnerSurface } from "./lib/onboarding.ts";
+import { registerOwnerCommands } from "./lib/owner-surface.ts";
 import {
 	COMMIT_CHECKS_TIMEOUT_MS, Snapshot, evalReason, pinSettings, protectedPathReason, shellStateReason,
 	type Protection,
@@ -533,8 +533,8 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		checks: { config: guardrailsConfigCheckCommand, check: guardrailsCommand, index: guardrailsIndexCommand, structure: guardrailsStructureCommand },
 		loadError: () => loadError,
 	});
-	// The owner's surface for the repo config: /agentrails, the agentrails_config tool and the $approve/$revoke lines.
-	registerOwnerSurface(pi, {
+	// The owner surface includes repo configuration, approvals and PR landing.
+	registerOwnerCommands(pi, {
 		check: { argv: defaultConfigCheckCommand }, review: { argv: engineRun(guardrailsProject, ["guardrails", "shadow-review"]) },
 		engineDir: guardrailsProject, skillsDir: join(import.meta.dir, "skills"), session: stateFor,
 	});
