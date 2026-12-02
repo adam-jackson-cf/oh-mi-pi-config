@@ -11,7 +11,7 @@ In a repository with a GitHub origin and no valid config, the rails refuse commi
 until the owner runs `/agentrails onboard`; while it onboards, the owner merges the bootstrap PR.
 
 The assigned writer commits, pushes, writes the description and opens the PR. Main merges it under
-[merge authority](merge-and-recover.md#merge-authority).
+[merge authority](merge-and-recover.md#ship).
 
 ## Model and owner authority
 

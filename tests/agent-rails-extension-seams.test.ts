@@ -7,7 +7,7 @@ import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { machineName, storePath, withStore } from "../agent/extensions/agent-rails/lib/decision-store.ts";
-import { commitForm, harness, execute, reasonOf, isBlocked, repoCommand, ciHead, greenCi, mockPrCi, forbidGh, askAutonomy, ciGate, ciRunner, harnessConfig, type Input, originRemote, structureResult, railsConfig, watchedStructureCall } from "./agent-rails-seams.harness.ts";
+import { commitForm, harness, execute, reasonOf, isBlocked, repoCommand, ciHead, greenCi, mockPrCi, forbidGh, askAutonomy, ciGate, ciRunner, harnessConfig, type Input, originRemote, railsConfig } from "./agent-rails-seams.harness.ts";
 
 function assertRefused(result: Parameters<typeof reasonOf>[0], fragment: string): void {
 	assert.equal(isBlocked(result), true, fragment);
@@ -487,61 +487,6 @@ test("path checks keep ignored files excluded when a path crosses a symlink", as
 	} finally { h.cleanup(); rmSync(outside, { recursive: true, force: true }); }
 });
 
-test("agent-rails merge requires a valid exact-head structure result and blocks every enforced finding, never a shadow one", async () => {
-	const h = harness();
-	try {
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
-		const command = `gh pr merge 3 --rebase --match-head-commit ${ciHead}`;
-		assert.equal(await h.call("bash", { command }), undefined, "an unconfigured repository is outside the rails");
-		h.govern();
-
-		const missing = await h.call("bash", { command });
-		assert.equal(isBlocked(missing), true);
-		assert.ok(reasonOf(missing).includes(`no valid structure_review() result for ${ciHead}`));
-		await structureResult(h);
-		const path = join(h.root, ".git/omp-structure", `${ciHead}.json`);
-		const watched = (content: string) => watchedStructureCall(h, () => writeFileSync(path, content));
-		writeFileSync(path, readFileSync(path, "utf8") + "\n");
-		assert.ok(reasonOf(await h.call("bash", { command })).includes("not written by a structure_review() call the rails saw"), "a result written outside a watched structure_review() call is not evidence");
-		for (const content of [
-			"{broken",
-			JSON.stringify({ head: "b".repeat(40), halt: false, status: "pass", findings: [] }),
-			JSON.stringify({ head: ciHead, halt: "false", status: "pass", findings: [] }),
-			JSON.stringify({ head: ciHead, halt: false, status: "shadow", findings: [] }),
-			JSON.stringify({ head: ciHead, halt: true, status: "blocked", findings: [{ item: "u", question: "q", mode: "enforced", status: "ready", score: 0.9, threshold: 0.7 }] }),
-			JSON.stringify({ head: ciHead, halt: false, status: "pass", findings: [{ item: "u", question: "q", mode: "enforced", score: 0.9, threshold: 0.7 }] }),
-			JSON.stringify({ head: ciHead, halt: false, status: "pass", findings: [{ item: "u", question: "q", score: 0.9, threshold: 0.7 }] }),
-			JSON.stringify({ head: ciHead, halt: false, status: "pass", findings: [{ item: "u", question: "q", mode: "advisory", score: 0.9, threshold: 0.7 }] }),
-			JSON.stringify({ head: ciHead, halt: false, status: "blocked", findings: [] }),
-		]) {
-			await watched(content);
-			assert.equal((await h.call("bash", { command }))?.block, true);
-		}
-		const finding = { item: "src/orders/report.py", question: "consumer_placement", mode: "enforced", score: 0.9, threshold: 0.7 };
-		const shadow = { item: "src/orders/models/order.py", question: "technical_kind_grouping", mode: "shadow", language: "python", score: 0.95, threshold: 0.7 };
-		await watched(JSON.stringify({ head: ciHead, halt: true, status: "blocked", findings: [finding, shadow] }));
-		const blocked = await h.call("bash", { command });
-		assert.equal(isBlocked(blocked), true);
-		assert.ok(reasonOf(blocked).includes("src/orders/report.py: consumer_placement"));
-		assert.ok(!reasonOf(blocked).includes("technical_kind_grouping"), "a shadow finding is never a merge block");
-		assert.ok(reasonOf(blocked).includes("fix them and rerun structure_review() on the new head"));
-		h.unconfigure();
-		assert.equal(await h.call("bash", { command }), undefined, "a removed config takes the merge outside the rails");
-		h.govern();
-		await watched(JSON.stringify({ head: ciHead, halt: false, status: "incomplete",
-			findings: [], errors: ["judge offline"] }));
-		assert.ok(reasonOf(await h.call("bash", { command })).includes("is incomplete (judge offline)"), "an incomplete review never admits a merge");
-		await watched(JSON.stringify({ head: ciHead, halt: false, status: "pass", findings: [shadow] }));
-		assert.equal(await h.call("bash", { command }), undefined, "shadow findings alone admit the merge");
-		const scored = { probability: 0.1, score: 0.1, outcome: "no", digest: "d" };
-		await watched(JSON.stringify({ head: ciHead, halt: false, status: "pass", findings: [],
-			pairs: { "a.py::x<>b.py::y": scored }, kind_files: { "app/models/a.py": scored }, consumers: {}, home_fits: {}, home_folders: {} }));
-		assert.equal(await h.call("bash", { command }), undefined, "a result carrying its scored pairs and files admits the merge");
-		await structureResult(h);
-		assert.equal(await h.call("bash", { command }), undefined);
-	} finally { h.cleanup(); }
-});
-
 test.each([
 	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }] },
 	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "external", state: "PENDING" }] },
@@ -553,20 +498,19 @@ test.each([
 		h.config({ ci: { enabled: false } });
 		h.govern();
 
-		await structureResult(h);
 		mockPrCi(h, [...scenario.rollup], { head: ciHead, selector: "3" });
 		assert.equal(await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` }), undefined);
 	} finally { h.cleanup(); }
 });
 
-const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). Submit and wait: python3 ${ciRunner} submit ci-gate base-owner/base-repo ${ciHead}, then python3 ${ciRunner} wait ci-gate base-owner/base-repo ${ciHead} --context gate; see skill://git-tool/references/merge-and-recover.md for failures.`;
+const requiredRefusal = (state: string) => `Agent rails: required CI context "gate" is ${state} for ${ciHead} in base-owner/base-repo (runner ci-gate). After babysitting is clean, submit once if no run exists: python3 ${ciRunner} submit ci-gate base-owner/base-repo ${ciHead}. Wait with python3 ${ciRunner} wait ci-gate base-owner/base-repo ${ciHead} --context gate. see skill://git-tool/references/merge-and-recover.md for failures.`;
 test.each([
 	{ name: "missing among other green checks", rollup: [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], state: "missing" },
 	{ name: "missing with no checks", rollup: [], state: "missing" },
 	{ name: "pending StatusContext", rollup: [{ __typename: "StatusContext", context: "gate", state: "PENDING" }], state: "PENDING" },
 	{ name: "failed StatusContext", rollup: [{ __typename: "StatusContext", context: "gate", state: "FAILURE" }], state: "FAILURE" },
-	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "FAILURE" }], state: "COMPLETED/FAILURE" },
-	{ name: "pending CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "QUEUED", conclusion: null }], state: "QUEUED/" },
+	{ name: "failed CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "FAILURE" }], state: "FAILURE" },
+	{ name: "pending CheckRun", rollup: [{ __typename: "CheckRun", name: "gate", status: "QUEUED", conclusion: null }], state: "QUEUED" },
 	{ name: "success as StatusContext", rollup: [
 		{ __typename: "StatusContext", context: "gate", state: "SUCCESS" },
 		{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" },
@@ -584,7 +528,6 @@ test.each([
 		h.config(ciGate);
 		h.govern();
 
-		await structureResult(h);
 		mockPrCi(h, [...scenario.rollup], { head: ciHead, selector: "3", url: "https://github.com/base-owner/base-repo/pull/3" });
 		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
 		if ("state" in scenario) {
@@ -653,7 +596,6 @@ test.each(["git@github.com:OWNER/REPO.git", "https://github.com/owner/repo.git"]
 		h.config(ciGate);
 		h.govern();
 
-		await structureResult(h);
 		const url = "https://github.com/other/checkout/pull/3";
 		mockPrCi(h, [{ __typename: "StatusContext", context: "gate", state: "SUCCESS" }], { head: ciHead, selector: url, url });
 		const result = await h.call("bash", { command: `gh pr merge ${url} --rebase --match-head-commit ${ciHead}` });
@@ -669,7 +611,6 @@ test("PR URL selector accepts the checkout repository case-insensitively", async
 		h.config(ciGate);
 		h.govern();
 
-		await structureResult(h);
 		const url = "https://github.com/owner/repo/pull/3";
 		mockPrCi(h, [{ __typename: "StatusContext", context: "gate", state: "SUCCESS" }], { head: ciHead, selector: url });
 		assert.equal(await h.call("bash", { command: `gh pr merge ${url} --rebase --match-head-commit ${ciHead}` }), undefined);
@@ -682,7 +623,6 @@ test("required context blocks merge despite a structure review pass", async () =
 		h.govern();
 		h.config(ciGate);
 
-		await structureResult(h);
 		mockPrCi(h, [{ __typename: "CheckRun", name: "audit-packages", status: "COMPLETED", conclusion: "SUCCESS" }], { head: ciHead, selector: "3" });
 		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
 		assert.equal(isBlocked(result), true, "the required context must block merge despite a structure review pass");
@@ -696,7 +636,6 @@ test("PR query contract: requests the PR URL", async () => {
 		await originRemote(h);
 		h.govern();
 
-		await structureResult(h);
 		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
 		const exec = h.api.exec.bind(h.api);
 		let fields: string | undefined;
@@ -705,7 +644,7 @@ test("PR query contract: requests the PR URL", async () => {
 			return exec(command, args, options);
 		};
 		assert.equal(await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` }), undefined);
-		assert.equal(fields, "number,headRefOid,baseRefName,headRefName,state,statusCheckRollup,url");
+		assert.equal(fields, "number,title,body,state,headRefOid,baseRefOid,url,files,statusCheckRollup,baseRefName,headRefName");
 	} finally { h.cleanup(); }
 });
 
@@ -714,7 +653,6 @@ test("a merge reports a gh failure while reading the PR", async () => {
 	try {
 		h.govern();
 
-		await structureResult(h);
 		mockPrCi(h, [], { head: ciHead, selector: "3", failure: "not authenticated" });
 		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
 		assert.ok(reasonOf(result).includes("cannot read PR head/CI via gh: not authenticated"), String(result?.reason));
@@ -727,7 +665,6 @@ test.each(["head mismatch", "red CI", "green CI"])("merge CI gate: %s", async sc
 		h.config({ ci: { enabled: true, runner: "github-actions", requiredContext: "test" } });
 		h.govern();
 
-		await structureResult(h);
 		const head = scenario === "head mismatch" ? "b".repeat(40) : ciHead;
 		mockPrCi(h, scenario === "red CI"
 			? [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }] : greenCi, { head, selector: "3" });
@@ -735,7 +672,7 @@ test.each(["head mismatch", "red CI", "green CI"])("merge CI gate: %s", async sc
 		if (scenario === "green CI") assert.equal(result, undefined);
 		else {
 			assert.equal(isBlocked(result), true);
-			const fragment = scenario === "head mismatch" ? `PR head is ${head}, not ${ciHead}; merge the current head` : 'required CI context "test" is COMPLETED/FAILURE';
+			const fragment = scenario === "head mismatch" ? `PR head is ${head}, not ${ciHead}; merge the current head` : 'required CI context "test" is FAILURE';
 			assert.equal(reasonOf(result).includes(fragment), true, fragment);
 		}
 	} finally { h.cleanup(); }
@@ -758,7 +695,6 @@ test("autonomy.merge ask refuses a structured merge until the owner approves tha
 		h.config({ ...ciGate, autonomy: { merge: "ask" } });
 		h.govern();
 
-		await structureResult(h);
 		mockPrCi(h, [{ __typename: "StatusContext", context: "gate", state: "SUCCESS" }], { head: ciHead, selector: "agent/test" });
 		const command = `gh pr merge agent/test --rebase --match-head-commit ${ciHead}`;
 		const refused = reasonOf(await h.call("bash", { command }));
@@ -785,17 +721,6 @@ test.each([
 		const result = await h.call("bash", { command: `gh pr merge 3 ${scenario.args}` });
 		assert.equal(isBlocked(result), true);
 		assert.equal(reasonOf(result).includes(scenario.fragment), true, scenario.fragment);
-	} finally { h.cleanup(); }
-});
-
-test("merge diagnostics gate: missing structure review result", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
-		const result = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
-		assert.equal(isBlocked(result), true);
-		assert.equal(reasonOf(result).includes(`no valid structure_review() result for ${ciHead}`), true);
 	} finally { h.cleanup(); }
 });
 
@@ -868,9 +793,7 @@ test("linked worktrees resolve the main checkout's config", async () => {
 		assert.equal(existsSync(join(linked, ".agentrails")), false, "the linked worktree holds no config of its own");
 		const head = (await execute("git", ["rev-parse", "HEAD"], { cwd: linked })).stdout.trim();
 		mockPrCi({ ...h, root: linked }, greenCi, { head, selector: "3" });
-		const blocked = await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit=${head}` });
-		assert.ok(reasonOf(blocked).includes(join(realpathSync(h.root), ".git", "omp-structure", `${head}.json`)),
-			`the result file lives in the shared Git common directory: ${blocked?.reason}`);
+		assert.equal(await h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit=${head}` }), undefined);
 	} finally { h.cleanup(); rmSync(linked, { recursive: true, force: true }); }
 });
 
@@ -960,7 +883,7 @@ test("structured merges refuse --admin before reading the PR", async () => {
 	} finally { h.cleanup(); }
 });
 
-test("without a matching merge policy a merge must rebase and have a structure review", async () => {
+test("without a matching merge policy a merge must rebase", async () => {
 	const h = harness();
 	try {
 		h.govern();
@@ -969,9 +892,7 @@ test("without a matching merge policy a merge must rebase and have a structure r
 			const refused = await h.call("bash", { command: `gh pr merge 3 ${flags} --match-head-commit ${ciHead}` });
 			assert.ok(reasonOf(refused).includes("the default policy merges with --rebase"), flags);
 		}
-		assert.ok(reasonOf(await h.call("bash", { command: `gh pr merge 3 -r --match-head-commit ${ciHead}` })).includes("no valid structure_review() result"));
 
-		await structureResult(h);
 		assert.equal(await h.call("bash", { command: `gh pr merge 3 -r --match-head-commit ${ciHead}` }), undefined);
 	} finally { h.cleanup(); }
 });
@@ -1013,19 +934,7 @@ test("gates.commitChecks and gates.pathCheck switch the commit checks and the pa
 	} finally { h.cleanup(); rmSync(scratch, { recursive: true, force: true }); }
 });
 
-test("gates.structureReview controls structure review for the default merge policy", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
-		const merge = () => h.call("bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` });
-		assert.ok(reasonOf(await merge()).includes("no valid structure_review() result"));
-		h.config({ gates: { structureReview: false } });
-		assert.equal(await merge(), undefined);
-	} finally { h.cleanup(); }
-});
-
-test("matching sync and bot merge policies set the method and skip structure review", async () => {
+test("matching sync and bot merge policies set the method", async () => {
 	const h = harness();
 	try {
 		h.govern();
@@ -1048,7 +957,7 @@ test("matching sync and bot merge policies set the method and skip structure rev
 		assert.equal(await merge("--rebase"), undefined);
 		for (const pr of [{ ...sync, base: "main" }, { ...sync, headRef: "agent/feature" }]) {
 			mockPrCi(h, greenCi, pr);
-			assert.ok(reasonOf(await merge("--rebase")).includes("no valid structure_review() result"));
+			assert.equal(await merge("--rebase"), undefined);
 		}
 	} finally { h.cleanup(); }
 });

@@ -1,5 +1,6 @@
 {
   "commands": {},
+  "gates": { "localReview": true },
   "checkers": {},
   "structure": {
     "owners": {

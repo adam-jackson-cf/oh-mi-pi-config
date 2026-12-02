@@ -59,7 +59,6 @@ CHECKED_SECTIONS = (
 PERMISSIONS = ("allowed", "ask")
 AUTONOMY_ACTIONS = ("branch", "pr", "merge")
 CI_RUNNERS = ("github-actions", "ci-gate")
-GATE_KEYS = ("commitChecks", "pathCheck", "structureReview", "audit", "rules")
 APPROVAL_KINDS = ("budget", "skip", "exemption")
 NOT_CONFIGURABLE = frozenset({"in-scope/ask_first", "dependency-severity/impact"})
 MERGE_METHODS = ("rebase", "merge")
@@ -740,10 +739,17 @@ SECTION_VALIDATORS: dict[str, Validator] = {
         action: _leaf(_one_of(PERMISSIONS)) for action in AUTONOMY_ACTIONS
     }),
     "ci": CI,
-    "gates": _strict({
-        **{key: BOOLEAN for key in GATE_KEYS if key != "rules"},
-        "rules": _rules,
-    }),
+    "gates": _strict(
+        {
+            **{
+                key: BOOLEAN
+                for key in section_schema.GATE_KEYS
+                if key not in {"rules", "localReview"}
+            },
+            "rules": _rules,
+        },
+        {"localReview": BOOLEAN},
+    ),
     "judgments": _judgments,
     "mergePolicies": _list_of(
         _strict({

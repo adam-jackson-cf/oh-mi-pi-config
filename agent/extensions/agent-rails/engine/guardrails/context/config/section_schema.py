@@ -47,6 +47,8 @@ class ConfigValueError(Exception):
     """A config value a checker needs (e.g. tests.adapters) cannot drive the run."""
 
 
+GATE_KEYS = ("commitChecks", "pathCheck", "localReview", "audit", "rules")
+
 OPTIONAL_MARK = "?"
 MACHINE = {
     "id": "text",

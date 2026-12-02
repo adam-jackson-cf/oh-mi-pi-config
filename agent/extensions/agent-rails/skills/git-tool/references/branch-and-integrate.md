@@ -35,10 +35,9 @@ The assigned writer performs these steps:
    No routine rebase is needed; [merge-and-recover](merge-and-recover.md) owns rebase conditions.
 3. Read [PR description](pr-description.md) and write the complete body. Use existing reported evidence only;
    unavailable comparable measurements are `baseline unavailable`.
-4. Open the actual PR with the prepared body, concise title, resolved base and agent branch head.
-   Use GitHub `pr_create` when available, otherwise authenticated `gh pr create`; never use `fill` instead of the body.
-5. With `ci.enabled`, submit and wait for exact-head CI under [the CI contract](merge-and-recover.md#ci-waits-errors-and-fallbacks).
-   Repair genuine red checks as the writer; infrastructure incidents follow that contract, never a gate waiver.
-6. Return the created PR URL, exact head, description, CI evidence and outstanding limitations, with no pending
-   writer edits. This is the ready-PR handoff. Main continues with [merge-and-recover](merge-and-recover.md),
-   without asking for merge permission unless `autonomy.merge` is `ask`.
+4. Open the PR with `gh pr create`, a concise title, the prepared body, the resolved base and the agent branch.
+   Use `--draft` when `ci.runner` is `github-actions` so a ready-only workflow waits for the qualified head.
+5. Babysit the open PR. Address active review threads, changes requested, local Sol findings and enforced Jev findings.
+   Push repairs, then qualify the resulting head. The PR description should carry enough concrete verification for Jev before CI.
+6. Once babysitting is clean, share the PR URL and exact qualified head with main. Main continues through
+   [CI and shipping](merge-and-recover.md#ci-waits-errors-and-fallbacks), using any already-started run for that head.

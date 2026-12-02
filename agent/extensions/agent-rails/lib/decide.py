@@ -1,7 +1,7 @@
 """The rails' entry to the judgment registry in lib/rails_kernel.py.
 
 Usage: python decide.py questions <judgment> | record <judgment> <request.json>
-| error <judgment> <request.json>
+| error <judgment> <request.json> | structure-plan | structure-record <request.json>
 
 The process cwd is the rail's (the session's): its repo config sets the effective judgment modes.
 """

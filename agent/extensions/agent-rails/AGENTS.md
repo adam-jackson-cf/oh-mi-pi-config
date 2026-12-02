@@ -10,8 +10,8 @@ schema. A change that conflicts with one needs the owner's explicit decision fir
 - Check and design only code the repository owns; exclude third-party code at the boundary with
   origin evidence (details: `skills/setup-repo-proofs/references/design-principles.md` principle
   7, when changing scope, typing or adapter code).
-- Quality checkers run at commit. The repository hook runs `commands.commit` once. Repo tests prove
-  repo checkers; guardrails tests prove harness checkers.
+- Local Sol reviews PRs automatically. Quality checkers run at commit. The repository hook runs
+  `commands.commit` once. Repo tests prove repo checkers; guardrails tests prove harness checkers.
 - Commit checks judge the whole staged diff, every path, segment and definition it adds or
   modifies. A finding on a file the change did not touch reports only what the change introduced. A
   full-repository scan (`check --all`) runs only on the owner's request; the dependency audit alone

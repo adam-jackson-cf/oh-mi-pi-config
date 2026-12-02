@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { z, type ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { parseOrigin } from "./git-paths.ts";
 import type { AgentRailsConfig, MergePolicy } from "./repo-config.ts";
 import {
@@ -463,7 +463,7 @@ function ghCommandReason(action: GitAction): Refusal | undefined {
 		: undefined;
 }
 
-type AppliedPolicy = Omit<MergePolicy, "base" | "headPrefix"> & { source: string; matched: boolean };
+type AppliedPolicy = Omit<MergePolicy, "base" | "headPrefix"> & { source: string };
 /** The policy for a PR with no matching mergePolicies entry. */
 const DEFAULT_MERGE_POLICY: Omit<MergePolicy, "base" | "headPrefix"> = { method: "rebase" };
 const METHOD_FLAGS = new Map([["--rebase", "rebase"], ["-r", "rebase"], ["--merge", "merge"], ["-m", "merge"], ["--squash", "squash"], ["-s", "squash"]]);
@@ -477,8 +477,8 @@ function adminMergeReason(args: string[]): Refusal | undefined {
 /** The config's first mergePolicies entry for the PR's base and head branch, else the default. */
 function mergePolicyFor(policies: MergePolicy[], base: string, head: string): AppliedPolicy {
 	const match = policies.find(policy => policy.base === base && head.startsWith(policy.headPrefix));
-	if (!match) return { ...DEFAULT_MERGE_POLICY, source: "the default policy", matched: false };
-	return { method: match.method, matched: true, source: `mergePolicies {base: ${match.base}, headPrefix: ${match.headPrefix}}` };
+	if (!match) return { ...DEFAULT_MERGE_POLICY, source: "the default policy" };
+	return { method: match.method, source: `mergePolicies {base: ${match.base}, headPrefix: ${match.headPrefix}}` };
 }
 
 function mergeMethodReason(args: string[], policy: AppliedPolicy): Refusal | undefined {
@@ -533,6 +533,96 @@ function prMergeReason(merge: PrMerge): Refusal | undefined {
 	if (merge.unknown) return refuse("merge-flag-unknown", `Agent rails: gh pr merge flag ${merge.unknown} is not one the rails know; use gh's documented merge flags.`);
 	if (merge.heads.length > 1) return refuse("merge-args-ambiguous", "Agent rails: gh pr merge takes one --match-head-commit; gh uses the last, so pass exactly one.");
 	return merge.selectors.length > 1 ? refuse("merge-args-ambiguous", "Agent rails: gh pr merge takes one PR selector.") : undefined;
+}
+
+const reviewQuery = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+	repository(owner: $owner, name: $repo) {
+		pullRequest(number: $number) {
+			headRefOid state reviewDecision
+			reviewThreads(first: 100, after: $cursor) {
+				pageInfo { hasNextPage endCursor }
+				nodes { isResolved isOutdated path line comments(first: 1) { nodes { body author { login } } } }
+			}
+		}
+	}
+}`;
+const reviewComment = z.object({ body: z.string(), author: z.object({ login: z.string() }).nullable() });
+const reviewPage = z.object({
+	errors: z.array(z.unknown()).optional(),
+	data: z.object({ repository: z.object({ pullRequest: z.object({
+		headRefOid: z.string(), state: z.string(),
+		reviewDecision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]).nullable(),
+		reviewThreads: z.object({
+			pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+			nodes: z.array(z.object({
+				isResolved: z.boolean(), isOutdated: z.boolean(), path: z.string(), line: z.number().nullable(),
+				comments: z.object({ nodes: z.array(reviewComment) }),
+			})),
+		}),
+	}) }) }),
+});
+
+type ReviewTarget = { repository: string; number: number; head: string };
+type ReviewPage = z.infer<typeof reviewPage>["data"]["repository"]["pullRequest"];
+type ReviewThread = ReviewPage["reviewThreads"]["nodes"][number];
+
+async function readReviewPage(pi: ExecApi, cwd: string, args: string[], cursor: string | null): Promise<ReviewPage> {
+	const result = await pi.exec("gh", [...args, ...(cursor === null ? [] : ["-f", `cursor=${cursor}`])], { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
+	if (result.code !== 0 || result.killed) throw new Error("gh api graphql failed");
+	const page = reviewPage.parse(JSON.parse(result.stdout));
+	if (page.errors?.length) throw new Error("GitHub reported GraphQL errors");
+	return page.data.repository.pullRequest;
+}
+
+function reviewStateReason(pr: ReviewTarget, current: ReviewPage): Refusal | undefined {
+	if (current.state !== "OPEN") return refuse("merge-pr-state", `Agent rails: PR #${pr.number} is ${current.state}; only an open PR can merge.`);
+	if (current.headRefOid !== pr.head) return refuse("merge-head-stale", `Agent rails: PR head changed to ${current.headRefOid}; recheck the current head.`);
+	return undefined;
+}
+
+function addReviewBlockers(blockers: Set<string>, page: ReviewPage): void {
+	if (page.reviewDecision === "CHANGES_REQUESTED") blockers.add("GitHub review decision is CHANGES_REQUESTED");
+	for (const thread of page.reviewThreads.nodes) {
+		if (!thread.isResolved && !thread.isOutdated) blockers.add(threadLabel(thread));
+	}
+}
+
+function threadLabel(thread: ReviewThread): string {
+	const comment = thread.comments.nodes[0];
+	const line = thread.line === null ? "" : `:${thread.line}`;
+	const snippet = comment?.body.replace(/\s+/g, " ").trim().slice(0, 200) ?? "";
+	return `${thread.path}${line} (@${comment?.author?.login ?? "unknown"}): ${snippet}`;
+}
+
+function nextCursor(page: ReviewPage, seen: Set<string>): string | null {
+	const { hasNextPage, endCursor } = page.reviewThreads.pageInfo;
+	if (!hasNextPage) return null;
+	if (!endCursor || seen.has(endCursor)) throw new Error("GitHub review thread pagination did not advance");
+	seen.add(endCursor);
+	return endCursor;
+}
+
+/** Review hygiene for an open PR, including threads after the first page. */
+export async function reviewThreadsReason(pi: ExecApi, cwd: string, pr: ReviewTarget): Promise<Refusal | undefined> {
+	const [owner, repo] = pr.repository.split("/");
+	const args = ["api", "graphql", "-f", `query=${reviewQuery}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `number=${pr.number}`];
+	const seen = new Set<string>();
+	const blockers = new Set<string>();
+	let cursor: string | null = null;
+	try {
+		do {
+			const page = await readReviewPage(pi, cwd, args, cursor);
+			const reason = reviewStateReason(pr, page);
+			if (reason) return reason;
+			addReviewBlockers(blockers, page);
+			cursor = nextCursor(page, seen);
+		} while (cursor !== null);
+	} catch (error) {
+		return refuse("merge-unresolved-comments", `Agent rails: cannot verify GitHub review threads for PR #${pr.number} at ${pr.head} (${String(error)}). Retry the review thread query.`);
+	}
+	return blockers.size ? refuse("merge-unresolved-comments",
+		`Agent rails: address the GitHub review blockers for PR #${pr.number}:\n- ${[...blockers].join("\n- ")}\nResolve the threads and obtain a fresh review when changes were requested.`,
+		`Agent rails: GitHub review blockers for PR #${pr.number}`) : undefined;
 }
 
 export { adminMergeReason, mergeMethodReason, mergePolicyFor, prMerge, prMergeReason, type AppliedPolicy, type DefaultBranches };

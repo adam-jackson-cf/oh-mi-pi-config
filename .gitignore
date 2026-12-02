@@ -203,6 +203,9 @@ tests/fixtures/*
 !tests/repo-config.test.ts
 !tests/repo-config-seams.test.ts
 !tests/agent-rails-onboarding-seams.test.ts
+!tests/agent-rails-pr-review-seams.test.ts
+!tests/agent-rails-review-threads.test.ts
+!tests/local-review.test.ts
 !tests/agent-rails-owner-approvals-seams.test.ts
 !tests/test_skill_references.py
 !tests/test_test_enforcement.py

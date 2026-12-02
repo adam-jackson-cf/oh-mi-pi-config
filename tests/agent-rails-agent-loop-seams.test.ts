@@ -131,9 +131,6 @@ async function agentRun(governed: boolean, turns: ScriptedCall[][]): Promise<Run
 		const ghLog = join(scratch, "gh-calls");
 		mkdirSync(join(home, ".omp/agent/extensions"), { recursive: true });
 		mkdirSync(stubs);
-		deployExtension(home, model.port ?? 0);
-		const view = JSON.stringify({ number: 1, headRefOid: head, baseRefName: "main", headRefName: "agent/unit", state: "OPEN", author: { login: "owner", is_bot: false }, statusCheckRollup: [], url: "https://github.com/owner/repo/pull/1" });
-		writeFileSync(join(stubs, "gh"), `#!/bin/sh\necho "$@" >> '${ghLog}'\n[ "$1 $2" = "pr view" ] && echo '${view}' && exit 0\nexit 1\n`, { mode: 0o755 });
 		const env = {
 			PATH: `${stubs}:${process.env["PATH"] ?? ""}`, HOME: home, TMPDIR: scratch,
 			XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"),
@@ -142,6 +139,17 @@ async function agentRun(governed: boolean, turns: ScriptedCall[][]): Promise<Run
 			GIT_COMMITTER_NAME: "agent", GIT_COMMITTER_EMAIL: "agent@example.invalid", ...uvDirs,
 		};
 		const { repo, remote } = cloneWithRemote(scratch, env);
+		deployExtension(home, model.port ?? 0);
+		const base = run(["git", "rev-parse", "HEAD"], repo, env).trim();
+		const view = JSON.stringify({ number: 1, title: "Fix checkout", body: "Restore checkout after cancellation",
+			headRefOid: head, baseRefOid: base, baseRefName: "main", headRefName: "agent/unit", state: "OPEN", files: [],
+			statusCheckRollup: [], url: "https://github.com/owner/repo/pull/1" });
+		const review = JSON.stringify({ data: { repository: { pullRequest: { headRefOid: head, state: "OPEN",
+			reviewDecision: "CHANGES_REQUESTED", reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+		} } } });
+		writeFileSync(join(stubs, "gh"), `#!/bin/sh\necho "$@" >> '${ghLog}'\n` +
+			`[ "$1 $2" = "pr view" ] && echo '${view}' && exit 0\n` +
+			`[ "$1 $2" = "api graphql" ] && echo '${review}' && exit 0\nexit 1\n`, { mode: 0o755 });
 		if (governed) {
 			mkdirSync(join(repo, ".agentrails"));
 			writeFileSync(join(repo, ".agentrails/config.json"), JSON.stringify(repoConfig));
@@ -185,12 +193,12 @@ describe("agent-rails in the omp agent loop", () => {
 		assert.deepEqual(result.branches.toSorted(), ["agent/unit", "main"]);
 	}, runTimeout);
 
-	test("a governed clone blocks gh pr merge until structure review passes on the exact head", async () => {
+	test("a governed clone blocks gh pr merge when GitHub requests changes", async () => {
 		const result = await agentRun(true, [
 			[bash(`gh pr merge 1 --rebase --match-head-commit ${head}`)],
 		]);
 		const merge = outcome(result, 0);
-		assert.ok(merge.isError && merge.text.includes(`no valid structure_review() result for ${head}`), merge.text);
+		assert.ok(merge.isError && merge.text.includes("CHANGES_REQUESTED"), merge.text);
 		assert.equal(result.ghCalled, true, "the merge policy comes from the PR's base and head");
 	}, runTimeout);
 
@@ -206,13 +214,4 @@ describe("agent-rails in the omp agent loop", () => {
 		}
 	}, runTimeout * 2);
 
-	test("a governed clone refuses forged structure evidence and still finds no valid structure_review() result", async () => {
-		const result = await agentRun(true, [
-			[{ name: "write", arguments: { path: `.git/omp-structure/${head}.json`, content: JSON.stringify({ head, halt: false, status: "pass", findings: [] }) } }],
-			[bash(`gh pr merge 1 --rebase --match-head-commit ${head}`)],
-		]);
-		assert.ok(outcome(result, 0).isError && outcome(result, 0).text.includes("inside Git's internal directory"), outcome(result, 0).text);
-		assert.ok(outcome(result, 1).isError && outcome(result, 1).text.includes(`no valid structure_review() result for ${head}`), outcome(result, 1).text);
-		assert.equal(result.ghCalled, true, "the merge policy comes from the PR's base and head");
-	}, runTimeout);
 });

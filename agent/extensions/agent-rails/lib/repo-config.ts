@@ -37,7 +37,7 @@ export type Onboarding = { completedAt: string; questionnaireVersion: number; sk
 export type Autonomy = { branch: Permission; pr: Permission; merge: Permission };
 export type Ci = { enabled: false } | { enabled: true; runner: "github-actions" | "ci-gate"; requiredContext: string };
 export type Gates = {
-	commitChecks: boolean; pathCheck: boolean; structureReview: boolean; audit: boolean;
+	commitChecks: boolean; pathCheck: boolean; localReview: boolean; audit: boolean;
 	/** Code-check rule id to on/off; a missing rule is on. */
 	rules: Record<string, boolean>;
 };
@@ -110,6 +110,7 @@ function parsedOutcome(stdout: string): Outcome | undefined {
 // Only an ok verdict gives the text its type: the engine accepted exactly these bytes.
 function accepted(file: ConfigFile): ConfigState {
 	const config: AgentRailsConfig = JSON.parse(file.text);
+	config.gates.localReview ??= true;
 	return { kind: "ok", main: file.main, path: file.path, config, sha: file.sha };
 }
 

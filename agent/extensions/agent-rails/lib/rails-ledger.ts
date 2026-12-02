@@ -34,7 +34,7 @@ export const RAIL_CODES = [
 	// Publishing: push, PR and merge.
 	"autonomy-ask", "push-remote-head", "push-default-branch", "merge-alone", "merge-admin",
 	"merge-flag-unknown", "merge-args-ambiguous", "merge-head-format", "merge-method", "merge-head-stale",
-	"merge-structure", "merge-evidence-untrusted", "merge-pr-unreadable", "merge-foreign-repo", "merge-ci", "judged-evidence",
+	"merge-structure", "merge-local-review", "merge-unresolved-comments", "merge-pr-state", "merge-pr-unreadable", "merge-foreign-repo", "merge-ci", "judged-evidence",
 	// Edits and handoff.
 	"path-check", "handoff-path-check",
 ] as const;

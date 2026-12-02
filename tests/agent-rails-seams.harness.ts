@@ -122,8 +122,8 @@ type CommandChoices = { configPath: string | undefined; ompCommand: string[] | u
 const decideScript = resolve(import.meta.dir, "../agent/extensions/agent-rails/lib/decide.py");
 const decideCommand = ["uv", "run", "--locked", "--project", resolve(import.meta.dir, ".."), "python", decideScript];
 const judgeModel = "typesafe/jev-1.14.0";
-type JudgeStub = { scores: Record<string, number>; calls: { question: string; state: unknown }[]; model: string; failure?: string | undefined };
-function judgeStub(): JudgeStub { return { scores: {}, calls: [], model: judgeModel }; }
+type JudgeStub = { choices: Record<string, string>; scores: Record<string, number>; calls: { question: string; state: unknown }[]; model: string; failure?: string | undefined };
+function judgeStub(): JudgeStub { return { scores: {}, choices: {}, calls: [], model: judgeModel }; }
 
 // The rails' escalate branches need a band, which no shipped judgment has: this registry
 // double runs the same bridge with every bool decision widened to 0.3-0.7, as a band with a fallback judge would be.
@@ -190,15 +190,23 @@ function extensionOptions(machine: string, configDir: string, choices: CommandCh
 		decideCommand: ["sh", "-c", 'PI_CODING_AGENT_DIR="$0" exec "$@"', machine, ...registryCommands[choices.registry]],
 		judge: () => async (state, questions) => {
 			if (judged.failure) throw new Error(judged.failure);
-			const answers = Object.fromEntries(Object.keys(questions).map(question => {
+			const answers = Object.fromEntries(Object.entries(questions).map(([question, definition]) => {
 				judged.calls.push({ question, state });
+				if (definition.type === "choice") {
+					const chosen = judged.choices[question] ?? Object.keys(definition.criteria)[0];
+					return [question, { type: "choice" as const, probabilities: Object.fromEntries(
+						Object.keys(definition.criteria).map(option => [option, Number(option === chosen)]),
+					) }];
+				}
 				return [question, { type: "bool" as const, bool: judged.scores[question] ?? 0 }];
 			}));
 			return { answers, model: judged.model };
 		},
 		reviewsPath: join(machine, "reviews.json"), extensionDir: join(machine, "extension"), guardrailsConfigCheckCommand: ["true"],
 		// The duplication proposer, stubbed to propose nothing unless a test replaces it.
-		guardrailsIndexCommand: ["sh", "-c", 'printf \'{"pairs": [], "library_pairs": []}\'', "index"],
+		guardrailsStructureCommand: ["sh", "-c", `printf '{"pairs": [], "candidates": []}'`, "structure"],
+		reviewTransport: async () => JSON.stringify({ status: "pass", summary: "The changed journey is covered", findings: [] }),
+		guardrailsIndexCommand: ["sh", "-c", 'printf \'{"pairs": [], "library_pairs": [], "candidates": []}\'', "index"],
 		// The rails ledger goes to this harness's machine dir (its decision store), never ~/.omp/agent.
 		storePath: join(machine, "agent-rails", "agent-rails.db"),
 		ompCommand: choices.ompCommand ?? ["sh", "-c", 'cat "$1"', "omp", join(machine, "worktree-base")],
@@ -300,6 +308,7 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 	}
 	return {
 		root, notes, errors, branch, context, emit, api, options, configDir, repoConfigPath, judged,
+		restart() { handlers.clear(); agentRailsExtension(api, options); },
 		pathFailure(message?: string) { pathFailure = message; },
 		cleanup() { for (const dir of [root, machine, ...(ownedConfigDir ? [configDir] : [])]) rmSync(dir, { recursive: true, force: true }); },
 		setSession(value: string) { sessionId = value; },
@@ -423,7 +432,7 @@ type PrCiHarness = {
 };
 
 type PrView = {
-	head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[];
+	head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[]; reviewDecision?: string; reviewFailure?: boolean; reviewPages?: object[][];
 };
 // The base branch's tip a PR view reports.
 const ciBase = "b".repeat(40);
@@ -431,24 +440,46 @@ const ciBase = "b".repeat(40);
 const prBody = "## Summary\n\nFixes the answer.\n\n## Evidence\n\n- `bun test` passed on the head.";
 const prFiles = [{ path: "existing.ts", additions: 1, deletions: 0, changeType: "MODIFIED" }];
 
-function mockPrCi(h: PrCiHarness, rollup: object[], view: PrView = {}) {
-	const { head = ciHead, baseHead = ciBase, selector, failure, url = "https://github.com/owner/repo/pull/3", base = "main", headRef = "agent/test", state = "OPEN",
-		body = prBody, files = prFiles } = view;
+const stubResult = (stdout: string) => ({ code: 0, killed: false, stdout, stderr: "" });
+
+function mockReviewPage(args: string[], view: PrView) {
+	if (view.reviewFailure) return { code: 1, killed: false, stderr: "", stdout: "" };
+	const page = Number(args.find(arg => arg.startsWith("cursor="))?.slice("cursor=".length) ?? 0);
+	const pages = view.reviewPages ?? [[]];
+	const hasNextPage = page + 1 < pages.length;
+	return stubResult(JSON.stringify({ data: { repository: { pullRequest: {
+		headRefOid: view.head, state: view.state, reviewDecision: view.reviewDecision ?? null,
+		reviewThreads: { nodes: pages[page], pageInfo: { hasNextPage, endCursor: hasNextPage ? String(page + 1) : null } },
+	} } } }));
+}
+
+function mockPrView(args: string[], view: PrView, rollup: object[]) {
+	assert.deepEqual(args.slice(0, -1), ["pr", "view", ...(view.selector ? [view.selector] : []), "--json"]);
+	assert.ok(args.at(-1)?.split(",").includes("headRefOid"));
+	assert.ok(args.at(-1)?.split(",").includes("statusCheckRollup"));
+	return view.failure
+		? { code: 1, killed: false, stdout: "", stderr: view.failure }
+		: stubResult(JSON.stringify({
+			number: 3, title: "Fix the answer", body: view.body, files: view.files, commits: [{ messageHeadline: "fix: the answer" }],
+			headRefOid: view.head, baseRefOid: view.baseHead, baseRefName: view.base, headRefName: view.headRef,
+			state: view.state, statusCheckRollup: rollup, url: view.url,
+		}));
+}
+
+function mockPrCi(h: PrCiHarness, rollup: object[], override: PrView = {}) {
+	const view = { head: ciHead, baseHead: ciBase, url: "https://github.com/owner/repo/pull/3", base: "main",
+		headRef: "agent/test", state: "OPEN", body: prBody, files: prFiles, ...override };
 	const exec = h.api.exec.bind(h.api);
 	h.api.exec = async (command, args, options) => {
+		if (command === "git" && args[0] === "merge-base" && args[1] === view.baseHead && args[2] === view.head) {
+			return { code: 0, killed: false, stdout: `${view.baseHead}\n`, stderr: "" };
+		}
 		if (command !== "gh") return exec(command, args, options);
-		if (args[0] === "repo") return { code: 0, killed: false, stdout: JSON.stringify({ name: "repo", description: "a fixture repository" }), stderr: "" };
+		if (args[0] === "api" && args[1] === "graphql") return mockReviewPage(args, view);
+		if (args[0] === "repo") return stubResult('{"name":"repo","description":"a fixture repository"}');
 		assert.equal(options.cwd, h.root);
 		assert.equal(options.timeout, 20000);
-		assert.deepEqual(args.slice(0, -1), ["pr", "view", ...(selector ? [selector] : []), "--json"]);
-		assert.ok(args.at(-1)?.split(",").includes("headRefOid"));
-		assert.ok(args.at(-1)?.split(",").includes("statusCheckRollup"));
-		return failure
-			? { code: 1, killed: false, stdout: "", stderr: failure }
-			: { code: 0, killed: false, stdout: JSON.stringify({
-				number: 3, title: "Fix the answer", body, commits: [{ messageHeadline: "fix: the answer" }], files,
-				headRefOid: head, baseRefOid: baseHead, baseRefName: base, headRefName: headRef, state, statusCheckRollup: rollup, url,
-			}), stderr: "" };
+		return mockPrView(args, view, rollup);
 	};
 }
 
@@ -467,24 +498,5 @@ async function originRemote(h: { origin(url: string): Promise<void> }, remote = 
 	await h.origin(remote);
 }
 
-type EvidenceHarness = { root: string; emit(name: string, event: Omit<Event, "type">): Promise<Result | undefined> };
-let evidenceCall = 0;
-
-// Writes structure evidence the way structure_review() do: inside an eval cell the rails watch.
-async function watchedStructureCall(h: EvidenceHarness, write: () => void, code = "await structure_review(repo, parent, head, target_ref='origin/main')") {
-	const event = { toolName: "eval", toolCallId: `structure-${++evidenceCall}`, input: { code } };
-	assert.equal(await h.emit("tool_call", event), undefined, "the structure cell itself is allowed");
-	write();
-	await h.emit("tool_result", { ...event, isError: false });
-}
-
-async function structureResult(h: EvidenceHarness, head = ciHead) {
-	await watchedStructureCall(h, () => {
-		mkdirSync(join(h.root, ".git/omp-structure"), { recursive: true });
-		writeFileSync(join(h.root, ".git/omp-structure", `${head}.json`),
-			JSON.stringify({ head, halt: false, status: "pass", findings: [] }));
-	}, "await structure_review(repo, parent, head)");
-}
-
-export { commitForm, configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, wrappedPublishing, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, bandedBridge, kernelScript, bandedDecideCommand, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, checkDestinationRepository, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, ciRunner, originRemote, evidenceCall, watchedStructureCall, structureResult };
-export type { ConfigPatch, Input, Details, Event, Result, Handler, FixtureContext, Tool, ToolParams, Command, ExecuteOptions, ExtensionOptions, CommandChoices, JudgeStub, Registry, Harness, PrCiHarness, PrView, EvidenceHarness };
+export { commitForm, configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, wrappedPublishing, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, bandedBridge, kernelScript, bandedDecideCommand, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, checkDestinationRepository, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, ciRunner, originRemote };
+export type { ConfigPatch, Input, Details, Event, Result, Handler, FixtureContext, Tool, ToolParams, Command, ExecuteOptions, ExtensionOptions, CommandChoices, JudgeStub, Registry, Harness, PrCiHarness, PrView };

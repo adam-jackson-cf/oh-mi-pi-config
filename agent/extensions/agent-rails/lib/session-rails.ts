@@ -1,6 +1,5 @@
 // Session rails: end-of-turn obligations (governed repositories), opt-in device rollout, review on
 // restart and handoffs between sessions. index.ts wires them into the Git rails and the agentrails tool.
-import { fileURLToPath } from "node:url";
 import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { gitActions, matches, policyEvent, RailError, repoRoot, SUBPROCESS_TIMEOUT_MS, type GitAction, type ToolEvent } from "./rails-runtime.ts";
 import { mainCheckout, OriginError, repoSlug, unresolvedText } from "./git-paths.ts";
@@ -8,7 +7,8 @@ import { ObligationBook, ranCommand, shellJoin, type Obligation, type Obligation
 import { consumeHandoff, readHandoff, stagedHandoffReason, writeHandoff } from "./handoff.ts";
 import { defaultReviewsPath, extensionDiff, extensionRevision, storedRevision, storeRevision } from "./restart-review.ts";
 import { prMerge } from "./guards.ts";
-import { verdictText, type Approvals, type Decide, type Verdict } from "./judge.ts";
+import { prChecks, type PrChecks, type PrStatus, type ReviewTransport } from "./pr-checks.ts";
+import { verdictText, type Approvals, type JudgeRegistry, type Verdict } from "./judge.ts";
 import { judgedRails, type Failure, type ImpactInput, type JudgedRails } from "./judged-rails.ts";
 
 type SessionApi = Pick<ExtensionAPI, "on" | "exec" | "registerTool">;
@@ -27,14 +27,13 @@ export type SessionDeps = {
 	inGitRepo(cwd: string): Promise<boolean>;
 	/** The agent-rails config of the repository holding root when the engine accepted it (repo-config.ts); else undefined. */
 	configOf(root: string): Promise<ImpactInput["config"]>;
-	/** The turn-end status of a branch's PR, with the reason when it is unmet (CI pending or failing, gh unreadable). */
-	prStatus(ctx: ExtensionContext, cwd: string, selector: string): Promise<PrStatus>;
-	/** Whether the branch has an open PR (gh pr view), for PRs this session did not create. */
-	prOpen(ctx: ExtensionContext, cwd: string, branch: string): Promise<boolean>;
+	prConfigOf(root: string): Promise<ImpactInput["config"]>;
+	reviewTransport: ReviewTransport | undefined;
 	repoRun(argv: string[], cwd: string, timeout: number): Promise<Run>;
-	checks: { config: string[]; check: string[]; index: string[] };
+	checks: { config: string[]; check: string[]; index: string[]; structure: string[] };
 	/** The judged rails' decide(): the judgment registry with the host judge transport. */
-	decide: Decide;
+	decide: JudgeRegistry;
+	storePath: string;
 	/** The owner's approvals, shared with the Git rails' autonomy asks. */
 	approvals: Approvals;
 	/** Whether one command part needs in-scope before it runs (rails.yml askFirstCommand). */
@@ -42,14 +41,17 @@ export type SessionDeps = {
 	sources: ObligationSource[];
 	loadError(): string | undefined;
 };
-export type PrStatus = { status: ObligationStatus; reason?: string | undefined };
 type Review = { slug: string; root: string; common: string; from: string; to: string; checks: Promise<string>; diff: Promise<string | undefined>; impact: Promise<Verdict | Failure> };
 type Handoff = { root: string; content: string; injected: boolean };
 // reviewError: the origin remote could not be read at session start, so the extension review is unknown and Git writes refuse.
-type Session = { book: ObligationBook; review?: Review | undefined; reviewError?: string | undefined; handoff?: Handoff | undefined; started: boolean; discovered: Set<string> };
+type Session = { book: ObligationBook; review?: Review | undefined; reviewError?: string | undefined; handoff?: Handoff | undefined; started: boolean; discovered: Set<string>; stopCheck?: Promise<StopResult> | undefined };
+type StopResult = { decision: "block"; reason: string } | undefined;
 // Bounded under omp's 30 s extension handler budget; a slower check is left for the agent to run.
 const REVIEW_CHECK_MS = 25_000;
 const OUTPUT_TAIL = 2000;
+// OMP's ordinary lifecycle handlers time out at 30 seconds, while PR reviewers can take minutes.
+const STOP_CHECK_MS = 20_000;
+const CHECK_PENDING = Symbol("PR checks pending");
 const ROLLOUT_DIRECTIVE = /^\$rollout$/i;
 const ROLLOUT_ID = "rollout";
 const branchEntrySchema = z.object({ type: z.literal("message"), message: z.object({
@@ -95,6 +97,7 @@ export type SessionRails = {
 	acknowledge(ctx: ExtensionContext): Promise<string>;
 	addSource(source: ObligationSource): void;
 	judged: JudgedRails;
+	pr: PrChecks;
 };
 
 export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
@@ -109,9 +112,11 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	// The rollout step, from the config root only: any spelling that resolves to the same script counts.
 	const rolloutStep: Step = { argv: ["python3", `${deps.configRoot.replace(/\/+$/, "")}/scripts/device_rollout.py`], root: deps.configRoot };
 	const rolloutCommand = shellJoin(rolloutStep.argv);
+	const pr = prChecks(pi, { storePath: deps.storePath, reviewTransport: deps.reviewTransport, configOf: deps.prConfigOf });
 	const judged = judgedRails(pi, {
 		decide: deps.decide, approvals: deps.approvals, inGitRepo: deps.inGitRepo, askFirst: deps.askFirst,
-		indexCommand: deps.checks.index, judgmentsDir: fileURLToPath(new URL("../judgments", import.meta.url)),
+		indexCommand: deps.checks.index, structureCommand: deps.checks.structure, storePath: deps.storePath,
+		configOf: deps.configOf, judgmentsDir: `${import.meta.dir}/../judgments`,
 	});
 	// The repository's config when the engine accepted it; any other state, or a failure to resolve it, has none to read.
 	const configOf = (root: string) => deps.configOf(root).catch(() => undefined);
@@ -219,20 +224,27 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	function trackBranch(ctx: ExtensionContext, session: Session, at: { cwd: string; root: string; branch: string }): void {
 		const { cwd, root, branch } = at;
 		session.discovered.add(`${root}:${branch}`);
-		const merged = `the PR for ${branch} has green CI on its head and is unmerged; merge it (skill://git-tool/references/merge-and-recover.md)`;
+		const merged = `the PR for ${branch} is open; finish babysitting, then ship the qualified head (skill://git-tool/references/merge-and-recover.md)`;
 		const obligation: Obligation = { id: `pr:${branch}`, root, text: merged, status: async () => {
-			const pr = await deps.prStatus(ctx, cwd, branch);
-			obligation.text = pr.reason === undefined ? merged
-				: `the PR for ${branch} is open and not mergeable yet: ${sentenceOf(pr.reason.replace(/^Agent rails: /, ""))} Wait for CI with that command (or gh pr checks ${branch} --watch), fix any failure, then merge`;
-			return pr.status;
+			const result = await pr.babysitStatus(cwd, branch).catch((error: Error): PrStatus => ({ status: "unmet", reason: error.message }));
+			obligation.text = result.reason === undefined ? merged
+				: `the PR for ${branch} is open and not mergeable yet: ${sentenceOf(result.reason.replace(/^Agent rails: /, ""))}`;
+			return result.status;
 		} };
 		session.book.add(obligation);
-		const target = { cwd, root, branch, requiredContext: async () => {
-			const ci = (await configOf(root))?.ci;
-			return ci?.enabled ? ci.requiredContext : undefined;
-		} };
+		const review: Obligation = {
+			id: `review:${branch}`, root, text: `the PR for ${branch} needs local code review`,
+			async status() {
+				const result = await pr.reviewStatus(cwd, branch).catch((error: Error): PrStatus => ({ status: "unmet", reason: error.message }));
+				if (result.reason) review.text = result.reason;
+				return result.status;
+			},
+		};
+		session.book.add(review);
+		const target = { cwd, root, branch };
 		session.book.add(judged.evidenceObligation(ctx, target));
 		session.book.add(judged.duplicationObligation(ctx, target));
+		session.book.add(judged.structureObligation(ctx, target));
 	}
 
 	// The main checkout of the repository holding cwd. PR and afterMerge obligations belong to the
@@ -264,7 +276,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		const branch = await currentBranch(ctx.cwd);
 		if (!branch || session.discovered.has(`${repo}:${branch}`)) return;
 		const pushed = await pi.exec("git", ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`], { cwd: ctx.cwd, timeout: SUBPROCESS_TIMEOUT_MS });
-		if (pushed.code !== 0 || !await deps.prOpen(ctx, ctx.cwd, branch)) return;
+		if (pushed.code !== 0 || !await pr.isOpen(ctx.cwd, branch)) return;
 		trackBranch(ctx, session, { cwd: repo, root: repo, branch });
 	}
 
@@ -354,9 +366,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		await bashResult(event, ctx, sessionFor(ctx));
 	});
 
-	pi.on("session_stop", async (_event, ctx) => {
-		if (deps.loadError()) return;
-		const session = sessionFor(ctx);
+	async function checkTurnEnd(ctx: ExtensionContext, session: Session): Promise<StopResult> {
 		try {
 			await discoverPr(ctx, session);
 			const extra = (await Promise.all(deps.sources.map(source => source(ctx.sessionManager.getSessionId())))).flat();
@@ -366,6 +376,30 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 			// Obligations of a repository whose scope is unknown are not dropped: the work cannot end yet.
 			if (error instanceof OriginError) return { decision: "block" as const, reason: unresolvedText(error.message) };
 			throw error;
+		}
+	}
+
+	pi.on("session_stop", async (_event, ctx) => {
+		if (deps.loadError()) return;
+		const session = sessionFor(ctx);
+		const check = session.stopCheck ??= checkTurnEnd(ctx, session);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const pending = new Promise<typeof CHECK_PENDING>(resolve => {
+			timer = setTimeout(() => resolve(CHECK_PENDING), STOP_CHECK_MS);
+		});
+		try {
+			const result = await Promise.race([check, pending]);
+			if (result === CHECK_PENDING) return {
+				decision: "block",
+				reason: "Agent rails: turn-end checks are still running. Wait 20 seconds and end the turn again. Keep CI and merge pending until babysitting clears.",
+			};
+			session.stopCheck = undefined;
+			return result;
+		} catch (error) {
+			session.stopCheck = undefined;
+			throw error;
+		} finally {
+			clearTimeout(timer);
 		}
 	});
 
@@ -410,12 +444,12 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 			return done;
 		},
 		addSource(source) { deps.sources.push(source); },
-		judged,
+		judged, pr,
 	};
 	return rails;
 }
 
-export type { Obligation, ObligationSource, ObligationStatus };
+export type { Obligation, ObligationSource, ObligationStatus, ReviewTransport };
 export { Approvals, ompJudge, registryDecide, type JudgeTransport } from "./judge.ts";
 export { defaultReviewsPath };
 export { scopeInputSchema } from "./judged-rails.ts";

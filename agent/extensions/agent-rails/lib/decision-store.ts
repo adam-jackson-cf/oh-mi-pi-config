@@ -44,7 +44,7 @@ export function openStore(path: string = storePath()): Database {
 	try {
 		db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
 		db.exec("PRAGMA journal_mode = WAL");
-		if (userVersion(db) === 0) db.exec(text);
+		if ([0, 3].includes(userVersion(db))) db.exec(text);
 		const version = userVersion(db);
 		if (version !== expected) throw new Error(`the decision store ${path} is at schema version ${version}; this harness reads version ${expected} only`);
 		return db;

@@ -35,11 +35,11 @@ const RUNNERS = {
 	"ci-gate": { name: "ci-gate", detail: "the NUC runner, which runs the gate .devcontainer/devcontainer.json declares and posts a commit status" },
 	none: { name: "None", detail: "merges do not wait for CI" },
 } satisfies Record<Runner, { name: string; detail: string }>;
-const GATE_KEYS = ["commitChecks", "pathCheck", "structureReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
+const GATE_KEYS = ["commitChecks", "pathCheck", "localReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
 const GATES = {
 	commitChecks: { name: "Commit checks", detail: "run the harness checks over the staged diff before each commit" },
 	pathCheck: { name: "Path check", detail: "check new and moved paths against the structure rules after edits and before handoff" },
-	structureReview: { name: "Structure review", detail: "a merge passes structure_review()" },
+	localReview: { name: "Local code review", detail: "GPT-6.1 Sol reviews the exact PR head before merge" },
 } satisfies Record<typeof GATE_KEYS[number], { name: string; detail: string }>;
 const DONE = "done";
 
@@ -89,7 +89,7 @@ function intro(env: QaEnv): string[] {
 		list(autonomyChoices(env).map(entry => meaning(entry.name, entry.detail))),
 		`<p><strong>Required CI</strong>: the status that must be green on a pull request's latest commit before it merges. ${seen}</p>`,
 		list(RUNNER_KEYS.map(runner => meaning(RUNNERS[runner].name, RUNNERS[runner].detail))),
-		"<p><strong>Gates</strong>: checks the rails run themselves. Keep all four on unless one cannot run in this repository.</p>",
+		"<p><strong>Gates</strong>: checks the rails run themselves. Keep these on unless one cannot run in this repository.</p>",
 		list(GATE_KEYS.map(key => meaning(GATES[key].name, GATES[key].detail))),
 		`<p><strong>Code-check rules</strong>: the harness's code checks for this repository's language packs. Review after submit lists each of the ${env.rules.length} to switch on or off. ` +
 		`${env.notApplicable.length} more apply to no language pack here and are not asked:</p>`,
@@ -130,7 +130,7 @@ function answeredSections(fields: z.infer<typeof formFields>, autonomy: Autonomy
 		autonomy,
 		ci: fields.ci_runner === "none" ? { enabled: false } : { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context },
 		gates: {
-			commitChecks: on.has("commitChecks"), pathCheck: on.has("pathCheck"), structureReview: on.has("structureReview"),
+			commitChecks: on.has("commitChecks"), pathCheck: on.has("pathCheck"), localReview: on.has("localReview"),
 			rules: env.current?.gates.rules ?? {},
 		},
 	};
