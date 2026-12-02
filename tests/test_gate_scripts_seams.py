@@ -5,20 +5,21 @@ import platform
 import shutil
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from guardrails.host.process import run_text
+from guardrails.host.process import run_text, start_logged
 
 pytestmark = pytest.mark.seam
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROCESS_TIMEOUT = 60
 FAKE = """#!{python}
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 name = pathlib.Path(sys.argv[0]).name
 entry = [name, *sys.argv[1:]]
 if os.environ.get("COVERAGE_FILE"):
@@ -38,6 +39,20 @@ if name == "uv" and sys.argv[1:5] in (
     os.execv(sys.executable, [sys.executable, *sys.argv[4:]])
 if name == "uv" and "--collect-only" in sys.argv:
     sys.exit(int(os.environ.get("FAKE_COLLECT", "5")))
+if os.environ.get("FAKE_T2"):
+    framework = None
+    if entry[:2] == ["bun", "test"]:
+        framework = "bun"
+    if entry[:4] == ["uv", "run", "--locked", "pytest"]:
+        framework = "pytest"
+    if framework:
+        release = pathlib.Path(os.environ["FAKE_LOG"]).with_name("release-" + framework)
+        stream = sys.stdout if framework == "bun" else sys.stderr
+        print(framework + " first", file=stream, flush=True)
+        while not release.exists():
+            time.sleep(.01)
+        print(framework + " last", flush=True)
+        sys.exit(7 if os.environ["FAKE_T2"] == framework else 0)
 if os.environ.get("FAKE_AUDIT_FAIL") in entry:
     sys.exit(1)
 if sys.argv[1:] in (["--version"], ["env", "GOVERSION"]):
@@ -191,6 +206,45 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
         "--cov-append",
         "--cov-report=",
         "COVERAGE_FILE=/cov/python.coverage",
+    ]
+
+
+@pytest.mark.parametrize("failing", ["none", "bun", "pytest"])
+def test_t2_frameworks_stream_live_output_and_propagate_failures(
+    checkout: Any, failing: str
+) -> None:
+    root, env = checkout
+    log = Path(env["FAKE_LOG"]).with_name("output")
+    with log.open("wb") as output:
+        child = start_logged(
+            ["bash", "scripts/run-test-tier.sh", "t2"],
+            output=output,
+            cwd=root,
+            env={**env, "FAKE_T2": failing},
+        )
+
+    def wait_for(lines: list[str]) -> None:
+        deadline = time.monotonic() + 10
+        while log.read_text().splitlines() != lines:
+            assert child.poll() is None, log.read_text()
+            assert time.monotonic() < deadline, log.read_text()
+            time.sleep(0.01)
+
+    try:
+        wait_for(["bun first"])
+        log.with_name("release-bun").touch()
+        if failing != "bun":
+            wait_for(["bun first", "bun last", "pytest first"])
+    finally:
+        for framework in ("bun", "pytest"):
+            log.with_name(f"release-{framework}").touch()
+        code = child.wait(timeout=PROCESS_TIMEOUT)
+    output_text = log.read_text()
+    assert code == (0 if failing == "none" else 7), output_text
+    assert output_text.splitlines() == [
+        "bun first",
+        "bun last",
+        *([] if failing == "bun" else ["pytest first", "pytest last"]),
     ]
 
 
@@ -369,13 +423,17 @@ def test_the_ci_tier_leaves_the_networked_dependency_audit_to_its_own_step(
     )
     assert code == 0, output
     assert audit_calls(calls) == []
-    assert bun_runs(calls)
+    assert len(bun_runs(calls)) == len(pytest_runs(calls)) == 2
+    assert "CI timings: t1=" in output
+    assert "coverage=" in output
+    assert "paths=" in output
+    assert "total=" in output
+    [coverage] = [call for call in calls if "scripts/check_coverage.py" in call]
+    assert coverage[-4:] == ["--line-floor", "82", "--branch-floor", "83"]
 
 
 @pytest.mark.parametrize("tier", ["commit", "ci"])
-def test_both_gate_tiers_check_owned_toml_and_containerfiles(
-    checkout: Any, tier: str
-) -> None:
+def test_whole_repo_static_checks_are_commit_only(checkout: Any, tier: str) -> None:
     root, env = checkout
     track(
         root,
@@ -393,6 +451,21 @@ def test_both_gate_tiers_check_owned_toml_and_containerfiles(
     assert code == 0, output
     tomls = ["engine/pyproject.toml", "pyproject.toml"]
     tombi = [call for call in calls if call[:4] == ["uv", "run", "--locked", "tombi"]]
+    if tier == "ci":
+        static = {
+            "shellcheck",
+            "shfmt",
+            "prettier",
+            "oxlint",
+            "markdownlint-cli2",
+            "tombi",
+            "hadolint",
+            "tsc",
+            "ruff",
+            "mypy",
+        }
+        assert not any(static.intersection(call) for call in calls)
+        return
     assert tombi == [
         [
             "uv",
@@ -442,6 +515,14 @@ def test_fix_mode_formats_owned_toml_in_place(checkout: Any) -> None:
         "--",
         "pyproject.toml",
     ] in calls
+
+
+def test_fix_mode_requires_commit_tier(checkout: Any) -> None:
+    root, env = checkout
+    code, output, calls = run(root, env, "scripts/run-ci-quality-gates.sh", "--fix")
+    assert code == 2
+    assert "--fix requires --tier commit." in output
+    assert calls == []
 
 
 @pytest.mark.parametrize("change", ["unstaged", "untracked"])
@@ -592,6 +673,15 @@ def test_the_gate_image_and_the_fallback_workflow_pin_one_toolchain() -> None:
     assert workflow.count("      - run: bash scripts/install-quality-gates.sh\n") == 1
     assert "run: bash scripts/audit-dependencies.sh\n" in workflow
     assert "run: bash scripts/run-ci-quality-gates.sh\n" in workflow
+    assert "types: [opened, ready_for_review, synchronize, reopened]" in workflow
+    assert (
+        "if: github.event_name != 'pull_request' || github.event.pull_request.draft == false"
+        in workflow
+    )
+    assert "workflow_dispatch:" in workflow
+    assert 'cron: "23 4 * * 1"' in workflow
+    assert "enable-cache: true" in workflow
+    assert "path: ~/.bun/install/cache" in workflow
 
 
 def test_every_clone_setup_installs_the_quality_gates() -> None:
@@ -599,6 +689,21 @@ def test_every_clone_setup_installs_the_quality_gates() -> None:
     workflow = (SOURCE / ".github/workflows/ci-quality-gates.yml").read_text()
     assert devcontainer["postCreateCommand"] == "bash scripts/install-quality-gates.sh"
     assert "      - run: bash scripts/install-quality-gates.sh\n" in workflow
+
+
+def test_devcontainer_gate_configures_hooks_after_a_cache_hit(checkout: Any) -> None:
+    devcontainer = json.loads((SOURCE / ".devcontainer/devcontainer.json").read_text())
+    gate = devcontainer["customizations"]["ci-gate"]
+    assert gate["budgetSeconds"] == 300
+    root, env = checkout
+    git(root, env, "config", "--unset", "core.hooksPath")
+    shell, *command = gate["command"]
+    assert shell == "bash"
+    code, output, calls = run(root, env, *command)
+    assert code == 0, output
+    assert "Commit hook check passed." in output
+    assert "CI timings:" in output
+    assert ["bun", "install", "--frozen-lockfile"] not in calls
 
 
 def test_gate_scripts_run_python_only_through_the_locked_environment(

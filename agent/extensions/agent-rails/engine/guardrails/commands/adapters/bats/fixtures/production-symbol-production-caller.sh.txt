@@ -1,0 +1,3 @@
+reset_cache() {
+  echo 0
+}

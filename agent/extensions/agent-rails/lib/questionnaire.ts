@@ -35,12 +35,11 @@ const RUNNERS = {
 	"ci-gate": { name: "ci-gate", detail: "the NUC runner, which runs the gate .devcontainer/devcontainer.json declares and posts a commit status" },
 	none: { name: "None", detail: "merges do not wait for CI" },
 } satisfies Record<Runner, { name: string; detail: string }>;
-const GATE_KEYS = ["commitChecks", "pathCheck", "prove", "structureReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
+const GATE_KEYS = ["commitChecks", "pathCheck", "localReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
 const GATES = {
-	commitChecks: { name: "Commit checks", detail: "run the repository's commit command and the harness checks before each commit" },
+	commitChecks: { name: "Commit checks", detail: "run the harness checks over the staged diff before each commit" },
 	pathCheck: { name: "Path check", detail: "check new and moved paths against the structure rules after edits and before handoff" },
-	prove: { name: "Proof", detail: "a merge first passes prove(), the outcome tests for the changed behaviour" },
-	structureReview: { name: "Structure review", detail: "a merge also passes structure_review()" },
+	localReview: { name: "Local code review", detail: "GPT-6.1 Sol reviews the exact PR head before merge" },
 } satisfies Record<typeof GATE_KEYS[number], { name: string; detail: string }>;
 const DONE = "done";
 
@@ -90,7 +89,8 @@ function intro(env: QaEnv): string[] {
 		list(autonomyChoices(env).map(entry => meaning(entry.name, entry.detail))),
 		`<p><strong>Required CI</strong>: the status that must be green on a pull request's latest commit before it merges. ${seen}</p>`,
 		list(RUNNER_KEYS.map(runner => meaning(RUNNERS[runner].name, RUNNERS[runner].detail))),
-		"<p><strong>Gates</strong>: checks the rails run themselves. Keep all four on unless one cannot run in this repository.</p>",
+		"<p>Set the ci-gate budget in <code>.devcontainer/devcontainer.json</code> under <code>customizations.ci-gate.budgetSeconds</code>, or set the GitHub Actions budget in the CI workflow.</p>",
+		"<p><strong>Gates</strong>: checks the rails run themselves. Keep these on unless one cannot run in this repository.</p>",
 		list(GATE_KEYS.map(key => meaning(GATES[key].name, GATES[key].detail))),
 		`<p><strong>Code-check rules</strong>: the harness's code checks for this repository's language packs. Review after submit lists each of the ${env.rules.length} to switch on or off. ` +
 		`${env.notApplicable.length} more apply to no language pack here and are not asked:</p>`,
@@ -125,13 +125,20 @@ const formFields = z.object({
 });
 type FormAnswers = { sections: QaSections; reviewRules: boolean };
 
-function answeredSections(fields: z.infer<typeof formFields>, autonomy: Autonomy, data: HtmlFormData, env: QaEnv): QaSections {
+type FormFields = z.infer<typeof formFields>;
+
+function readCi(fields: FormFields): Ci | { problem: string } {
+	if (fields.ci_runner === "none") return { enabled: false };
+	if (!fields.ci_context) return { problem: "Required CI: type the status name, or choose None" };
+	return { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context };
+}
+
+function answeredSections(autonomy: Autonomy, ci: Ci, data: HtmlFormData, env: QaEnv): QaSections {
 	const on = new Set(chosen(data["gates"]));
 	return {
-		autonomy,
-		ci: fields.ci_runner === "none" ? { enabled: false } : { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context },
+		autonomy, ci,
 		gates: {
-			commitChecks: on.has("commitChecks"), pathCheck: on.has("pathCheck"), prove: on.has("prove"), structureReview: on.has("structureReview"),
+			commitChecks: on.has("commitChecks"), pathCheck: on.has("pathCheck"), localReview: on.has("localReview"),
 			rules: env.current?.gates.rules ?? {},
 		},
 	};
@@ -143,12 +150,10 @@ function readForm(data: HtmlFormData, env: QaEnv): FormAnswers | { problems: str
 	if (!parsed.success) return { problems: parsed.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`) };
 	const fields = parsed.data;
 	const autonomy = fields.autonomy === "current" ? env.current?.autonomy : PRESETS[fields.autonomy].autonomy;
-	const problems = [
-		...(autonomy === undefined ? ["Agent autonomy: choose one of the listed options"] : []),
-		...(fields.ci_runner !== "none" && !fields.ci_context ? ["Required CI: type the status name, or choose None"] : []),
-	];
-	if (autonomy === undefined || problems.length) return { problems };
-	return { sections: answeredSections(fields, autonomy, data, env), reviewRules: fields.review_rules === "review" };
+	const ci = readCi(fields);
+	if (!autonomy) return { problems: ["Agent autonomy: choose one of the listed options"] };
+	if ("problem" in ci) return { problems: [ci.problem] };
+	return { sections: answeredSections(autonomy, ci, data, env), reviewRules: fields.review_rules === "review" };
 }
 
 async function rulesLoop(ui: QaUi, rules: RuleOption[], start: Record<string, boolean>): Promise<Record<string, boolean> | undefined> {

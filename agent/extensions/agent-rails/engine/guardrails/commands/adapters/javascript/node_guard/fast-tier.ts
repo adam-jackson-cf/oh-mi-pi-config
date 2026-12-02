@@ -11,13 +11,13 @@ import { patch, type GuardCheck } from './patching.ts';
 export type Deny = (rule: string, operation: string) => never;
 
 function blockAll<Owner>(owner: Owner, names: string[], deny: Deny): void {
-  for (const name of names) patch(owner, name, () => deny('TEST.fast-tier-isolation', name));
+  for (const name of names) patch(owner, name, () => deny('TEST.t1-isolation', name));
 }
 
 const PROCESS_STARTERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
 
 export function guardFastTier(deny: Deny): void {
-  const block = (operation: string): GuardCheck => () => deny('TEST.fast-tier-isolation', operation);
+  const block = (operation: string): GuardCheck => () => deny('TEST.t1-isolation', operation);
   for (const name of PROCESS_STARTERS) patch(childProcess, name, block(`child_process.${name}`));
   patch(childProcess.ChildProcess.prototype, 'spawn', block('ChildProcess.spawn'));
   if (globalThis.Bun) {
@@ -34,7 +34,7 @@ export function guardFastTier(deny: Deny): void {
   blockAll(globalThis, ['fetch', 'WebSocket'], deny);
   Object.defineProperty(workerThreads, 'Worker', {
     value: function GuardedWorker() {
-      deny('TEST.fast-tier-isolation', 'worker_threads.Worker');
+      deny('TEST.t1-isolation', 'worker_threads.Worker');
     },
   });
 }

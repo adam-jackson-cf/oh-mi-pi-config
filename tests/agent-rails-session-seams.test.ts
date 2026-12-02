@@ -73,10 +73,10 @@ describe("end-of-turn obligations", () => {
 			await bashResult(h, "gh pr create --head agent/other --fill");
 			mockPrCi(h, [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: null }], { selector: "agent/other" });
 			const pending = reasonOf(await h.emit("session_stop"));
-			assert.ok(pending.includes("[pr:agent/other]") && pending.includes('required CI context "test" is IN_PROGRESS/') && pending.includes("gh pr checks agent/other --watch"),
+			assert.ok(pending.includes("[pr:agent/other]") && pending.includes('required CI context "test" is IN_PROGRESS') && pending.includes(`ci_runner.py wait github-actions owner/repo ${ciHead} --context test --pr 3`),
 				`running CI holds the turn with the wait command: ${pending}`);
 			mockPrCi(h, greenCi, { selector: "agent/other" });
-			assert.ok(reasonOf(await h.emit("session_stop")).includes("has green CI on its head and is unmerged"), "green CI asks for the merge");
+			assert.ok(reasonOf(await h.emit("session_stop")).includes("finish babysitting, then ship the qualified head"), "green CI asks for the merge");
 			h.config(askAutonomy);
 			assert.equal(await h.emit("session_stop"), undefined, "autonomy.merge ask leaves the merge to the owner");
 			h.config();

@@ -1,4 +1,4 @@
-import { access, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	z, type ExtensionAPI, type ExtensionContext,
@@ -6,50 +6,34 @@ import {
 } from "@oh-my-pi/pi-coding-agent";
 import {
 	commonDir, configPathFor, configRoot, mainCheckout, OriginError, originSlug, repoSlug, resolveConfig, unresolvedText,
-	type AgentRailsConfig, type Ci, type ConfigState,
+	type AgentRailsConfig, type ConfigState,
 } from "./lib/repo-config.ts";
 import {
 	SUBPROCESS_TIMEOUT_MS, loadMapping, detailsSchema, policyEvent, absolute, repoRoot,
 	paths, pathArguments, gitActions, note, fileErrorSchema,
-	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools, CI_RUNNER,
+	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools,
 	recordRead, subagentPathReason, type GitAction, type Mapping, type State, type ToolEvent,
 	blockLine, closeEpisodes, coded, insertEntries, openEpisode, RailError, refuse, resolvedLine, storePath,
-	type Episode, type LedgerLine, type RailCode, type Refusal,
+	type Episode, type LedgerLine, type Refusal,
 } from "./lib/rails-runtime.ts";
 import {
-	PUBLISHES, adminMergeReason, autonomyReason, commitHookReason, configWriteReason, hookBypassReason, mergeMethodReason, mergePolicyFor,
-	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, routeReason, worktreeReason, type AppliedPolicy, type AutonomyApprovals, type DefaultBranches,
+	PUBLISHES, adminMergeReason, autonomyReason, commitHookReason, configWriteReason, hookBypassReason,
+	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, requiredHookReason, routeReason, worktreeReason, type AutonomyApprovals, type DefaultBranches,
 } from "./lib/guards.ts";
 import {
 	Approvals, defaultReviewsPath, ompJudge, registryDecide, scopeInputSchema, sessionRails, type JudgeTransport, type ObligationSource,
-	type PrStatus,
+	type ReviewTransport,
 } from "./lib/session-rails.ts";
 import { engineRun } from "./lib/engine-run.ts";
 import { registerOwnerSurface } from "./lib/onboarding.ts";
 import {
-	COMMIT_CHECKS_TIMEOUT_MS, Evidence, Snapshot, evalReason, pinSettings, protectedPathReason, shellStateReason,
+	COMMIT_CHECKS_TIMEOUT_MS, Snapshot, evalReason, pinSettings, protectedPathReason, shellStateReason,
 	type Protection,
 } from "./lib/trust.ts";
 
-const prCiSchema = z.object({
-	number: z.number().int().positive(),
-	headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
-	baseRefName: z.string().min(1),
-	headRefName: z.string().min(1),
-	state: z.string().min(1),
-	author: z.object({ login: z.string(), is_bot: z.boolean() }),
-	url: z.string().regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/),
-	statusCheckRollup: z.array(z.union([
-		z.object({ __typename: z.literal("CheckRun"), name: z.string(), status: z.string(), conclusion: z.union([z.string(), z.literal(null)]) })
-			.transform(check => checkRunReport(check.name, check.status, check.conclusion)),
-		z.object({ __typename: z.literal("StatusContext"), context: z.string(), state: z.string() })
-			.transform(check => statusContextReport(check.context, check.state)),
-	])),
-});
-
 // Harness variables the omp runtime sets for its own commands, and the engine's environment
 // (lib/engine-run.ts). Rails strip them from every repo command they run (path check,
-// commands.commit, harness checks) so repos never see the harness.
+// harness checks) so repos never see the harness.
 const harnessVariables = ["AGENT", "UV_PROJECT_ENVIRONMENT"];
 const ALIAS_DEPTH = 8;
 // github tool operations that push, open PRs or move local branches.
@@ -60,17 +44,6 @@ function shellWord(value: string): string {
 	return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-type CheckReport = { name: string; state: string; green: boolean; acceptable: boolean };
-function checkRunReport(name: string, status: string, conclusion: string | null): CheckReport {
-	return {
-		name, state: `${status}/${conclusion ?? ""}`,
-		green: status === "COMPLETED" && conclusion === "SUCCESS",
-		acceptable: status === "COMPLETED" && ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(conclusion ?? ""),
-	};
-}
-function statusContextReport(context: string, state: string): CheckReport {
-	return { name: context, state, green: state === "SUCCESS", acceptable: state === "SUCCESS" };
-}
 function porcelainAdditions(stdout: string): Set<string> {
 	const added = new Set<string>();
 	const records = stdout.split("\0");
@@ -222,19 +195,8 @@ const defaultConfigCheckCommand = engineRun(guardrailsProject, ["guardrails", "c
 const defaultIndexCommand = engineRun(guardrailsProject, ["--quiet", "guardrails"], ["index"]);
 // The judgment registry (lib/rails_kernel.py) as the rails call it: questions, then record.
 const defaultDecideCommand = engineRun(guardrailsProject, ["python", join(import.meta.dir, "lib", "decide.py")]);
-// The harness checks run only after commands.commit passed, so a harness-only finding can mean a repo
-// checker already enforces that step and the config has not given the step to it.
-// The plain doc the merge refusals cite by path.
-const proofsReference = join(import.meta.dir, "references", "proofs.md");
-// A commit whose checks print SECURITY.dependency-audit lines is triaged, never suppressed.
-const dependencyAuditNote =
-	"SECURITY.dependency-audit: triage every advisory with dependency_audit_findings(repo), then " +
-	"triage_advisories(found, evidence) in an eval cell. evidence maps each advisory key to exactly advisory_text, " +
-	"advisory_source, scope (runtime or dev), scope_source, code_search {queries, hits: [{location, line}]}, fix_options " +
-	"and blocked_fix (null or {blocked_by, constraint, constraint_source}). On halt give the owner the report; " +
-	"otherwise upgrade each fix entry and commit again. Never add or edit audit exceptions.";
 const harnessOnlyNote =
-	"commands.commit passed. Checks come from .agentrails/config.json commands; the owner changes them through the " +
+	"Harness check settings come from .agentrails/config.json; the owner changes them through the " +
 	"setup-repo-proofs writer. If a repo control already enforces a failing rule, do not reshape repo code to " +
 	"the harness copy: report it to the owner, who can give the rule to the repo control (checkers.check.repo). " +
 	"A finding in a touched file is fixed now, however old; one that cannot be fixed in this change needs the owner's " +
@@ -245,159 +207,8 @@ async function gitValue(pi: ExecApi, cwd: string, args: string[]): Promise<strin
 	if (result.code !== 0 || result.killed || !result.stdout.trim()) throw new Error(`cannot resolve Git scope: ${result.stderr}`);
 	return result.stdout.trim();
 }
-async function primaryGithubRepository(pi: ExecApi, cwd: string): Promise<string> {
-	const remotes = (await gitValue(pi, cwd, ["remote"])).split("\n");
-	const remote = remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
-	if (!remote) throw new Error("cannot resolve primary GitHub remote");
-	const url = await gitValue(pi, cwd, ["remote", "get-url", remote]);
-	const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(url);
-	if (!match?.[1]) throw new Error("primary remote is not a validated GitHub repository");
-	return match[1];
-}
 function repoExec(pi: ExecApi, argv: string[], cwd: string, timeout?: number) {
 	return pi.exec("env", [...harnessVariables.flatMap(name => ["-u", name]), "--", ...argv], timeout === undefined ? { cwd } : { cwd, timeout });
-}
-type Schema = Pick<ReturnType<typeof z.object>, "safeParse">;
-function parsesAs(schema: Schema, text: string): boolean {
-	try { return schema.safeParse(JSON.parse(text)).success; } catch { return false; }
-}
-const untrustedEvidence = (what: string, head: string, path: string) => refuse("merge-evidence-untrusted",
-	`Agent rails: the ${what} result for ${head} at ${path} was not written by a ${what} call the rails saw in this omp process; run ${what} for this head here, then merge.`);
-async function proveResultReason(pi: ExecApi, cwd: string, head: string, evidence: Evidence): Promise<Refusal | undefined> {
-	const path = join(await commonDir(pi, cwd), "omp-prove", `${head}.result.json`);
-	const result = z.object({ head: z.literal(head), status: z.literal("pass") });
-	const text = await readFile(path, "utf8").catch(() => "");
-	if (!parsesAs(result, text)) return refuse("merge-prove", `Agent rails: no prove() pass for ${head} at ${path}; run prove() for this head, then merge (${proofsReference}).`);
-	return evidence.trusts(path, text) ? undefined : untrustedEvidence("prove()", head, path);
-}
-type StructureVerdict = { status: string; halt: boolean; errors?: string[] | undefined; findings: { item: string; question: string; mode: "enforced" | "shadow" }[] };
-// Every enforced finding blocks: only a pass with no enforced finding, no halt and no errors admits the merge.
-// A shadow finding is logged for review and never blocks.
-function structureBlock(result: StructureVerdict, head: string): Refusal | undefined {
-	if (result.status === "incomplete" || result.errors?.length) {
-		return refuse("merge-structure", `Agent rails: structure_review() for ${head} is incomplete (${result.errors?.join("; ") || "status incomplete"}); fix the cause and rerun it.`);
-	}
-	const enforced = result.findings.filter(item => item.mode === "enforced");
-	if (result.status === "pass" && !result.halt && !enforced.length) return;
-	const findings = enforced.map(item => `${item.item}: ${item.question}`);
-	return refuse("merge-structure", `Agent rails: structure findings block ${head}: ${findings.join("; ") || "halt is true"}; fix them and rerun prove() and structure_review() on the new head.`);
-}
-async function structureResultReason(pi: ExecApi, cwd: string, head: string, evidence: Evidence): Promise<Refusal | undefined> {
-	const path = join(await commonDir(pi, cwd), "omp-structure", `${head}.json`);
-	const finding = z.object({
-		item: z.string(), question: z.string(), mode: z.enum(["enforced", "shadow"]),
-		score: z.number().min(0).max(1), threshold: z.number().min(0).max(1),
-	}).strict();
-	const schema = z.object({
-		head: z.literal(head), halt: z.boolean(), status: z.enum(["pass", "incomplete", "blocked"]),
-		findings: z.array(finding), parent: z.string().nullable().optional(),
-		pairs: z.record(z.string(), z.unknown()).optional(), kind_files: z.record(z.string(), z.unknown()).optional(),
-		consumers: z.record(z.string(), z.unknown()).optional(), errors: z.array(z.string()).optional(),
-		thresholds: z.unknown().optional(), version_key: z.string().nullable().optional(),
-		model_note: z.string().optional(),
-		prComment: z.string().optional(),
-	}).strict();
-	let result;
-	let text = "";
-	try { text = await readFile(path, "utf8"); result = schema.parse(JSON.parse(text)); }
-	catch { return refuse("merge-structure", `Agent rails: no valid structure_review() result for ${head} at ${path}; run structure_review() for this head, then merge (${proofsReference}).`); }
-	if (!evidence.trusts(path, text)) return untrustedEvidence("structure_review()", head, path);
-	return structureBlock(result, head);
-}
-type PrCi = { reason: Refusal } | {
-	number: number; head: string; repository: string; base: string; headRef: string; state: string; author: { login: string; is_bot: boolean };
-	config: AgentRailsConfig | undefined; ciReason: Refusal | undefined;
-};
-// The turn-end status of the agent's PR: open is unmet while agents may merge; pending or failing CI
-// and an unreadable PR are unmet with their reason, so the turn waits for CI instead of settling.
-// A repository whose autonomy.merge is ask leaves the merge to the owner.
-function prObligation(pr: PrCi): PrStatus {
-	if (!("head" in pr)) return { status: "unmet", reason: pr.reason.reason };
-	if (pr.state !== "OPEN" || pr.config?.autonomy.merge === "ask") return { status: "met" };
-	return { status: "unmet", reason: pr.ciReason?.reason };
-}
-type PrIdentity = { head: string; repository: string };
-type PrState = Exclude<PrCi, { reason: Refusal }>;
-type MergeAt = { cwd: string; head: string; evidence: Evidence };
-type Proofs = { prove: boolean; structure: boolean };
-// The proof a merge needs: none unless its policy asks for proof; then gates.prove and gates.structureReview
-// decide whether prove() and structure_review() results are required.
-function proofsFor(proof: boolean, gates: AgentRailsConfig["gates"] | undefined): Proofs {
-	return { prove: proof && gates?.prove !== false, structure: proof && gates?.structureReview !== false };
-}
-async function proofReason(pi: ExecApi, at: MergeAt, proofs: Proofs): Promise<Refusal | undefined> {
-	const prove = proofs.prove ? await proveResultReason(pi, at.cwd, at.head, at.evidence) : undefined;
-	if (prove || !proofs.structure) return prove;
-	return structureResultReason(pi, at.cwd, at.head, at.evidence);
-}
-// A merge policy without proof matches by branch prefix only, so it holds only for a pull request that
-// carries no new code: a sync whose every changed path already has the default branch's content, or a
-// bot's pull request whose every commit the bot authored with a signature GitHub verified. Any other
-// pull request on that prefix needs proof. Returns why proof is needed, or undefined when it is not.
-async function proofFreeWhy(pi: ExecApi, cwd: string, pr: PrState): Promise<string | undefined> {
-	if (pr.author.is_bot && await botCommitsOnly(pi, cwd, pr)) return undefined;
-	const defaultBranch = pr.config?.repo.defaultBranch;
-	return defaultBranch ? syncOnlyWhy(pi, cwd, pr, defaultBranch) : "the config names no default branch";
-}
-// Whether every path the PR changes against its base already has the default branch's content.
-async function syncOnlyWhy(pi: ExecApi, cwd: string, pr: PrState, defaultBranch: string): Promise<string | undefined> {
-	const git = async (args: string[]) => {
-		const result = await pi.exec("git", args, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
-		return { ok: result.code === 0 && !result.killed, ...result };
-	};
-	const fetched = await git(["fetch", "-q", "--no-tags", "origin", pr.head, `refs/heads/${pr.base}`, `refs/heads/${defaultBranch}`]);
-	if (!fetched.ok) return `git fetch of ${pr.head} failed: ${fetched.stderr.trim()}`;
-	const changed = await git(["diff", "--name-only", "-z", `origin/${pr.base}...${pr.head}`]);
-	if (!changed.ok) return `git diff origin/${pr.base}...${pr.head} failed: ${changed.stderr.trim()}`;
-	const changedPaths = changed.stdout.split("\0").filter(Boolean);
-	if (!changedPaths.length) return undefined;
-	const same = await git(["diff", "--quiet", `origin/${defaultBranch}`, pr.head, "--", ...changedPaths.map(path => `:(literal)${path}`)]);
-	return same.ok ? undefined : `it changes files to content that is not on ${defaultBranch}, so it carries new code`;
-}
-// Every commit of a bot's pull request is authored by that bot and carries a signature GitHub verified,
-// so no agent commit rides on a bot's branch.
-async function botCommitsOnly(pi: ExecApi, cwd: string, pr: PrState): Promise<boolean> {
-	const bot = `${pr.author.login.replace(/^app\//, "")}[bot]`;
-	const result = await pi.exec("gh", ["api", `repos/${pr.repository}/pulls/${pr.number}/commits`, "--paginate",
-		"--jq", ".[] | [.author.login // \"\", .commit.verification.verified] | @tsv"], { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
-	if (result.code !== 0 || result.killed) return false;
-	const rows = result.stdout.trim().split("\n").filter(Boolean);
-	return rows.length > 0 && rows.every(row => row === `${bot}\ttrue`);
-}
-// A merge of the current head under its policy's proof: a proof-free policy whose PR carries new code
-// needs proof, and its refusal says why.
-async function policyProofReason(pi: ExecApi, at: MergeAt, pr: PrState, policy: AppliedPolicy): Promise<Refusal | undefined> {
-	const why = policy.proof ? undefined : await proofFreeWhy(pi, at.cwd, pr);
-	const refusal = await proofReason(pi, at, proofsFor(policy.proof || why !== undefined, pr.config?.gates));
-	if (refusal && why) return { ...refusal, reason: `${refusal.reason} ${policy.source} merges without proof only a PR with no new code; this one needs proof: ${why}.` };
-	return refusal ?? pr.ciReason;
-}
-// The merge policy for the PR's base and head decides the method and whether proof is needed.
-async function policyMergeReason(pi: ExecApi, args: string[], at: MergeAt, pr: PrState): Promise<Refusal | undefined> {
-	const policy = mergePolicyFor(pr.config?.mergePolicies ?? [], pr.base, pr.headRef);
-	const method = mergeMethodReason(args, policy);
-	if (method) return method;
-	if (pr.head === at.head) return policyProofReason(pi, at, pr, policy);
-	const next = proofsFor(policy.proof, pr.config?.gates).prove ? "prove() the current head" : "merge the current head";
-	return refuse("merge-head-stale", `Agent rails: PR head is ${pr.head}, not ${at.head}; ${next}`);
-}
-async function foreignRepository(pi: ExecApi, root: string, selector: string | undefined, repository: string): Promise<boolean> {
-	if (!selector || !/^https?:[/]{2}/i.test(selector)) return false;
-	return (await primaryGithubRepository(pi, root)).toLowerCase() !== repository.toLowerCase();
-}
-function requiredCiReason(checks: CheckReport[], required: { requiredContext: string; runner: string }, pr: PrIdentity): Refusal | undefined {
-	const { requiredContext, runner } = required;
-	const named = checks.filter(check => check.name === requiredContext);
-	if (named.length && named.every(check => check.green)) return undefined;
-	const command = (verb: string) => `python3 ${shellWord(CI_RUNNER)} ${verb} ${shellWord(runner)} ${pr.repository} ${pr.head}`;
-	return refuse("merge-ci", `Agent rails: required CI context "${requiredContext}" is ${named.find(check => !check.green)?.state ?? "missing"} for ${pr.head} in ${pr.repository} (runner ${runner}). ` +
-		`Submit and wait: ${command("submit")}, then ${command("wait")} --context ${shellWord(requiredContext)}; ` +
-		"see skill://git-tool/references/merge-and-recover.md for failures.");
-}
-// The config's ci decides the merge's CI requirement: the exact-head required context when enabled, none when disabled.
-function ciReason(checks: CheckReport[], ci: Ci | undefined, pr: PrIdentity): Refusal | undefined {
-	if (ci === undefined) return refuse("merge-ci", `Agent rails: ${pr.repository} has no valid agent-rails config, so its CI requirement for ${pr.head} is unknown; the owner merges.`);
-	return ci.enabled ? requiredCiReason(checks, ci, pr) : undefined;
 }
 async function statusAdditions(pi: ExecApi, canonicalRoot: string): Promise<Set<string>> {
 	const status = await pi.exec("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd: canonicalRoot, timeout: SUBPROCESS_TIMEOUT_MS });
@@ -525,15 +336,13 @@ async function subagentReason(map: Mapping, event: ToolEvent, ctx: ExtensionCont
 	if (!map.editTools.includes(event.toolName) || ctx.agent.kind === "main") return undefined;
 	return subagentPathReason([...pathArguments(event, map), ...(event.input.path === map.resolveDevice ? state.proposal : [])]);
 }
-type CommitRun = { code: RailCode; label: string; argv: string[] };
-function commitFailure(run: CommitRun, root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, repoOwned: boolean, log: string): Refusal {
-	if (result.killed) return refuse(run.code, `Agent rails: ${run.label} did not finish within the commit rail's ${COMMIT_CHECKS_TIMEOUT_MS / 1000}s budget in ${root}; make commands.commit faster, then commit again.`);
+function commitFailure(root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, log: string): Refusal {
+	if (result.killed) return refuse("harness-checks", `Agent rails: harness checks (guardrails) did not finish within the commit rail's ${COMMIT_CHECKS_TIMEOUT_MS / 1000}s budget in ${root}; resolve the timeout, then commit again.`);
 	const output = `${result.stdout}\n${result.stderr}`.trim();
-	const failed = `Agent rails: ${run.label} failed in ${root} (exit ${result.code})`;
-	const audit = output.includes("SECURITY.dependency-audit") ? `\n${dependencyAuditNote}` : "";
+	const failed = `Agent rails: harness checks (guardrails) failed in ${root} (exit ${result.code})`;
 	const shown = output.length > commitOutputLimit ? `…${output.slice(-commitOutputLimit)}` : output;
-	return refuse(run.code, `${failed}; the failing step is at the end; full output: ${log}\n` +
-		`fix every finding in the repo, then commit again:\n${shown}${audit}${repoOwned ? "" : `\n${harnessOnlyNote}`}`, failed);
+	return refuse("harness-checks", `${failed}; the failing step is at the end; full output: ${log}\n` +
+		`fix every finding in the repo, then commit again:\n${shown}\n${harnessOnlyNote}`, failed);
 }
 const mergedOutput = (argv: string[]) => ["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv];
 // A GitHub token in a command lets any program call the API outside the rails.
@@ -542,7 +351,7 @@ function tokenReason(command: string): Refusal | undefined {
 		? refuse("github-token", "Agent rails: commands may not read the GitHub token; use gh and git directly so the rails check them.")
 		: undefined;
 }
-type Trust = { evidence: Evidence; snapshot: Snapshot; defaults: DefaultBranches; protection: Protection };
+type Trust = { snapshot: Snapshot; defaults: DefaultBranches; protection: Protection };
 // The checks run before the command, so a commit must be the bash call's only change.
 function committedTreeReason(action: GitAction, root: string, call: BashCall): Refusal | undefined {
 	const others = call.actions.filter(other => other !== action && !READ_ONLY_GIT.test(other.command));
@@ -561,21 +370,22 @@ async function unstagedReason(pi: ExecApi, action: GitAction, root: string): Pro
 			`Agent rails: unstaged changes in ${root} would reach the commit checks but not the commit; stage or stash them first.`)
 		: undefined;
 }
-async function evalToolReason(trust: Trust, event: ToolEvent, cwd: string): Promise<Refusal | undefined> {
-	if (event.toolName !== "eval") return undefined;
-	const code = event.input.code ?? "";
-	const reason = coded("eval-refused", evalReason(code, trust.protection));
-	if (!reason) await trust.evidence.begin(event.toolCallId, code, cwd);
-	return reason;
+function evalToolReason(trust: Trust, event: ToolEvent): Refusal | undefined {
+	return event.toolName === "eval" ? coded("eval-refused", evalReason(event.input.code ?? "", trust.protection)) : undefined;
 }
-function protectedEditReason(map: Mapping, protection: Protection, event: ToolEvent, cwd: string, state: ExtensionState): Refusal | undefined {
-	if (!map.editTools.includes(event.toolName)) return undefined;
+function protectedEditReason(guard: { map: Mapping | undefined; protection: Protection; storeOnly: boolean }, event: ToolEvent, cwd: string, state: ExtensionState): Refusal | undefined {
+	const { map, protection, storeOnly } = guard;
+	if (!map?.editTools.includes(event.toolName)) return undefined;
 	const targets = [...paths(event, map, cwd), ...(event.input.path === map.resolveDevice ? state.proposal : [])];
 	for (const target of targets) {
-		const reason = coded("protected-path", protectedPathReason(target, protection));
+		const reason = coded("protected-path", protectedPathReason(target, protection, storeOnly));
 		if (reason) return reason;
 	}
 	return undefined;
+}
+function toolPolicyError(error: Error): Refusal {
+	return error instanceof OriginError ? unresolvedRefusal(error.message)
+		: refuse(error instanceof RailError ? error.code : "policy-error", `Agent rails: policy could not be evaluated: ${String(error)}`);
 }
 // The rail state a session trusts: each reached repository's origin. The repo's agent-rails config is
 // not snapshotted: agents cannot write it, and the rails re-read it on every action. Whether it was
@@ -607,8 +417,10 @@ function notedUnresolved(reason: Refusal | undefined, unresolved: OriginError | 
 	if (!reason && unresolved) note(state, ctx, unresolvedText(unresolved.message));
 	return reason;
 }
-function mergeAloneReason(actions: GitAction[]): Refusal | undefined {
-	return actions.length > 1 && actions.some(action => /^gh pr merge\b/.test(action.command))
+function mergeAloneReason(actions: GitAction[], executables: string[]): Refusal | undefined {
+	const companions = executables.filter(name => !["cd", "pushd", "popd"].includes(name));
+	return (actions.length > 1 || companions.length > 1) && actions.some(action =>
+		/^gh pr merge\b/.test(action.command) && (actions.length > 1 || !mergeFormatReason(action.args)))
 		? refuse("merge-alone", "Agent rails: run gh pr merge as its own bash command, so the head the rails check is the head gh merges.")
 		: undefined;
 }
@@ -632,11 +444,11 @@ function otherToolReason(event: ToolEvent): Refusal | undefined {
 	}
 	return undefined;
 }
-type ScopeInput = Parameters<ReturnType<typeof sessionRails>["judged"]["scopeReason"]>[1];
 
 type AgentRailsOptions = {
 	configPath: string; configRoot: string; guardrailsCommand: string[]; guardrailsConfigCheckCommand: string[];
-	guardrailsIndexCommand: string[];
+	guardrailsIndexCommand: string[]; guardrailsStructureCommand: string[];
+	reviewTransport: ReviewTransport | undefined;
 	ompCommand: string[]; extensionDir: string; reviewsPath: string; obligationSources: ObligationSource[];
 	/** The decision store the rails ledger writes (lib/rails-ledger.ts); never a repository. */
 	storePath: string;
@@ -651,6 +463,8 @@ function defaultOptions(): AgentRailsOptions {
 		guardrailsCommand: defaultGuardrailsCommand,
 		guardrailsConfigCheckCommand: defaultConfigCheckCommand,
 		guardrailsIndexCommand: defaultIndexCommand,
+		guardrailsStructureCommand: engineRun(guardrailsProject, ["--quiet", "guardrails"]),
+		reviewTransport: undefined,
 		ompCommand: ["omp"],
 		extensionDir: import.meta.dir,
 		// The omp agent dir, by the same rule as the judgment call log; never a repository.
@@ -664,7 +478,7 @@ function defaultOptions(): AgentRailsOptions {
 
 export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRailsOptions> = {}): void {
 	const {
-		configPath, guardrailsCommand, guardrailsConfigCheckCommand, guardrailsIndexCommand, ompCommand, extensionDir,
+		configPath, guardrailsCommand, guardrailsConfigCheckCommand, guardrailsIndexCommand, guardrailsStructureCommand, reviewTransport, ompCommand, extensionDir,
 		reviewsPath, obligationSources, decideCommand, judge, ...locations
 	}: AgentRailsOptions = { ...defaultOptions(), ...options };
 	// A ledger row's repository at cwd; one that cannot be resolved (no origin) is recorded as null.
@@ -672,9 +486,9 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		const root = await repoRoot(cwd).catch(() => undefined);
 		return { repo: root ? await repoSlug(root).catch(() => null) : null };
 	}), states = new Map<string, ExtensionState>(), session: SessionCache = {}, approvals = new Approvals(), trust: Trust = {
-		evidence: new Evidence(), snapshot: new Snapshot(), defaults: new Map(),
+		snapshot: new Snapshot(), defaults: new Map(),
 		protection: {
-			reviewsFile: reviewsPath, extensionDir: dirname(configPath),
+			reviewsFile: reviewsPath, storeFile: locations.storePath, extensionDir: dirname(configPath),
 			harnessConfig: resolve(dirname(configPath), "../../config.yml"),
 		},
 	};
@@ -712,13 +526,11 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		railsOn: (ctx, cwd) => railsOn(ctx, cwd),
 		inGitRepo: async cwd => await repoRoot(cwd) !== undefined,
 		configOf: root => acceptedConfig(pi, root),
-		prStatus: (_ctx, cwd, selector) => prCi(cwd, selector).then(prObligation, (error: Error): PrStatus => ({ status: "unmet", reason: String(error) })),
-		prOpen: async (_ctx, cwd, branch) => {
-			const pr = await prCi(cwd, branch).catch(() => undefined);
-			return pr !== undefined && "head" in pr && pr.state === "OPEN";
-		},
+		prConfigOf: root => publishConfig(pi, root),
+		reviewTransport,
+		storePath: locations.storePath,
 		repoRun: (argv, cwd, timeout) => repoExec(pi, argv, cwd, timeout),
-		checks: { config: guardrailsConfigCheckCommand, check: guardrailsCommand, index: guardrailsIndexCommand },
+		checks: { config: guardrailsConfigCheckCommand, check: guardrailsCommand, index: guardrailsIndexCommand, structure: guardrailsStructureCommand },
 		loadError: () => loadError,
 	});
 	// The owner's surface for the repo config: /agentrails, the agentrails_config tool and the $approve/$revoke lines.
@@ -726,27 +538,6 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		check: { argv: defaultConfigCheckCommand }, review: { argv: engineRun(guardrailsProject, ["guardrails", "shadow-review"]) },
 		engineDir: guardrailsProject, skillsDir: join(import.meta.dir, "skills"), session: stateFor,
 	});
-	async function prCi(cwd: string | undefined, selector: string | undefined): Promise<PrCi> {
-		if (!cwd) throw new Error("cannot resolve PR action cwd");
-		const root = await repoRoot(cwd);
-		if (!root) throw new Error("PR checks require a validated local Git repository");
-		const result = await pi.exec("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,headRefOid,baseRefName,headRefName,state,author,statusCheckRollup,url"],
-			{ cwd, timeout: SUBPROCESS_TIMEOUT_MS });
-		if (result.code !== 0 || result.killed) return {
-			reason: refuse("merge-pr-unreadable", `Agent rails: cannot read PR head/CI via gh: ${result.stderr.trim()}; authenticate the GitHub account that owns this repository (gh auth switch) and retry.`,
-				"Agent rails: cannot read PR head/CI via gh; authenticate the GitHub account that owns this repository (gh auth switch) and retry."),
-		};
-		const pr = prCiSchema.parse(JSON.parse(result.stdout));
-		const identity = { head: pr.headRefOid, repository: new URL(pr.url).pathname.split("/").slice(1, 3).join("/") };
-		if (await foreignRepository(pi, root, selector, identity.repository)) {
-			return { reason: refuse("merge-foreign-repo", `Agent rails: run from a checkout of ${identity.repository}`) };
-		}
-		const config = await publishConfig(pi, root);
-		return {
-			...identity, number: pr.number, base: pr.baseRefName, headRef: pr.headRefName, state: pr.state, author: pr.author, config,
-			ciReason: ciReason(pr.statusCheckRollup, config?.ci, identity),
-		};
-	}
 	// The rails' scope for the repository holding cwd: the config state, and onboarding in progress in this session.
 	async function railsScope(ctx: ExtensionContext, cwd: string): Promise<RailsScope> {
 		const state = await configAt(pi, cwd);
@@ -862,9 +653,9 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			return `Agent rails: path check failed in ${root}: ${String(error)}`;
 		}
 	}
-	// gates.pathCheck runs the staged path check; gates.commitChecks runs commands.commit, then the harness checks.
+	// gates.pathCheck runs the staged path check; gates.commitChecks runs the harness checks.
 	async function commitChecksReason(root: string, config: AgentRailsConfig): Promise<Refusal | undefined> {
-		const { gates, commands } = config;
+		const { gates } = config;
 		if (gates.pathCheck) {
 			const pathResult = await repoExec(pi, [...harnessPathCommand, "--repo", root, "--event", "staged"], root, SUBPROCESS_TIMEOUT_MS);
 			if (pathResult.code !== 0 || pathResult.killed) {
@@ -873,20 +664,13 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			}
 		}
 		if (!gates.commitChecks) return undefined;
-		const runs: CommitRun[] = [
-			{ code: "commit-checks", label: `commands.commit (${commands.commit.join(" ")})`, argv: commands.commit },
-			{ code: "harness-checks", label: "harness checks (guardrails)", argv: [...guardrailsCommand, "--repo", root] },
-		];
-		const deadline = Date.now() + COMMIT_CHECKS_TIMEOUT_MS;
-		for (const run of runs) {
-			const result = await repoExec(pi, mergedOutput(run.argv), root, Math.max(1, deadline - Date.now()));
-			if (result.code === 0 && !result.killed) continue;
-			const log = join(await commonDir(pi, root), "agent-rails", `${run.code}.log`);
-			await mkdir(dirname(log), { recursive: true });
-			await writeFile(log, `${result.stdout}\n${result.stderr}`);
-			return commitFailure(run, root, result, run.argv === commands.commit, log);
-		}
-		return undefined;
+		const argv = [...guardrailsCommand, "--repo", root];
+		const result = await repoExec(pi, mergedOutput(argv), root, COMMIT_CHECKS_TIMEOUT_MS);
+		if (result.code === 0 && !result.killed) return undefined;
+		const log = join(await commonDir(pi, root), "agent-rails", "harness-checks.log");
+		await mkdir(dirname(log), { recursive: true });
+		await writeFile(log, `${result.stdout}\n${result.stderr}`);
+		return commitFailure(root, result, log);
 	}
 	async function checkGroups(groups: Map<string, string[]>, ctx: ExtensionContext, state: ExtensionState, tool: string): Promise<Refusal[]> {
 		const errors: Refusal[] = [];
@@ -951,22 +735,24 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (scope.kind === "onboarding") ctx.ui.notify(`Agent rails: ${scope.slug} is onboarding; commit checks run once .agentrails/config.json exists.`, "info");
 		const root = await repoRoot(action.cwd);
 		if (!root || scope.kind !== "governed") return undefined;
-		return committedTreeReason(action, root, call) ?? (await unstagedReason(pi, action, root)) ?? (await commitChecksReason(root, scope.config)) ??
+		return committedTreeReason(action, root, call) ?? (await unstagedReason(pi, action, root)) ??
+			(await requiredHookReason(pi, root)) ?? (await commitChecksReason(root, scope.config)) ??
 			coded("judged-integrity", await sessionRail.judged.commitReason(root, action, ctx));
 	}
-	// The merge checks once the merge's shape passed (mergeFormatReason): the PR, autonomy.merge, the merge policy and completion-evidence.
+	// Qualify the same head in order before consuming a merge approval.
 	async function mergeActionReason(action: GitAction, state: ExtensionState, ctx: ExtensionContext): Promise<Refusal | undefined> {
 		if (!action.cwd) throw new Error("cannot resolve PR action cwd");
 		const merge = prMerge(action.args);
 		const head = merge.heads[0];
 		if (!head) throw new Error("cannot resolve the merge head");
 		const selector = merge.selectors[0];
-		const pr = await prCi(action.cwd, selector);
+		const pr = await sessionRail.pr.read(action.cwd, selector);
 		if (!("head" in pr)) return pr.reason;
-		const autonomy = autonomyReason({ action: "merge", subject: String(pr.number) }, pr.config, autonomyApprovals(ctx, state));
-		if (autonomy) return autonomy;
-		return (await policyMergeReason(pi, action.args, { cwd: action.cwd, head, evidence: trust.evidence }, pr)) ??
-			coded("judged-evidence", await sessionRail.judged.mergeReason(action.cwd, selector, head, ctx));
+		return await sessionRail.pr.beforeJudgments(action.cwd, action.args, head, pr) ??
+			await sessionRail.judged.mergeReason(action.cwd, pr.view, ctx) ??
+			pr.ciReason ??
+			await sessionRail.pr.reviewThreadsReason(action.cwd, pr) ??
+			autonomyReason({ action: "merge", subject: String(pr.number) }, pr.config, autonomyApprovals(ctx, state));
 	}
 	// Publishing: git push (default-branch block, then autonomy.branch), gh pr create (autonomy.pr) and
 	// gh pr merge (refused while the repository onboards, else the merge checks with autonomy.merge).
@@ -1034,35 +820,44 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (stateReason || !actions.length) return stateReason;
 		// An origin remote that cannot be read now refuses every git or gh write in the call; the rest go on, notified.
 		const drift = await driftOutcome(trust.snapshot);
-		return mergeAloneReason(actions) ?? drift.reason ?? notedUnresolved(
+		return mergeAloneReason(actions, scan.executables) ?? drift.reason ?? notedUnresolved(
 			await actionsReason(actions, state, ctx, { depth: 0, call: { actions, executables: scan.executables }, staged: false, unresolved: drift.unresolved }),
 			drift.unresolved, state, ctx);
 	}
-	async function callReason(event: ToolEvent, scope: ScopeInput, ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
-		return (await bashReason(event, ctx, state)) ?? (await evalToolReason(trust, event, ctx.cwd)) ??
-			protectedEditReason(map, trust.protection, event, ctx.cwd, state) ?? (await subagentReason(map, event, ctx, state)) ??
+
+	function storeWriteReason(event: ToolEvent, ctx: ExtensionContext, state: ExtensionState): Refusal | undefined {
+		try {
+			if (event.toolName === "bash" && event.input.command !== undefined) {
+				return coded("rail-state-write", shellStateReason(event.input.command, trust.protection, true));
+			}
+			if (event.toolName === "eval") return coded("eval-refused", evalReason(event.input.code ?? "", trust.protection, true));
+			return protectedEditReason({ map, protection: trust.protection, storeOnly: true }, event, ctx.cwd, state);
+		} catch (error) {
+			return toolPolicyError(error instanceof Error ? error : new Error(String(error)));
+		}
+	}
+
+	async function callReason(event: ToolEvent, input: Parameters<typeof policyEvent>[0]["input"], ctx: ExtensionContext, state: ExtensionState): Promise<Refusal | undefined> {
+		if (loadError) return refuse("rails-config", loadError);
+		const scope = scopeInputSchema.parse(input);
+		return (await bashReason(event, ctx, state)) ?? evalToolReason(trust, event) ??
+			protectedEditReason({ map, protection: trust.protection, storeOnly: false }, event, ctx.cwd, state) ?? (await subagentReason(map, event, ctx, state)) ??
 			(await onboardingEditReason(event, ctx, state)) ?? (await onboardingAskFirstReason(event, ctx)) ??
 			coded("judged-scope", await sessionRail.judged.scopeReason(event, scope, ctx));
 	}
 	pi.on("tool_call", async (runtimeEvent, ctx) => {
 		const event = policyEvent(runtimeEvent);
 		const state = stateFor(ctx);
-		// Opt-in: a call that touches no repository the rails run for passes untouched.
-		if (!await reachesRails(event, ctx, state)) return undefined;
+		// The shared decision store is protected even outside a governed repository.
+		let refusal = storeWriteReason(event, ctx, state);
+		if (!refusal && !await reachesRails(event, ctx, state)) return undefined;
 		state.calls++;
 		state.autonomyUses = [];
-		let refusal: Refusal | undefined;
-		if (loadError) refusal = refuse("rails-config", loadError);
-		else try { refusal = await callReason(event, scopeInputSchema.parse(runtimeEvent.input), ctx, state); }
-		catch (error) {
-			// An origin or config that cannot be resolved refuses the call.
-			refusal = error instanceof OriginError ? unresolvedRefusal(error.message)
-				: refuse(error instanceof RailError ? error.code : "policy-error", `Agent rails: policy could not be evaluated: ${String(error)}`);
-		}
+		refusal ??= await callReason(event, runtimeEvent.input, ctx, state).catch(toolPolicyError);
 		// An owner's autonomy approval covers one allowed action: a refused call leaves it for the retry.
 		if (!refusal) for (const key of state.autonomyUses) approvals.consume(ctx.sessionManager.getSessionId(), key);
 		state.autonomyUses = [];
-		await ledger.call(loadError ? undefined : map, event, ctx, state, refusal);
+		await ledger.call(map, event, ctx, state, refusal);
 		return refusal ? { block: true, reason: refusal.reason } : undefined;
 	});
 	pi.on("tool_result", async (runtimeEvent, ctx) => {
@@ -1071,7 +866,6 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		// A load error reaches only calls that touch a repository the rails run for.
 		if (loadError) return await reachesRails(event, ctx, state) ? { additionalContext: loadError } : undefined;
 		try {
-			if (event.toolName === "eval") await trust.evidence.end(event.toolCallId, root => commonDir(pi, root));
 			return await recordResult(event, ctx, state, true);
 		}
 		catch (error) {

@@ -1,0 +1,3 @@
+reset_clock_for_tests() {
+  CLOCK=0
+}

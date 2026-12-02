@@ -6,26 +6,22 @@ Read this when writing, changing, moving or deleting a test.
 
 - Choose a test's tier from its design first, what it drives, then check its cost fits that tier.
   Speed alone never moves a test: a fast boundary test stays T2, and a slow in-process test is a T1 test to fix.
-- T1 (untagged; every change, locally and per commit): outcome tests through the public entry point with in-memory
-  state, or files in a unique temporary directory, and property tests. No process, network, real clock or sleep, in setup
-  and teardown too, and fast enough for every change. A failure blocks the change.
-- T2 (tag `boundary`; before merge, and the T2 tests a change affects locally): a real process, build, transport,
-  server-database or loopback seam, or a scripted journey through the real entry point, all offline. A failure blocks merge.
-- T3 (scheduled, by hand or as a release gate, each tag its own job; never when handing over a change): tag `live` for
-  services outside the machine, live or paid (local tools and processes are T2 however costly), `exploratory` for
-  non-deterministic runs such as agent exploration, `mutation` for mutation testing, and `load` for soak, stress and
-  performance runs. Their design makes them too costly or unstable for every merge. When several tags fit, use the
-  first in that order. A failure is triaged as an issue; it blocks a release only where the repository gates releases on it.
-- Each tier has a budget for its whole run, as the skill's tier lines state. When a test would break its tier's budget,
-  fix its cost first (suite-maintenance `Time`). If it still cannot fit, or a T2 test needs a service, container or credential the commit hook or a
-  required CI job lacks, ask the user to defer it: it keeps its design tag, adds the tag `deferred` and runs on the next schedule
-  (a deferred T1 with T2 before merge, a deferred T2 by hand, on a schedule, as a release gate or in a later job that provides
-  what it needs), tagged for example `pytestmark = [pytest.mark.boundary, pytest.mark.deferred]`, a `.boundary.deferred.test.ts`
-  name, a Go `//go:build boundary && deferred` line or a Bats `# bats test_tags=boundary,deferred` line.
-  Never defer a test, or remove a deferral, without the user. Record the
-  approval, its reason, and the budget it breaks or the environment it needs and the point that lacks it, where the skill's deferral approvals line says,
-  else as a Repository decisions
-  bullet in the skill; never in a comment.
+- T1 (untagged) exercises outcomes through public entry points with isolated in-memory state.
+  Use unique temporary directories for file behavior. Keep processes, network, real clocks and sleeps out of
+  setup, execution and teardown. Run the full tier locally and at commit under a strict wall-clock budget
+  (default at most two minutes, or an owner-approved measured local limit). Profile individual tests over
+  100 ms when the repository has no per-test guidance.
+- T2 (`boundary`) exercises offline processes, builds, transports, seams and journeys. Run affected T2 at
+  commit, with full T2 as the fallback when impact is unclear. Run full T1 and full T2 in pinned clean-room
+  CI once per ready PR revision. CI runs the coverage floor and dependency audit and measures and reports
+  elapsed wall time against the approved budget (default target at most five minutes). Hang timeouts are separate.
+- T3 runs only post-merge, on schedules or on release tags, and never blocks merges. Use `live` for external
+  services, `exploratory` for nondeterministic runs, `mutation` for mutation testing and `load` for soak,
+  stress or performance. Use the first tag in that order when several apply.
+- Fix test cost before considering a deferral. An owner-approved deferral keeps the design tier. Record
+  the test ID, reason, cost or prerequisite, later run or return plan, and review date in `Repository decisions`
+  or native runner config. Keep approval records out of comments. Report a deferral that makes required
+  selection incomplete as a mechanism gap.
 - Give each assertion one owner. T1 owns the exact values of each input class; a T2 test asserts what crosses the boundary,
   with one representative value per path; a T3 test asserts trends or thresholds. A T1 and a T2 test of one value are not duplicates.
 - Add a T2 journey only when the outcome crosses a process, build or UI boundary that no existing T2 test proves.

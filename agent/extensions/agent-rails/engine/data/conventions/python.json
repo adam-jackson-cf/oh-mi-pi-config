@@ -93,6 +93,11 @@
     "Test root, fixture and support names are harness defaults; pytest permits both separate and inline test layouts."
   ],
   "extensions": [".py", ".pyi"],
+  "grammars": {
+    ".py": "python",
+    ".pyi": "python"
+  },
+  "library_files": "**/*.py",
   "file": ["snake_case"],
   "directory": ["snake_case"],
   "package_marker": "__init__.py",
@@ -213,7 +218,6 @@
       }
     ],
     "marker_syntax": "regex",
-    "floor_in_proofs": false,
     "pragmas": [
       "#\\s*(?:pragma|PRAGMA)[:\\s]?\\s*(?:no|NO)\\s*(?:cover|COVER)"
     ],

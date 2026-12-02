@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from guardrails.context.changes import DiffError, file_at, git
 from guardrails.context.config import packs
-from guardrails.context.config.reader import checker_settings
+from guardrails.context.config.reader import checker_settings, tests_settings
 from guardrails.foundation import conventions
 from guardrails.foundation.findings import catalogue_rules
 from guardrails.foundation.inventory import as_list, matches_any
@@ -265,10 +265,10 @@ def lookup(tree: Any, path: list[str]) -> Found:
     return found
 
 
-PROOFS_FILE = "proofs.toml"
-PROOFS_FLOOR = ["coverage", "floor"]
 FLOOR_RULE = "TEST.coverage-floor"
 RATCHET_RULE = "TEST.coverage-ratchet"
+RAILS_CONFIG = ".agentrails/config.json"
+RAILS_FLOOR = "tests.coverage.floor"
 GIT_TIMEOUT_S = 60
 
 Reader = Callable[[str], str | None]
@@ -294,6 +294,18 @@ class PackCoverage:
     problems: list[tuple[str, str]] = field(default_factory=list)
 
 
+def effective_floors(coverage: PackCoverage, config: dict[str, Any]) -> list[Floor]:
+    settings = tests_settings(config, "coverage")
+    if (
+        not coverage.floors
+        and conventions.coverage(coverage.pack).get("allow_config_floor")
+        and isinstance(settings, dict)
+        and "floor" in settings
+    ):
+        return [Floor(RAILS_CONFIG, RAILS_FLOOR, settings["floor"])]
+    return coverage.floors
+
+
 def minimum_floor() -> float:
     rule = next(rule for rule in catalogue_rules() if rule["id"] == FLOOR_RULE)
     return float(rule["contract"]["minimum_floor_percent"])
@@ -315,15 +327,6 @@ def harness_packs(repo: Path, config: dict[str, Any], rule: str) -> list[str]:
             for layout in conventions.coverage(pack)["repo_checkers"][rule]
         )
     ]
-
-
-def proofs_packs(repo: Path, config: dict[str, Any]) -> frozenset[str]:
-    present = packs.repo_packs(repo, config)
-    return frozenset(
-        pack
-        for pack in conventions.language_packs()
-        if pack in present and conventions.coverage(pack)["floor_in_proofs"]
-    )
 
 
 def items(value: object) -> tuple[str, ...]:
@@ -353,20 +356,6 @@ def revision_reader(repo: Path, revision: str) -> Reader:
         return cache[path]
 
     return read
-
-
-def proofs_floor(read: Reader) -> tuple[Floor | None, list[tuple[str, str]]]:
-    text = read(PROOFS_FILE)
-    if text is None:
-        return None, []
-    try:
-        tree = read_tree("toml", PROOFS_FILE, text)
-    except TreeError as error:
-        return None, [(PROOFS_FILE, str(error))]
-    found = lookup(tree, PROOFS_FLOOR)
-    if not found:
-        return None, []
-    return Floor(PROOFS_FILE, "[coverage] floor", found[0][1]), []
 
 
 def config_coverage(pack: str, read: Reader) -> PackCoverage:

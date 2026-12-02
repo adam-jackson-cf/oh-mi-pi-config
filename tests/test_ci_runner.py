@@ -21,8 +21,7 @@ PROCESS_TIMEOUT = 60
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci_runner.py"
 REPO = "owner/repo"
 SHA = "a" * 40
-# Fake gh: answers `gh api <path>` from $FAKE_GH/<n>.json responses, advancing one
-# response per status call; the last response repeats. Exit code from $FAKE_GH/exit.
+# Fake gh advances one response per commit status or PR lookup. The last response repeats.
 FAKE_GH = """#!{python}
 import json, os, pathlib, sys
 root = pathlib.Path(os.environ["FAKE_GH"])
@@ -30,8 +29,13 @@ with (root / "calls").open("a") as stream:
     stream.write(" ".join(sys.argv[1:]) + "\\n")
 if (root / "exit").exists():
     sys.exit(int((root / "exit").read_text()))
-responses = json.loads((root / "responses.json").read_text())
 calls = (root / "calls").read_text().splitlines()
+if sys.argv[1:3] == ["pr", "view"]:
+    views = json.loads((root / "pr-views.json").read_text())
+    index = min(sum(line.startswith("pr view ") for line in calls) - 1, len(views) - 1)
+    print(json.dumps(views[index]))
+    sys.exit(0)
+responses = json.loads((root / "responses.json").read_text())
 index = min(sum("/status" in line for line in calls) - 1, len(responses) - 1)
 status, runs = responses[index]
 print(json.dumps(status if sys.argv[2].endswith("/status") else {{"check_runs": runs}}))
@@ -199,6 +203,22 @@ class CiRunnerTests(Fixture):
         assert self.cli("submit", "fake", REPO, "HEAD").returncode == 2
         assert not record.exists()
 
+    def test_configured_github_actions_wait_accepts_pr_flag(self) -> None:
+        argv, record = self.recorder()
+        self.write_config({
+            "github-actions": {
+                "submit": None,
+                "wait": argv,
+                "status": argv,
+                "logs": None,
+            }
+        })
+        result = self.cli(
+            "wait", "github-actions", REPO, SHA, "--context", "gate", "--pr", "42"
+        )
+        assert result.returncode == 0, result.stderr
+        assert json.loads(record.read_text())[0:2] == [REPO, "sha=" + SHA]
+
 
 class BuiltInPollerTests(Fixture):
     def setUp(self) -> None:
@@ -217,6 +237,54 @@ class BuiltInPollerTests(Fixture):
         return self.cli(
             "wait", "github-actions", REPO, SHA, "--interval", "0.05", *context, *extra
         )
+
+    def pr_views(self, *views: dict[str, Any]) -> None:
+        (self.root / "pr-views.json").write_text(json.dumps(views))
+
+    def test_pr_wait_reads_the_rollup_and_fails_if_the_head_moves(self) -> None:
+        check = {"__typename": "CheckRun", **run("gate", "IN_PROGRESS")}
+        completed = {**check, "status": "COMPLETED", "conclusion": "SUCCESS"}
+        calls = self.root / "calls"
+        command = f"pr view 42 --repo {REPO} --json headRefOid,statusCheckRollup"
+        for head, code in ((SHA, 0), ("b" * 40, 1)):
+            with self.subTest(head=head):
+                calls.unlink(missing_ok=True)
+                self.pr_views(
+                    {"headRefOid": SHA, "statusCheckRollup": [check]},
+                    {"headRefOid": head, "statusCheckRollup": [completed]},
+                )
+                result = self.wait("--pr", "42", "--timeout", "5")
+                assert result.returncode == code
+                assert calls.read_text().splitlines() == [command, command]
+                if code:
+                    assert "head does not match expected SHA" in result.stderr
+                    assert json.loads(result.stdout)["state"] == "failure"
+
+    def test_pr_status_requires_success_for_every_matching_rollup_entry(self) -> None:
+        check = {"__typename": "CheckRun", **run("gate", "COMPLETED", "SUCCESS")}
+        commit = {"__typename": "StatusContext", "context": "gate", "state": "SUCCESS"}
+        other = {**check, "name": "other", "conclusion": "FAILURE"}
+        for checks, state, code in (
+            ([other], "pending", 3),
+            ([other, commit], "success", 0),
+            ([check, {**commit, "state": "PENDING"}], "pending", 3),
+            ([check, {**commit, "state": "ERROR"}], "failure", 1),
+            ([commit, {**check, "conclusion": "FAILURE"}], "failure", 1),
+        ):
+            with self.subTest(checks=checks):
+                self.pr_views({"headRefOid": SHA, "statusCheckRollup": checks})
+                result = self.cli(
+                    "status",
+                    "github-actions",
+                    REPO,
+                    SHA,
+                    "--context",
+                    "gate",
+                    "--pr",
+                    "42",
+                )
+                assert result.returncode == code
+                assert json.loads(result.stdout)["state"] == state
 
     def test_built_in_poller_requires_the_declared_context(self) -> None:
         for operation in ("wait", "status"):
@@ -308,6 +376,7 @@ class RunnerParityTests(unittest.TestCase):
         (self.repo / "scripts").mkdir(parents=True)
         (self.repo / ".githooks").mkdir()
         shutil.copy(GATES_SCRIPT, self.repo / "scripts")
+        (self.repo / "scripts/run-test-tier.sh").write_text(STOP)
         run_attached(
             ["git", "init", "-q", str(self.repo)], check=True, timeout=PROCESS_TIMEOUT
         )
@@ -328,6 +397,8 @@ class RunnerParityTests(unittest.TestCase):
         for name in ("bunx", "bun"):
             (binary / name).write_text(STOP)
             (binary / name).chmod(0o755)
+        (binary / "uv").write_text("#!/bin/sh\nexit 0\n")
+        (binary / "uv").chmod(0o755)
         self.env = {
             key: value
             for key, value in os.environ.items()
@@ -340,9 +411,22 @@ class RunnerParityTests(unittest.TestCase):
         hook.write_text(HOOK.replace(HOOK_COMMAND, command))
         hook.chmod(mode)
 
-    def run_script(self) -> subprocess.CompletedProcess[str]:
+    def run_script(self, tier: str = "ci") -> subprocess.CompletedProcess[str]:
+        if tier == "commit":
+            run_attached(
+                ["git", "add", "-A"],
+                cwd=self.repo,
+                env=self.env,
+                check=True,
+                timeout=30,
+            )
         return run_text(
-            ["bash", str(self.repo / "scripts/run-ci-quality-gates.sh")],
+            [
+                "bash",
+                str(self.repo / "scripts/run-ci-quality-gates.sh"),
+                "--tier",
+                tier,
+            ],
             cwd=self.repo,
             env=self.env,
             timeout=30,
@@ -380,10 +464,11 @@ class RunnerParityTests(unittest.TestCase):
         uv = self.repo.parent / "bin/uv"
         uv.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
         uv.chmod(0o755)
-        result = self.run_script()
+        result = self.run_script("commit")
         assert result.returncode == 42, result.stderr
         assert calls.read_text().splitlines() == [
-            "run --locked shellcheck -- .githooks/pre-commit tool.sh"
+            "run --locked shellcheck -- .githooks/pre-commit "
+            "scripts/run-ci-quality-gates.sh scripts/run-test-tier.sh tool.sh"
         ]
 
     def test_prettier_checks_owned_data_files_outside_fixtures(self) -> None:
@@ -401,7 +486,7 @@ class RunnerParityTests(unittest.TestCase):
         bunx = self.repo.parent / "bin/bunx"
         bunx.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
         bunx.chmod(0o755)
-        result = self.run_script()
+        result = self.run_script("commit")
         assert result.returncode == 42, result.stderr
         assert calls.read_text().splitlines() == [
             "prettier --check --log-level warn -- a.yml b.json c.css"
@@ -426,7 +511,7 @@ class RunnerParityTests(unittest.TestCase):
         bunx = self.repo.parent / "bin/bunx"
         bunx.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
         bunx.chmod(0o755)
-        result = self.run_script()
+        result = self.run_script("commit")
         assert result.returncode == 42, result.stderr
         assert calls.read_text().splitlines() == ["oxlint --deny-warnings a.ts"]
 

@@ -2,7 +2,7 @@ root = true
 
 # shfmt reads these settings; the gate runs shfmt over every owned shell script in both tiers.
 # Values follow the harness catalogue's SHFMT.* rules.
-[*.{sh,bash}]
+[*.{sh,bash,bats}]
 indent_style = space
 indent_size = 2
 binary_next_line = true

@@ -11,7 +11,7 @@ from guardrails.context.code_index import store
 from guardrails.context.code_index.definitions import Definition, extract
 from guardrails.context.code_index.embedding import embed
 from guardrails.context.code_index.languages import grammar_for
-from guardrails.foundation.inventory import InventoryError
+from guardrails.foundation.inventory import InventoryError, matches_any
 from guardrails.host.process import run_bytes
 
 if TYPE_CHECKING:
@@ -42,25 +42,41 @@ def _git(repo: Path, *args: str, data: bytes = b"") -> bytes:
     return result.stdout
 
 
-def changed_paths(repo: Path, base: str, head: str) -> list[str]:
+def changed_paths(
+    repo: Path,
+    base: str,
+    head: str,
+    excluded_paths: list[str] | None = None,
+) -> list[str]:
     """Code files the range adds, modifies or renames, at their head paths."""
+    excluded = excluded_paths or []
     rows = _git(
         repo, "diff", "--name-only", "-z", "--diff-filter=AMR", base, head, "--"
     )
     return sorted(
-        path for path in rows.decode().split("\0") if path and grammar_for(path)
+        path
+        for path in rows.decode().split("\0")
+        if path and grammar_for(path) and not matches_any(path, excluded)
     )
 
 
-def tree_blobs(repo: Path, tree: str) -> dict[str, str]:
+def tree_blobs(
+    repo: Path, tree: str, excluded_paths: list[str] | None = None
+) -> dict[str, str]:
     """path -> blob id for every tracked code file in a tree."""
+    excluded = excluded_paths or []
     found = {}
     for row in _git(repo, "ls-tree", "-r", "-z", tree).decode().split("\0"):
         if not row:
             continue
         meta, path = row.split("\t", 1)
         mode, kind, blob = meta.split()
-        if kind == "blob" and mode != "120000" and grammar_for(path):
+        if (
+            kind == "blob"
+            and mode != "120000"
+            and grammar_for(path)
+            and not matches_any(path, excluded)
+        ):
             found[path] = blob
     return found
 
@@ -144,12 +160,16 @@ def build(
     tree: str = "HEAD",
     overlay: dict[str, str] | None = None,
     min_lines: int = MIN_LINES,
+    excluded_paths: list[str] | None = None,
 ) -> Index:
     """The index of every owned code definition at `tree`, with `overlay` files replacing theirs."""
+    excluded = excluded_paths or []
     overlay = {
-        path: text for path, text in (overlay or {}).items() if grammar_for(path)
+        path: text
+        for path, text in (overlay or {}).items()
+        if grammar_for(path) and not matches_any(path, excluded)
     }
-    files = tree_blobs(repo, tree) | {
+    files = tree_blobs(repo, tree, excluded) | {
         path: blob_id(text) for path, text in overlay.items()
     }
     found = [

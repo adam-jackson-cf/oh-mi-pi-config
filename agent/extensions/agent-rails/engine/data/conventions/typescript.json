@@ -131,6 +131,28 @@
     "The tests/fixtures/support names are harness defaults, not language requirements."
   ],
   "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+  "grammars": {
+    ".ts": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".tsx": "tsx",
+    ".jsx": "tsx",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript"
+  },
+  "declaration_files": ["*.d.ts", "*.d.mts", "*.d.cts"],
+  "script_sources": {
+    ".js": [".ts", ".tsx"],
+    ".jsx": [".tsx"],
+    ".mjs": [".mts"],
+    ".cjs": [".cts"]
+  },
+  "library_files": "**/*.d.ts",
+  "builtin_library": {
+    "files": "lib.es*.d.ts",
+    "marker": "lib.es5.d.ts"
+  },
   "file": [],
   "directory": [],
   "fixed_files": [
@@ -338,7 +360,6 @@
         ]
       }
     ],
-    "floor_in_proofs": false,
     "pragmas": ["\\b(?:istanbul|c8|v8)\\s+ignore\\b"],
     "reports": [],
     "repo_checkers": {

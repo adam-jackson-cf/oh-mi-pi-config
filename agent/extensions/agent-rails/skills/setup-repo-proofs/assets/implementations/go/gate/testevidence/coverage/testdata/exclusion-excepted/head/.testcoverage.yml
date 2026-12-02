@@ -1,5 +1,0 @@
-threshold:
-  total: 95
-exclude:
-  paths:
-    - legacy

@@ -59,7 +59,6 @@ CHECKED_SECTIONS = (
 PERMISSIONS = ("allowed", "ask")
 AUTONOMY_ACTIONS = ("branch", "pr", "merge")
 CI_RUNNERS = ("github-actions", "ci-gate")
-GATE_KEYS = ("commitChecks", "pathCheck", "prove", "structureReview", "audit", "rules")
 APPROVAL_KINDS = ("budget", "skip", "exemption")
 NOT_CONFIGURABLE = frozenset({"in-scope/ask_first", "dependency-severity/impact"})
 MERGE_METHODS = ("rebase", "merge")
@@ -218,8 +217,10 @@ def read_config(path: Path) -> object:
         ) from error
 
 
-def load_config(cwd: str | os.PathLike[str]) -> dict[str, Any]:
-    path = config_path(cwd)
+def load_config(
+    cwd: str | os.PathLike[str], *, file: Path | None = None
+) -> dict[str, Any]:
+    path = config_path(cwd) if file is None else file
     origin = origin_slug(cwd)
     if origin is None:
         raise ConfigError(
@@ -740,21 +741,27 @@ SECTION_VALIDATORS: dict[str, Validator] = {
         action: _leaf(_one_of(PERMISSIONS)) for action in AUTONOMY_ACTIONS
     }),
     "ci": CI,
-    "gates": _strict({
-        **{key: BOOLEAN for key in GATE_KEYS if key != "rules"},
-        "rules": _rules,
-    }),
+    "gates": _strict(
+        {
+            **{
+                key: BOOLEAN
+                for key in section_schema.GATE_KEYS
+                if key not in {"rules", "localReview"}
+            },
+            "rules": _rules,
+            "localReview": BOOLEAN,
+        },
+    ),
     "judgments": _judgments,
     "mergePolicies": _list_of(
         _strict({
             "base": TEXT,
             "headPrefix": _leaf(_string),
             "method": _leaf(_one_of(MERGE_METHODS)),
-            "proof": BOOLEAN,
         })
     ),
     "afterMerge": _strict({"argv": ARGV}, {"paths": _leaf(_texts)}),
-    "commands": _strict({"commit": ARGV}, {"ci": ARGV, "audit": ARGV, "format": ARGV}),
+    "commands": _strict({"commit": ARGV}, {"ci": ARGV, "audit": ARGV}),
     "checkers": _checkers,
     "structure": _structure,
     "houseStyle": _house_style,

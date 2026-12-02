@@ -31,7 +31,7 @@ INVENTORY = "PARITY.dependency-inventory"
 GUIDANCE = "PARITY.install-guidance"
 LOCK_VERSION = "PARITY.lock-version"
 PRETTIER = "PRETTIER.version"
-LOCAL_CI = "GATE.local-ci-parity"
+LOCAL_CI = "GATE.parity"
 PACKAGE_MANAGER = "PARITY.package-manager"
 LOCKFILES = {
     "npm": "package-lock.json",

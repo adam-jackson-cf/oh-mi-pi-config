@@ -20,7 +20,7 @@ FAST_TIER = "fast-tier"
 USER_DATA = "user-data"
 GUARDS = (FAST_TIER, USER_DATA)
 GUARD_RULES = {
-    FAST_TIER: "TEST.fast-tier-isolation",
+    FAST_TIER: "TEST.t1-isolation",
     USER_DATA: "TEST.user-data-guard",
 }
 TIER_GUARDS = {

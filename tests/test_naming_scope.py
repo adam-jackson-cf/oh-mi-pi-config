@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import os
-import shutil
 import sys
 import tempfile
 import unittest
@@ -17,7 +14,6 @@ sys.path.insert(
 )
 
 import pytest
-from test_agentrails_fixture import config, write_config
 
 from guardrails.commands.structure_naming import layout
 from guardrails.foundation.findings import Finding
@@ -318,119 +314,3 @@ class StructureScopeTests(NamingScopeCase):
         self.commit()
         head = self.git("rev-parse", "HEAD").strip()
         assert self.findings("--base", self.base, "--head", head) == []
-
-
-class ProveScopeTests(NamingScopeCase):
-    """prove() and structure dispatch share the same introduced-path scope."""
-
-    def test_prove_blocks_new_bad_name_but_not_legacy_names_or_placement(self) -> None:
-        harness = self.root / "harness"
-        extension = harness / "agent/extensions/agent-rails"
-        (extension / "engine").mkdir(parents=True)
-        (extension / "lib").mkdir()
-        source_extension = ROOT / "agent/extensions/agent-rails"
-        shutil.copyfile(
-            source_extension / "lib/rails_kernel.py", extension / "lib/rails_kernel.py"
-        )
-        (extension / "engine/guardrails").symlink_to(
-            source_extension / "engine/guardrails", target_is_directory=True
-        )
-        (extension / "engine/data").symlink_to(
-            source_extension / "engine/data", target_is_directory=True
-        )
-        self.git("remote", "add", "origin", "https://github.com/scope/catalogue.git")
-        write_config(
-            self.repo,
-            config(
-                **self.repo_config,
-                commands={"commit": ["true"]},
-                ci={"enabled": False},
-            ),
-        )
-        manifest = self.root / "manifest.json"
-        frozen = json.dumps({
-            "schemaVersion": 1,
-            "slug": "naming",
-            "base": self.base,
-            "proofs": [],
-        }).encode()
-        manifest.write_bytes(frozen)
-        digest = hashlib.sha256(frozen).hexdigest()
-        binary = self.root / "bin"
-        binary.mkdir()
-        gh = binary / "gh"
-        gh.write_text(
-            f"#!{sys.executable}\n"
-            "import json, sys\n"
-            "args = sys.argv[1:]\n"
-            "if args[:2] == ['pr', 'list']:\n"
-            "    print(json.dumps([{'headRefOid': args[args.index('--search') + 1], 'number': 1}]))\n"
-            "elif args[:2] == ['pr', 'comment']:\n"
-            "    print('https://github.com/scope/catalogue/pull/1#issuecomment-1')\n"
-            "else:\n"
-            "    raise SystemExit('unexpected GitHub request')\n"
-        )
-        gh.chmod(0o755)
-        environment = dict(
-            self.environment, PATH=str(binary) + os.pathsep + os.environ.get("PATH", "")
-        )
-        driver = (
-            "import json, sys; sys.path.insert(0, sys.argv[1]); import rails_kernel; "
-            "r, p, h, m, d, o, t = sys.argv[2:9]; "
-            "print(json.dumps(rails_kernel.prove(r, p, h, (m, d), o, target_ref=t)))"
-        )
-
-        def prove() -> dict[str, Any]:
-            head = self.git("rev-parse", "HEAD").strip()
-            process = run_text(
-                [
-                    sys.executable,
-                    "-I",
-                    "-S",
-                    "-c",
-                    driver,
-                    str(extension / "lib"),
-                    str(self.repo),
-                    self.base,
-                    head,
-                    str(manifest),
-                    digest,
-                    "rename scope",
-                    self.base,
-                ],
-                env=environment,
-                timeout=60,
-            )
-            assert process.returncode == 0, process.stderr
-            result: dict[str, Any] = json.loads(process.stdout)
-            published = self.repo / ".git/omp-prove" / f"{head}.result.json"
-            assert json.loads(published.read_text())["status"] == result["status"]
-            return result
-
-        self.write("legacyUtils/misc.py", "VALUE = 2\n")
-        self.write("legacyUtils/reader.py")
-        self.commit()
-        result = prove()
-        assert result["status"] == "pass", result["blocking"]
-        self.write("catalogue/misc.py")
-        self.commit()
-        result = prove()
-        assert result["status"] == "fail"
-        assert any(
-            "catalogue/misc.py: NAME.conventions" in message
-            for message in result["blocking"]
-        )
-        assert not any("legacyUtils" in message for message in result["blocking"])
-
-    def test_named_directory_expands_only_its_introduced_files(self) -> None:
-        self.write("catalogue/reader.py", "VALUE = 2\n")
-        self.write("catalogue/misc.py")
-        self.write("legacyUtils/writer.py")
-        found = self.findings("--event", "edit", "catalogue")
-        assert any(
-            f.path == "catalogue/misc.py" and f.rule_id == "NAME.conventions"
-            for f in found
-        )
-        assert not any(
-            f.path == "catalogue/reader.py" or "legacyUtils" in f.path for f in found
-        )

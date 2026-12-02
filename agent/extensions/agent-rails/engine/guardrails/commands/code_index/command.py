@@ -15,18 +15,19 @@ from typing import Any
 
 from guardrails.context.code_index import embedding, library, repo_index
 from guardrails.context.code_index.languages import grammar_for
+from guardrails.context.config.reader import excluded_paths
 from guardrails.foundation.findings import Finding
 from guardrails.foundation.inventory import InventoryError
 
 RULE = "DUPLICATION.code-index"
 
 
-def warm(repo: Path, tree: str) -> dict[str, Any]:
+def warm(repo: Path, tree: str, excluded: list[str] | None = None) -> dict[str, Any]:
     started = time.monotonic()
-    index = repo_index.build(repo, tree)
+    index = repo_index.build(repo, tree, excluded_paths=excluded)
     grammars = {item.grammar for item in index.definitions} | {
         grammar
-        for path in repo_index.tree_blobs(repo, tree)
+        for path in repo_index.tree_blobs(repo, tree, excluded)
         if (grammar := grammar_for(path))
     }
     libraries = library.library_definitions(repo, grammars, build=True)
@@ -61,7 +62,7 @@ def run(repo: Path, config: dict[str, Any], argv: list[str]) -> list[Finding]:
                 "revision": embedding.REVISION,
             }
         else:
-            result = warm(repo, args.tree)
+            result = warm(repo, args.tree, excluded_paths(config))
     except (
         embedding.ModelError,
         library.LibraryError,

@@ -1,3 +1,0 @@
-[tool.coverage.run]
-branch = true
-omit = ["src/app/legacy/*"]

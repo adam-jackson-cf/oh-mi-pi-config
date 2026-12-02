@@ -1,5 +1,5 @@
 {
-  "about": "The JavaScript adapters' (bun_test, vitest) source patterns and runner vocabulary. patterns are ast-grep rules; a %name% in a regex is a fragment of test-hook-patterns.json. mock_apis lists the calls each module's API mocks with, by module; each runner names the APIs it recognises, the registration flags that skip, focus, retry or expect failure, and the registrars that skip. property names fast-check's runners and its global configuration call; namespace_defaults are modules whose default export is the module namespace.",
+  "about": "The JavaScript adapters' (bun_test, jest, vitest) source patterns and runner vocabulary. patterns are ast-grep rules; a %name% in a regex is a fragment of test-hook-patterns.json. mock_apis lists the calls each module's API mocks with, by module; each runner names the APIs it recognises, the registration flags that skip, focus, retry or expect failure, the registrars that skip or focus, and the calls that retry a file's tests. property names fast-check's runners and its global configuration call; namespace_defaults are modules whose default export is the module namespace.",
   "patterns": [
     {
       "id": "TEST.no-self-mocking",
@@ -208,7 +208,8 @@
       "jest.mock",
       "jest.doMock",
       "jest.unstable_mockModule",
-      "jest.spyOn"
+      "jest.spyOn",
+      "jest.mocked"
     ],
     "vitest": [
       "vi.fn",
@@ -224,13 +225,22 @@
       "module": "bun:test",
       "mock_apis": ["bun:test", "jest", "vitest"],
       "evasion_flags": ["skip", "only", "failing", "todo", "retry"],
-      "skipping_registrars": ["xtest", "xit", "xdescribe"]
+      "skipping_registrars": ["xtest", "xit", "xdescribe"],
+      "retry_calls": []
+    },
+    "jest": {
+      "module": "@jest/globals",
+      "mock_apis": ["jest"],
+      "evasion_flags": ["skip", "only", "failing", "todo"],
+      "skipping_registrars": ["xtest", "xit", "xdescribe", "fit", "fdescribe"],
+      "retry_calls": ["jest.retryTimes"]
     },
     "vitest": {
       "module": "vitest",
       "mock_apis": ["vitest"],
       "evasion_flags": ["skip", "only", "fails", "todo", "retry"],
-      "skipping_registrars": []
+      "skipping_registrars": [],
+      "retry_calls": []
     }
   },
   "property": {

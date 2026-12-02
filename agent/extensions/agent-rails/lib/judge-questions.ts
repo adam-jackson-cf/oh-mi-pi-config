@@ -13,7 +13,8 @@ const boolQuestion = z.object({
 const choiceQuestion = z.object({ type: z.literal("choice"), instructions, criteria: z.record(z.string(), z.string().nullable()) });
 const scoreQuestion = z.object({ type: z.literal("score"), instructions, criteria: z.array(z.string()).min(2) });
 /** Questions as the judgment registry writes them, keyed by id. */
-export const registryQuestions = z.record(z.string(), z.union([boolQuestion, choiceQuestion, scoreQuestion]));
+export const registryQuestion = z.union([boolQuestion, choiceQuestion, scoreQuestion]);
+export const registryQuestions = z.record(z.string(), registryQuestion);
 export type RegistryQuestions = z.infer<typeof registryQuestions>;
 type RegistryQuestion = RegistryQuestions[string];
 

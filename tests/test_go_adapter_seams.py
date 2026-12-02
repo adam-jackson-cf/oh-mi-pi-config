@@ -18,6 +18,7 @@ from test_agentrails_fixture import approval, config, fixture, write_config
 from test_diff_checks import FixtureRepo
 
 from guardrails.commands import cli
+from guardrails.commands.adapters import go as go_adapter
 from guardrails.commands.adapters.conformance import load_cases
 from guardrails.commands.adapters.go import lint as go_lint
 from guardrails.commands.adapters.go.conformance import run_conformance
@@ -210,6 +211,74 @@ class GoSourceSetTests(unittest.TestCase):
             ("shop/core.go", "line 3"),
         ]
         assert {item.rule_id for item in found} == {"TEST.no-test-hooks"}
+
+    def test_t1_test_files_may_not_reach_process_or_network_packages(self) -> None:
+        test_header = 'package tests\n\nimport (\n\t"testing"\n\t{}\n)\n\n'
+        files = {
+            "go.mod": "module example.com/shop\n\ngo 1.22\n",
+            "shop/core.go": "package shop\n\nfunc Total() int { return 1 }\n",
+            "runner/run.go": (
+                'package runner\n\nimport "os/exec"\n\n'
+                'func Run() error { return exec.Command("true").Run() }\n'
+            ),
+            "relay/relay.go": (
+                'package relay\n\nimport "example.com/shop/runner"\n\n'
+                "func Relay() error { return runner.Run() }\n"
+            ),
+            "tests/direct_test.go": test_header.format('"net/http/httptest"')
+            + "func TestDirectServes(t *testing.T) { _ = httptest.NewRecorder() }\n",
+            "tests/transitive_test.go": test_header.format('"example.com/shop/relay"')
+            + "func TestTransitiveRelays(t *testing.T) { _ = relay.Relay }\n",
+            "tests/clean_test.go": test_header.format(
+                '"example.com/shop/shop"\n\t"net/url"'
+            )
+            + 'func TestCleanTotals(t *testing.T) { _, _ = url.Parse("x"); _ = shop.Total() }\n',
+            "tests/boundary_test.go": "//go:build boundary\n\n"
+            + test_header.format('"os/exec"')
+            + "func TestBoundaryRuns(t *testing.T) { _ = exec.Command }\n",
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            for path, text in files.items():
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(text)
+            run_text(["git", "init", "-q", str(repo)], check=True, timeout=60)
+            run_text(["git", "-C", str(repo), "add", "."], check=True, timeout=60)
+            config = {
+                "tests": {
+                    "public_entry_points": {"shop": ["example.com/shop/shop:Total"]},
+                    "adapters": [
+                        {
+                            "name": "go",
+                            "tiers": {
+                                "t1": {"selector": "-run .", "location": "tests"},
+                                "t2": {
+                                    "selector": "-tags boundary -run .",
+                                    "location": "tests",
+                                },
+                            },
+                        }
+                    ],
+                }
+            }
+            found = go_adapter.run(repo, config, ["lint"])
+        isolation = [
+            (item.path, item.message)
+            for item in found
+            if item.rule_id == "TEST.t1-isolation"
+        ]
+        assert isolation == [
+            (
+                "tests/direct_test.go",
+                "line 5: T1 test imports net/http/httptest, which reaches "
+                "process creation or the network",
+            ),
+            (
+                "tests/transitive_test.go",
+                "line 5: T1 test imports example.com/shop/relay, which reaches "
+                "os/exec through example.com/shop/runner",
+            ),
+        ]
 
 
 if __name__ == "__main__":

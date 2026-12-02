@@ -11,25 +11,6 @@ from guardrails.foundation import conventions
 from guardrails.foundation.inventory import InventoryError, repo_paths
 
 SHELL_SUFFIXES = tuple(conventions.load_pack("shell")["extensions"])
-OXLINT_FILES = (".oxlintrc.json", "oxlint.config.ts")
-ESLINT_FILES = (
-    "eslint.config.js",
-    "eslint.config.mjs",
-    "eslint.config.cjs",
-    "eslint.config.ts",
-    "eslint.config.mts",
-    "eslint.config.cts",
-    ".eslintrc",
-    ".eslintrc.js",
-    ".eslintrc.cjs",
-    ".eslintrc.json",
-    ".eslintrc.yml",
-    ".eslintrc.yaml",
-    "biome.json",
-    "biome.jsonc",
-)
-GOLANGCI_FILES = (".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json")
-SHELLCHECK_FILES = (".shellcheckrc", "shellcheckrc")
 MODULE = re.compile(r"^module\s+(\S+)", re.MULTILINE)
 SECTION = re.compile(r"^\s*\[(.+)\]\s*$")
 SETTING = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
@@ -205,7 +186,7 @@ def render_editorconfig(data: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def first_file(repo: Path, names: tuple[str, ...]) -> str | None:
+def first_file(repo: Path, names: list[str]) -> str | None:
     return next((name for name in names if (repo / name).is_file()), None)
 
 
@@ -222,7 +203,7 @@ def typescript_configs(
         report.extend(tsconfig_report(repo, data["tsc"]["compilerOptions"]))
     else:
         planned["tsconfig.json"] = render_tsconfig(data)
-    kept = first_file(repo, OXLINT_FILES + ESLINT_FILES)
+    kept = first_file(repo, data["kept_configs"]["lint"])
     if kept:
         report.append(f"native: kept the existing lint configuration in {kept}")
     else:
@@ -231,7 +212,7 @@ def typescript_configs(
 
 
 def go_configs(repo: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
-    kept = first_file(repo, GOLANGCI_FILES)
+    kept = first_file(repo, data["kept_configs"]["golangci"])
     if kept:
         return {}, [f"native: kept the existing golangci-lint configuration in {kept}"]
     module = MODULE.search((repo / "go.mod").read_text(encoding="utf-8"))
@@ -245,7 +226,7 @@ def go_configs(repo: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[s
 def shell_configs(repo: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
     planned: dict[str, str] = {}
     report: list[str] = []
-    kept = first_file(repo, SHELLCHECK_FILES)
+    kept = first_file(repo, data["kept_configs"]["shellcheck"])
     if kept:
         report.append(f"native: kept the existing shellcheck configuration in {kept}")
     else:

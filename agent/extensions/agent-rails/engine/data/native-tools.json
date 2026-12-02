@@ -1,9 +1,36 @@
 {
   "version": 1,
   "about": "Settings init proposes for each language pack's native tools. Every value mirrors the engine rule catalogue, data/guardrail-rules.json: ruff (RUFF.*), mypy (MYPY.*), tsc (TSC.*), oxlint (OXLINT.*), golangci-lint (GOLANGCI.*), shellcheck (SHELLCHECK.*) and shfmt (SHFMT.*); tests/test_init.py fails when the two differ. Target values (Python version, first-party packages, source roots, the Go module path) come from the repo at init time, never from this file.",
+  "kept_configs": {
+    "lint": [
+      ".oxlintrc.json",
+      "oxlint.config.ts",
+      "eslint.config.js",
+      "eslint.config.mjs",
+      "eslint.config.cjs",
+      "eslint.config.ts",
+      "eslint.config.mts",
+      "eslint.config.cts",
+      ".eslintrc",
+      ".eslintrc.js",
+      ".eslintrc.cjs",
+      ".eslintrc.json",
+      ".eslintrc.yml",
+      ".eslintrc.yaml",
+      "biome.json",
+      "biome.jsonc"
+    ],
+    "golangci": [
+      ".golangci.yml",
+      ".golangci.yaml",
+      ".golangci.toml",
+      ".golangci.json"
+    ],
+    "shellcheck": [".shellcheckrc", "shellcheckrc"]
+  },
   "ruff": {
     "root": {
-      "fix": true,
+      "fix": false,
       "output-format": "full",
       "respect-gitignore": true,
       "preview": true,
@@ -196,7 +223,7 @@
     "source-path": "SCRIPTDIR"
   },
   "shfmt": {
-    "section": "[*.{sh,bash}]",
+    "section": "[*.{sh,bash,bats}]",
     "settings": {
       "indent_style": "space",
       "indent_size": 2,

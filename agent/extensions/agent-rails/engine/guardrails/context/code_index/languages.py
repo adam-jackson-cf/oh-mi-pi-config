@@ -3,31 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 from pathlib import PurePosixPath
 
 from guardrails.foundation import conventions
 from guardrails.foundation.inventory import name_matches
 
-# Every extension of every code language pack maps to the grammar that parses it; a pack
-# extension with no grammar here is a gap the language-pack test refuses.
-GRAMMARS = {
-    ".py": "python",
-    ".pyi": "python",
-    ".ts": "typescript",
-    ".mts": "typescript",
-    ".cts": "typescript",
-    ".tsx": "tsx",
-    ".js": "javascript",
-    ".jsx": "javascript",
-    ".mjs": "javascript",
-    ".cjs": "javascript",
-    ".go": "go",
-    ".sh": "bash",
-    ".bash": "bash",
-    ".bats": "bash",
-    ".zsh": "bash",
-}
-CODE_PACKS = ("python", "typescript", "go", "shell")
 SCRIPT_FAMILY = ("typescript", "tsx", "javascript")
 # The language pack whose conventions govern each grammar.
 PACKS = {
@@ -36,6 +17,23 @@ PACKS = {
     **dict.fromkeys(SCRIPT_FAMILY, "typescript"),
     "bash": "shell",
 }
+
+
+@cache
+def grammars() -> dict[str, str]:
+    return {
+        extension: grammar
+        for name in conventions.language_packs()
+        for extension, grammar in conventions.load_pack(name)["grammars"].items()
+    }
+
+
+def declaration_file(path: str) -> bool:
+    return any(
+        name_matches(path, pattern)
+        for name in conventions.language_packs()
+        for pattern in conventions.load_pack(name).get("declaration_files", [])
+    )
 
 
 def family(grammar: str) -> str:
@@ -93,14 +91,13 @@ RULES = {
 
 def grammar_for(path: str) -> str | None:
     """The grammar for an owned code file, or None for non-code, ignored or test files."""
-    grammar = GRAMMARS.get(PurePosixPath(path).suffix)
+    grammar = grammars().get(PurePosixPath(path).suffix)
     if grammar is None or conventions.ignored_path(path):
         return None
     fixtures = conventions.placement(path).get("fixtures_dir")
     if fixtures and fixtures in PurePosixPath(path).parts[:-1]:
         return None
-    name = PurePosixPath(path).name
-    if name.endswith((".d.ts", ".d.mts", ".d.cts")):
+    if declaration_file(path):
         return None
     if any(name_matches(path, pattern) for pattern in conventions.test_patterns(path)):
         return None
@@ -110,6 +107,6 @@ def grammar_for(path: str) -> str | None:
 def pack_extensions() -> set[str]:
     return {
         extension
-        for name in CODE_PACKS
+        for name in conventions.language_packs()
         for extension in conventions.load_pack(name)["extensions"]
     }

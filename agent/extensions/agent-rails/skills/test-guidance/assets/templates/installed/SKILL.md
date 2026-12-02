@@ -1,6 +1,6 @@
 ---
 name: "{{skill_name}}"
-description: "Use when writing, changing, moving or deleting tests in {{repo_name}}."
+description: "Use when writing, changing, moving or deleting tests in {{repo_name}}"
 ---
 
 # Task
@@ -33,9 +33,12 @@ description: "Use when writing, changing, moving or deleting tests in {{repo_nam
 - Tier a test by its design (what it drives) first, then its cost; never move a test to another tier because of its speed alone.
 - Never mock, stub, fake or runtime-patch this repository's own code, its adapters included.
   Pass a recorded or local substitute for the production adapter in through a production input.
-- Before handing over, run {{local_checks}}. {{merge_checks}}{{scheduled_checks}}Targeted runs never replace these.
+- Before handing over, run {{local_checks}}.
+- Ready-time clean-room CI: {{merge_checks}}.
+- Later jobs: {{scheduled_checks}}.
 - When a commit hook is installed, let it run and never bypass it. Automatic fixes: {{fix_command}}.
-- A skipped, timed-out or zero-collected run is not a pass.
+- Treat a skipped or timed-out required run, or an unexpectedly empty selection, as a failure.
+  Record an empty affected T2 selection only when the change impact supports it.
 - Never add skip, xfail, only, retry or quarantine markers, rerun until green, raise a timeout or loosen an assertion
   to get a pass, and never raise a timeout in a changed test, unless the user asks for it.
   Then record the approval, naming the test ID, where the evasion approvals line says, never in a comment.

@@ -23,9 +23,13 @@ Run, in the target, exactly the commands the plan needs: tier selection always, 
    candidates with collected tests.
 3. When `## Decisions` holds `merge`, `full` or breadth `exemplars`, run T1 and T2 once with those invocations,
    disabling result caching (for example `go test -count=1`), and the static checks from `## Commands and checks` in `inventory.md`.
-   Record pass and fail counts and wall time under `## Baseline`, and a check that cannot run as `not run: <error>`.
-   Otherwise run no tier: Step 5 runs each command the installed text states.
-4. Never run T3.
+   Record pass and fail counts and local elapsed wall time under `## Baseline`, including full T1 against its
+   strict budget (default at most two minutes or the measured local limit). Measure affected T2 separately
+   where the commit selector is available. Record a check that cannot run as `not run: <error>`.
+   For other adoption choices, defer local test execution to Step 5.
+4. Compare existing clean-room CI reports with the approved CI wall-clock budget (default target at most five
+   minutes). Record revision, runner, full T1 and T2 counts, elapsed time and coverage. If CI reports are unavailable,
+   record the evidence gap. Leave CI on its ready-time trigger and T3 on its later schedule.
 5. Compare each path from action 1 with its state then (its snapshot copy when modified or untracked, absent when listed
    as deleted, else `HEAD`) and each other tracked path with `HEAD`. Restore every path a run changed to that state,
    removing a listed path a run recreated, and remove every non-ignored file a run created; ignored files a run creates

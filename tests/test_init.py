@@ -434,19 +434,10 @@ class PythonCheckerDraftTests(InitCase):
         assert any("ghost" in line for line in output.splitlines()), output
 
 
-PYTHON_GATE = (
-    ROOT
-    / "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations"
-    / "python/gate/python_quality"
-)
-
-
 class RepoControlTests(InitCase):
     def track_gate(self, home: str, names: tuple[str, ...]) -> None:
         for name in names:
-            self.write(
-                f"{home}/python_quality/{name}", (PYTHON_GATE / name).read_text()
-            )
+            self.write(f"{home}/python_quality/{name}", "# Repository-owned checker.\n")
         self.write("src/target/__init__.py", "")
         git(self.repo, "add", "-A")
 
@@ -796,7 +787,7 @@ def language_contracts() -> dict[str, dict[str, Any]]:
 
 
 LANGUAGE_PREFIXES = ("TSC.", "OXLINT.", "GOLANGCI.", "SHELLCHECK.", "SHFMT.")
-SHELL_EDITORCONFIG = "root = true\n\n[*]\nindent_style = space\n\n[*.{sh,bash}]\nindent_size = 2\n\n[*.sh]\nswitch_case_indent = true\n"
+SHELL_EDITORCONFIG = "root = true\n\n[*]\nindent_style = space\n\n[*.{sh,bash,bats}]\nindent_size = 2\n\n[*.sh]\nswitch_case_indent = true\n"
 
 
 class LanguageNativeConfigTests(InitCase):
@@ -922,7 +913,7 @@ class LanguageNativeConfigTests(InitCase):
             "example.com/shop"
         ]
         assert "enable=check-set-e-suppressed\n" in proposed(output, ".shellcheckrc")
-        assert "[*.{sh,bash}]\nindent_style = space\n" in proposed(
+        assert "[*.{sh,bash,bats}]\nindent_style = space\n" in proposed(
             output, ".editorconfig"
         )
         self.assert_second_run_changes_nothing()

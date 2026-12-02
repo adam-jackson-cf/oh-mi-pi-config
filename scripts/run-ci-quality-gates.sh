@@ -44,9 +44,14 @@ if "$stage" && ! "$fix"; then
   printf '%s\n' '--stage requires --fix.' >&2
   exit 2
 fi
+if [[ "$tier" == ci ]] && "$fix"; then
+  printf '%s\n' '--fix requires --tier commit.' >&2
+  exit 2
+fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
+started=$SECONDS
 
 hook=.githooks/pre-commit
 expected_hook="#!/usr/bin/env bash
@@ -75,6 +80,33 @@ fi
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+
+run_paths() (
+  unset "${!GIT_@}"
+  uv run --locked python scripts/check_paths.py
+)
+
+if [[ "$tier" == ci ]]; then
+  coverage="$scratch/coverage"
+  mkdir "$coverage"
+  phase=$SECONDS
+  bash scripts/run-test-tier.sh t1 --coverage "$coverage"
+  t1=$((SECONDS - phase))
+  phase=$SECONDS
+  bash scripts/run-test-tier.sh t2 --coverage "$coverage"
+  t2=$((SECONDS - phase))
+  phase=$SECONDS
+  COVERAGE_FILE="$coverage/python.coverage" uv run --locked coverage json -q -o "$coverage/python.json"
+  uv run --locked python scripts/check_coverage.py --python-json "$coverage/python.json" \
+    --lcov "$coverage/bun-t1/lcov.info" --lcov "$coverage/bun-t2/lcov.info" \
+    --node-v8 "$coverage/node" --line-floor 82 --branch-floor 83
+  coverage_time=$((SECONDS - phase))
+  phase=$SECONDS
+  run_paths
+  printf 'CI timings: t1=%ss t2=%ss coverage=%ss paths=%ss total=%ss\n' \
+    "$t1" "$t2" "$coverage_time" "$((SECONDS - phase))" "$((SECONDS - started))"
+  exit 0
+fi
 
 tracked() {
   local out="$1"
@@ -213,7 +245,7 @@ if [[ -n "${container_files[*]-}" ]]; then
   uv run --locked hadolint --disable-ignore-pragma --failure-threshold style -- "${container_files[@]}"
 fi
 bunx tsc --noEmit
-# Owned Python: ruff, ruff format and mypy check the whole repository in both tiers, with the
+# Owned Python: ruff, ruff format and mypy check the whole repository in the commit tier, with the
 # tooling pyproject.toml pins and uv.lock locks (--locked fails when the lock is stale). Their
 # settings mirror the harness catalogue; only third-party code (imported skills included) and fixture trees are excluded.
 if "$fix"; then
@@ -224,50 +256,33 @@ else
   uv run --locked ruff format --check .
 fi
 uv run --locked mypy
-line_floor=82
-branch_floor=83
-if [[ "$tier" == commit ]]; then
-  bash scripts/audit-dependencies.sh
-  bash scripts/run-test-tier.sh t1
-  bun_seams=false
-  pytest_seams=false
-  git diff --cached --name-only -z >"$scratch/staged"
-  while IFS= read -r -d '' file; do
-    case "$file" in
-      orca-plugins/* | scripts/check_*.py | scripts/device_rollout.py | scripts/*.json | tests/*.py | .devcontainer/* | pyproject.toml | uv.lock) ;;
-      *) bun_seams=true ;;
-    esac
-    case "$file" in
-      orca-plugins/* | tools/* | .oxlintrc.json | .markdownlint-cli2.jsonc | package.json | bun.lock | bunfig.toml | tsconfig.json | tests/*.ts) ;;
-      *) pytest_seams=true ;;
-    esac
-  done <"$scratch/staged"
-  for framework in bun pytest; do
-    case "$framework" in
-      bun) selected="$bun_seams" ;;
-      pytest) selected="$pytest_seams" ;;
-    esac
-    if "$selected"; then
-      bash scripts/run-test-tier.sh t2 --framework "$framework"
-    else
-      printf 'T2 %s seams skipped: no staged path reaches them.\n' "$framework"
-    fi
-  done
-else
-  coverage="$scratch/coverage"
-  mkdir "$coverage"
-  bash scripts/run-test-tier.sh t1 --coverage "$coverage"
-  bash scripts/run-test-tier.sh t2 --coverage "$coverage"
-  COVERAGE_FILE="$coverage/python.coverage" uv run --locked coverage json -q -o "$coverage/python.json"
-  uv run --locked python scripts/check_coverage.py --python-json "$coverage/python.json" \
-    --lcov "$coverage/bun-t1/lcov.info" --lcov "$coverage/bun-t2/lcov.info" \
-    --node-v8 "$coverage/node" \
-    --line-floor "$line_floor" --branch-floor "$branch_floor"
-fi
-(
-  unset "${!GIT_@}"
-  uv run --locked python scripts/check_paths.py
-)
+bash scripts/audit-dependencies.sh
+bash scripts/run-test-tier.sh t1
+bun_seams=false
+pytest_seams=false
+git diff --cached --name-only -z >"$scratch/staged"
+while IFS= read -r -d '' file; do
+  case "$file" in
+    orca-plugins/* | scripts/check_*.py | scripts/device_rollout.py | scripts/*.json | tests/*.py | .devcontainer/* | pyproject.toml | uv.lock) ;;
+    *) bun_seams=true ;;
+  esac
+  case "$file" in
+    orca-plugins/* | tools/* | .oxlintrc.json | .markdownlint-cli2.jsonc | package.json | bun.lock | bunfig.toml | tsconfig.json | tests/*.ts) ;;
+    *) pytest_seams=true ;;
+  esac
+done <"$scratch/staged"
+for framework in bun pytest; do
+  case "$framework" in
+    bun) selected="$bun_seams" ;;
+    pytest) selected="$pytest_seams" ;;
+  esac
+  if "$selected"; then
+    bash scripts/run-test-tier.sh t2 --framework "$framework"
+  else
+    printf 'T2 %s seams skipped: no staged path reaches them.\n' "$framework"
+  fi
+done
+run_paths
 
 if "$stage"; then
   for index in "${!lint_files[@]}"; do

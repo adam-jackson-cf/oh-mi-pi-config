@@ -19,6 +19,7 @@ Each problem is a CONFIG.complete problem: a value missing, malformed or contrad
                                  and against the language packs DIR's checkout holds:
                                  checkers.check.run may not name a step for a missing pack
   --file PATH [--slug OWNER/NAME]  any config file; --slug checks repo.slug against it
+  --file PATH --checkout DIR     a candidate config, checked against DIR's origin and packs
   --section NAME --file PATH     one section value
   --list-rules DIR               the code-check rule ids gates.rules may switch off that
                                  apply to the language packs DIR's checkout holds, and
@@ -59,6 +60,9 @@ def parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="PATH",
         help="list the owner approvals a tests section file needs",
+    )
+    root.add_argument(
+        "--checkout", type=Path, help="validate a candidate for this checkout"
     )
     root.add_argument("--slug", help="the lowercase GitHub owner/name of the origin")
     root.add_argument("--section", choices=validator.CHECKED_SECTIONS)
@@ -119,6 +123,9 @@ def checked(args: argparse.Namespace) -> dict[str, Any]:
         if args.repo is not None:
             validator.load_config(args.repo)
             return outcome("ok", validator.config_path(args.repo), [])
+        if args.checkout is not None:
+            validator.load_config(args.checkout, file=args.file)
+            return outcome("ok", args.file, [])
         return checked_file(args.file, args.slug, args.section)
     except ConfigError as error:
         return outcome(error.kind, error.path, error.problems)
@@ -140,9 +147,23 @@ def needed(path: Path, previous: Path | None) -> tuple[dict[str, Any], int]:
     return {"approvals": validator.needed_approvals(tests, recorded)}, 0
 
 
+def check_options(root: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.checkout is not None and (
+        args.file is None or args.slug is not None or args.section is not None
+    ):
+        root.error("--checkout requires --file with no --slug or --section")
+    if args.repo is not None and (args.slug is not None or args.section is not None):
+        root.error("--slug and --section go with --file, not --repo")
+    if args.slug is not None and args.section is not None:
+        root.error("--slug checks a whole config; drop it with --section")
+    if args.slug is not None and not validator.SLUG.fullmatch(args.slug):
+        root.error(f"--slug {args.slug!r} is not a lowercase owner/name")
+
+
 def main(argv: list[str]) -> int:
     root = parser()
     args = root.parse_args(argv)
+    check_options(root, args)
     listing = (
         args.list_rules is not None
         or args.list_questions
@@ -167,12 +188,6 @@ def main(argv: list[str]) -> int:
     if listing:
         print(json.dumps(listed_questions()))
         return 0
-    if args.repo is not None and (args.slug is not None or args.section is not None):
-        root.error("--slug and --section go with --file, not --repo")
-    if args.slug is not None and args.section is not None:
-        root.error("--slug checks a whole config; drop it with --section")
-    if args.slug is not None and not validator.SLUG.fullmatch(args.slug):
-        root.error(f"--slug {args.slug!r} is not a lowercase owner/name")
     result = checked(args)
     print(json.dumps(result))
     return 0 if result["ok"] else 1

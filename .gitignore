@@ -104,6 +104,7 @@ tests/*
 !tests/extension-health.test.ts
 !tests/orca-terminal-themes.test.ts
 !tests/vitest-reporter.test.ts
+!tests/jest-reporter.test.ts
 !tests/anti-slop-rules-seams.test.ts
 !tests/anti-slop-rule-messages.test.ts
 !tests/oxlint-config-seams.test.ts
@@ -134,6 +135,10 @@ tests/*
 !tests/test_go_adapter.py
 !tests/test_go_adapter_seams.py
 !tests/test_go_adapter_syntax.py
+!tests/test_bats_adapter.py
+!tests/test_bats_adapter_seams.py
+!tests/test_jest_adapter.py
+!tests/test_jest_adapter_seams.py
 !tests/test_go_evidence.py
 !tests/test_guard_run.py
 !tests/test_guard_run_seams.py
@@ -198,6 +203,9 @@ tests/fixtures/*
 !tests/repo-config.test.ts
 !tests/repo-config-seams.test.ts
 !tests/agent-rails-onboarding-seams.test.ts
+!tests/agent-rails-pr-review-seams.test.ts
+!tests/agent-rails-review-threads.test.ts
+!tests/local-review.test.ts
 !tests/agent-rails-owner-approvals-seams.test.ts
 !tests/test_skill_references.py
 !tests/test_test_enforcement.py
