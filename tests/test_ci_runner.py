@@ -308,6 +308,7 @@ class RunnerParityTests(unittest.TestCase):
         (self.repo / "scripts").mkdir(parents=True)
         (self.repo / ".githooks").mkdir()
         shutil.copy(GATES_SCRIPT, self.repo / "scripts")
+        (self.repo / "scripts/run-test-tier.sh").write_text(STOP)
         run_attached(
             ["git", "init", "-q", str(self.repo)], check=True, timeout=PROCESS_TIMEOUT
         )
@@ -328,6 +329,8 @@ class RunnerParityTests(unittest.TestCase):
         for name in ("bunx", "bun"):
             (binary / name).write_text(STOP)
             (binary / name).chmod(0o755)
+        (binary / "uv").write_text("#!/bin/sh\nexit 0\n")
+        (binary / "uv").chmod(0o755)
         self.env = {
             key: value
             for key, value in os.environ.items()
@@ -340,9 +343,22 @@ class RunnerParityTests(unittest.TestCase):
         hook.write_text(HOOK.replace(HOOK_COMMAND, command))
         hook.chmod(mode)
 
-    def run_script(self) -> subprocess.CompletedProcess[str]:
+    def run_script(self, tier: str = "ci") -> subprocess.CompletedProcess[str]:
+        if tier == "commit":
+            run_attached(
+                ["git", "add", "-A"],
+                cwd=self.repo,
+                env=self.env,
+                check=True,
+                timeout=30,
+            )
         return run_text(
-            ["bash", str(self.repo / "scripts/run-ci-quality-gates.sh")],
+            [
+                "bash",
+                str(self.repo / "scripts/run-ci-quality-gates.sh"),
+                "--tier",
+                tier,
+            ],
             cwd=self.repo,
             env=self.env,
             timeout=30,
@@ -380,10 +396,11 @@ class RunnerParityTests(unittest.TestCase):
         uv = self.repo.parent / "bin/uv"
         uv.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
         uv.chmod(0o755)
-        result = self.run_script()
+        result = self.run_script("commit")
         assert result.returncode == 42, result.stderr
         assert calls.read_text().splitlines() == [
-            "run --locked shellcheck -- .githooks/pre-commit tool.sh"
+            "run --locked shellcheck -- .githooks/pre-commit "
+            "scripts/run-ci-quality-gates.sh scripts/run-test-tier.sh tool.sh"
         ]
 
     def test_prettier_checks_owned_data_files_outside_fixtures(self) -> None:
@@ -401,7 +418,7 @@ class RunnerParityTests(unittest.TestCase):
         bunx = self.repo.parent / "bin/bunx"
         bunx.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
         bunx.chmod(0o755)
-        result = self.run_script()
+        result = self.run_script("commit")
         assert result.returncode == 42, result.stderr
         assert calls.read_text().splitlines() == [
             "prettier --check --log-level warn -- a.yml b.json c.css"
@@ -426,7 +443,7 @@ class RunnerParityTests(unittest.TestCase):
         bunx = self.repo.parent / "bin/bunx"
         bunx.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
         bunx.chmod(0o755)
-        result = self.run_script()
+        result = self.run_script("commit")
         assert result.returncode == 42, result.stderr
         assert calls.read_text().splitlines() == ["oxlint --deny-warnings a.ts"]
 

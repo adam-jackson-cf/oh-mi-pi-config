@@ -3,8 +3,13 @@
   "postCreateCommand": "bash scripts/install-quality-gates.sh",
   "customizations": {
     "ci-gate": {
-      "command": ["bash", "scripts/run-ci-quality-gates.sh"],
-      "audit": ["bash", "scripts/audit-dependencies.sh"]
+      "command": [
+        "bash",
+        "-c",
+        "git config --local core.hooksPath .githooks && exec bash scripts/run-ci-quality-gates.sh --tier ci"
+      ],
+      "audit": ["bash", "scripts/audit-dependencies.sh"],
+      "budgetSeconds": 300
     }
   }
 }

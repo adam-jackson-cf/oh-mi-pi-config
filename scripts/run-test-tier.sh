@@ -121,6 +121,19 @@ run_pytest() {
   fi
 }
 
+if [[ "$tier" == t2 && "${#frameworks[@]}" == 2 ]]; then
+  (run_bun) >"$scratch/bun.log" 2>&1 &
+  bun_pid=$!
+  (run_pytest) >"$scratch/pytest.log" 2>&1 &
+  pytest_pid=$!
+  status=0
+  wait "$bun_pid" || status=$?
+  cat "$scratch/bun.log"
+  wait "$pytest_pid" || status=$?
+  cat "$scratch/pytest.log"
+  exit "$status"
+fi
+
 for framework in "${frameworks[@]}"; do
   "run_$framework"
 done
