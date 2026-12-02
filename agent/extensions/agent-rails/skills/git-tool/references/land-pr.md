@@ -6,9 +6,15 @@ Apply the repository's agent-rails policy and any landing limits supplied with t
 
 The owner sets `landing.mode` in `/agentrails merging`. In `"local"` mode (the default), the
 foreground session lands the PR. In `"remote"` mode, prepare the PR and submit it with
-`pr-lander submit` or `/land` from its checkout. A successful submission satisfies the
-foreground landing obligations. If you push a new head afterward, submit it again with
-`pr-lander submit --force` when replacing an existing job. The worker always lands locally.
+`pr-lander submit` or `/land` from its checkout. A returned job in `queued`, `running`, or
+`merged` state satisfies the foreground landing obligations for that head. If you push a
+new head afterward, submit it again with `pr-lander submit --force` when replacing an
+existing job. The worker always lands locally.
+
+Remote landing requires a valid, owner-approved `.agentrails/config.json` provisioned on
+the NUC at `~/.config/pr-lander/agentrails/<owner>__<repo>.json`. If the repository requires
+agent-rails and the worker finds it inactive or without a valid configuration, the worker
+must stop and report `blocked` before attempting any Git writes.
 
 For a local landing without a supplied `max_rounds`, use three rounds.
 

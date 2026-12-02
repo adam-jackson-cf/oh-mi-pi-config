@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, spyOn, test } from "bun:test";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { registerLand } from "../agent/extensions/agent-rails/lib/land.ts";
+import { registerLand, type Job } from "../agent/extensions/agent-rails/lib/land.ts";
 import { gitActions } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 
 type Run = Awaited<ReturnType<ExtensionAPI["exec"]>>;
@@ -50,6 +50,7 @@ function harness(run: (...call: Call) => Run | Promise<Run> = () => ok()) {
 	const calls: Call[] = [];
 	const notices: [string, string | undefined][] = [];
 	const prompts: string[] = [];
+	const submissions: Job[] = [];
 	const handlers = new Map<string, Function>();
 	const commands = new Map<string, { handler: Function }>();
 	const ctx = {
@@ -61,11 +62,11 @@ function harness(run: (...call: Call) => Run | Promise<Run> = () => ok()) {
 		async sendUserMessage(prompt: string) { prompts.push(prompt); },
 		on(name: string, handler: Function) { handlers.set(name, handler); },
 		registerCommand(name: string, command: { handler: Function }) { commands.set(name, command); },
-	});
+	}, async (_ctx, _cwd, job) => { submissions.push(job); });
 	const command = commands.get("land");
 	assert.ok(command);
 	return {
-		ctx, calls, notices, prompts,
+		ctx, calls, notices, prompts, submissions,
 		run: async (args: string) => { await command.handler(args, ctx); },
 		emit(name: string, at = ctx) {
 			const handler = handlers.get(name);
@@ -84,7 +85,7 @@ test("the shell rail only allows known verbs on the trusted pr-lander client", a
 	await assert.rejects(gitActions("pr-lander health", root), blocked);
 	const canonical = client();
 	env("PATH", dirname(installed));
-	for (const verb of ["health", "submit", "wait", "status", "logs", "cancel", "jobs", "inbox"]) {
+	for (const verb of ["health", "submit", "wait", "status", "logs", "cancel", "jobs", "inbox", "ack"]) {
 		for (const command of ["pr-lander", "~/.local/bin/pr-lander", '"' + installed + '"']) {
 			assert.deepEqual(await gitActions(command + " " + verb, root), []);
 		}
@@ -103,17 +104,48 @@ test("the shell rail only allows known verbs on the trusted pr-lander client", a
 	assert.deepEqual(await gitActions("~/.local/bin/pr-lander health", root), []);
 });
 
+test("only the owner command can approve a remote merge", async () => {
+	const path = client();
+	for (const args of ["--approve-merge", "--approve-merge=true", "--approve", '--approve"-merge"', "--appro''ve-merge",
+		"--approve-\\\nmerge", '"--approve-\\\nmerge"']) {
+		await assert.rejects(gitActions(`"${path}" submit owner/repo 3 ${args}`, dirname(path)),
+			/owner-only.*\/land --approve-merge.*\$approve/);
+	}
+	await assert.rejects(gitActions(`"${path}" submit "$opts"`, dirname(path)), /shell expansions/);
+	assert.deepEqual(await gitActions(`"${path}" submit owner/repo 3 --force`, dirname(path)), []);
+	assert.deepEqual(await gitActions(`"${path}" submit --note 'Docs [draft] $5'`, dirname(path)), []);
+});
+
 test("/land submits argv literally and reports the enqueue result", async () => {
 	const path = client();
-	const h = harness(() => ok("queued owner/repo#17\n"));
-	await h.run('owner/repo 17 --approve-merge --max-rounds 3 --max-time=1h30m --max-cost .75 --model provider/model --force --note "trial; $(literal)"');
+	const job = { repo: "owner/repo", pr: 17, state: "queued" };
+	const h = harness(() => ok(JSON.stringify(job)));
+	await h.run('owner/repo 17 --approve-merge --max-rounds 3 --max-time=90m --max-cost .75 --model provider/model --force --note "trial; $(literal)"');
 	assert.deepEqual(h.calls, [[path, ["submit", "owner/repo", "17", "--approve-merge", "--max-rounds", "3",
-		"--max-time", "1h30m", "--max-cost", ".75", "--model", "provider/model", "--force", "--note", "trial; $(literal)"],
+		"--max-time", "90m", "--max-cost", ".75", "--model", "provider/model", "--force", "--note", "trial; $(literal)"],
 	{ cwd: h.ctx.cwd, timeout: 15_000 }]]);
-	assert.match(h.notices[0]?.[0] ?? "", /accepted for owner\/repo#17\nqueued owner\/repo#17\n.*\/land status.*\/land jobs/);
+	assert.match(h.notices[0]?.[0] ?? "", /accepted for owner\/repo#17 \(queued\).*\n.*\/land status.*\/land jobs/);
+	assert.deepEqual(h.submissions, [job]);
 	await h.run("");
 	await h.run("17 --note='--literal note'");
 	assert.deepEqual(h.calls.slice(1).map(call => call[1]), [["submit"], ["submit", "17", "--note=--literal note"]]);
+});
+
+test("/land reports unsuccessful existing jobs and rejects invalid handoff responses", async () => {
+	client();
+	for (const state of ["blocked", "failed", "cancelled"]) {
+		const h = harness(() => ok(JSON.stringify({ repo: "owner/repo", pr: 17, state })));
+		await h.run("17");
+		assert.deepEqual(h.submissions, [{ repo: "owner/repo", pr: 17, state }]);
+		assert.equal(h.notices[0]?.[0], `The existing pr-lander job for owner/repo#17 is ${state}. Retry with /land --force for the same PR.`);
+	}
+	for (const stdout of ["", "unparseable", '{"repo":"owner/repo","pr":0,"state":"queued"}',
+		'{"repo":"owner/..","pr":17,"state":"running"}', '{"repo":"owner/repo","pr":17,"state":"unknown"}']) {
+		const h = harness(() => ok(stdout));
+		await h.run("17");
+		assert.deepEqual(h.submissions, []);
+		assert.match(h.notices[0]?.[0] ?? "", /Could not verify.*--force/);
+	}
 });
 
 test("/land passes management commands and their permitted options", async () => {
@@ -133,6 +165,7 @@ test("/land rejects malformed targets, unsupported flags and invalid values with
 	const invalid = [
 		"owner/repo; 17", "owner/.. 17", "owner/repo 0", "owner/repo 2 3", "jobs 17", "inbox owner/repo", "logs --tail",
 		"logs --tail -1", "cancel --force", "status --model x", "--max-rounds 0", "--max-time tomorrow", "--max-cost NaN",
+		"--max-time 1h30m", "--max-time 2m30s", "--max-time 0s", "--max-time 01m", "--max-time 1.5h", "--max-time 30",
 		"--note --force", "--note ''", '--note "unterminated', "--note bad\\", "--force=true", "--force --force", "--local owner/repo 17",
 		"--local --force", "17\n--force",
 	];
@@ -168,32 +201,54 @@ test("/land reports command failures and timeouts", async () => {
 });
 
 const notifications = [
-	{ repo: "owner/repo", pr: 17, state: "merged", summary: "Merged\nsuccessfully", blocker: null, read: false },
-	{ repo: "owner/repo", pr: 18, state: "blocked", summary: "Waiting for review", blocker: "Owner\r\nreview", read: false },
-	{ repo: "owner/repo", pr: 19, state: "cancelled", summary: "Already seen", read: true },
-	{ repo: "owner/repo", pr: 20, state: "unknown", summary: "invalid", read: false },
+	{ id: 41, repo: "owner/repo", pr: 17, state: "merged", summary: "Merged\nsuccessfully", blocker: null, read: false, caller_session: "one" },
+	{ id: 42, repo: "owner/repo", pr: 18, state: "blocked", summary: "Waiting for review", blocker: "Owner\r\nreview", read: false, caller_session: "other" },
+	{ id: 43, repo: "owner/repo", pr: 19, state: "cancelled", summary: "Already seen", read: true },
+	{ id: 44, repo: "owner/repo", pr: 20, state: "unknown", summary: "invalid", read: false },
+	{ id: "--all", repo: "owner/repo", pr: 21, state: "failed", summary: "invalid ID", read: false },
+	{ id: Number.MAX_SAFE_INTEGER + 1, repo: "owner/repo", pr: 22, state: "failed", summary: "unsafe ID", read: false },
 ];
 const lines = [
 	"[pr-lander] owner/repo#17 [merged] Merged successfully (pull the base branch locally when ready)",
 	"[pr-lander] owner/repo#18 [blocked] Waiting for review (Owner review)",
 ];
 
-test("session start checks inbox in the background and the next prompt gets its alerts once", async () => {
+test("inbox toasts precede acknowledgement and their prose stays out of prompts", async () => {
 	const path = client();
 	env("PR_LANDER_WORKER");
 	const result = Promise.withResolvers<Run>();
-	const h = harness(() => result.promise);
+	const h = harness((_bin, args) => {
+		if (args[0] === "inbox") return result.promise;
+		assert.deepEqual(h.notices, lines.map(line => [line, "info"]));
+		return ok();
+	});
 	assert.equal(h.emit("session_start"), undefined);
 	assert.equal(h.emit("before_agent_start"), undefined);
-	assert.deepEqual(h.calls, [[path, ["inbox", "--json", "--ack"], { cwd: h.ctx.cwd, timeout: 600 }]]);
+	const options = { cwd: h.ctx.cwd, timeout: 600 };
+	assert.deepEqual(h.calls, [[path, ["inbox", "--json"], options]]);
 	result.resolve(ok(JSON.stringify({ notifications })));
 	await drain();
 	assert.deepEqual(h.notices, lines.map(line => [line, "info"]));
-	assert.deepEqual(h.emit("before_agent_start"), {
-		message: { customType: "agent-rails", content: lines.join("\n"), display: false, attribution: "agent" },
-	});
 	assert.equal(h.emit("before_agent_start"), undefined);
-	assert.equal(h.calls.length, 1);
+	assert.deepEqual(h.calls, [[path, ["inbox", "--json"], options], [path, ["ack", "41", "42"], options]]);
+});
+
+test("inbox acknowledges only the toasts delivered before a UI failure", async () => {
+	client();
+	env("PR_LANDER_WORKER");
+	const h = harness((_bin, args) => {
+		if (args[0] === "ack") throw new Error("unavailable");
+		return ok(JSON.stringify({ notifications }));
+	});
+	const notify = h.ctx.ui.notify;
+	h.ctx.ui.notify = (line, level) => {
+		if (line === lines[1]) throw new Error("UI unavailable");
+		notify(line, level);
+	};
+	h.emit("session_start");
+	await drain();
+	assert.deepEqual(h.notices, [[lines[0], "info"]]);
+	assert.deepEqual(h.calls.map(call => call[1]), [["inbox", "--json"], ["ack", "41"]]);
 });
 
 test("before_agent_start polls independently per session and retries after the throttle window", async () => {

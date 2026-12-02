@@ -1,6 +1,6 @@
 // Session rails: end-of-turn obligations (governed repositories), opt-in device rollout, review on
 // restart and handoffs between sessions. index.ts wires them into the Git rails and the agentrails tool.
-import { z, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { z, type ExtensionAPI, type ExtensionContext, type ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 import { gitActions, policyEvent, RailError, repoRoot, SUBPROCESS_TIMEOUT_MS, type GitAction, type ToolEvent } from "./rails-runtime.ts";
 import { mainCheckout, OriginError, repoSlug, unresolvedText } from "./git-paths.ts";
 import { ObligationBook, ranCommand, shellJoin, type Obligation, type ObligationSource, type ObligationStatus, type Step } from "./obligations.ts";
@@ -9,9 +9,9 @@ import { defaultReviewsPath, extensionDiff, extensionRevision, storedRevision, s
 import { prChecks, type PrChecks, type PrStatus, type ReviewTransport } from "./pr-checks.ts";
 import { verdictText, type Approvals, type JudgeRegistry, type Verdict } from "./judge.ts";
 import { judgedRails, type Failure, type ImpactInput, type JudgedRails } from "./judged-rails.ts";
-import { branchKey, prLanding, verifiedSubmit, type LandSubmitted, type PrBranch, type PrHandoff } from "./pr-landing.ts";
+import { acceptedJob, branchKey, landingEntry, parseJob, prLanding, verifiedSubmit, type LandingEntry, type LandLocally, type LandSubmitted, type PrBranch, type PrHandoff } from "./pr-landing.ts";
 
-type SessionApi = Pick<ExtensionAPI, "on" | "exec" | "registerTool">;
+type SessionApi = Pick<ExtensionAPI, "on" | "exec" | "registerTool" | "appendEntry">;
 type Run = { code: number; killed: boolean; stdout: string; stderr: string };
 export type SessionDeps = {
 	configRoot: string;
@@ -46,7 +46,7 @@ type Handoff = { root: string; content: string; injected: boolean };
 // reviewError: the origin remote could not be read at session start, so the extension review is unknown and Git writes refuse.
 type Session = {
 	book: ObligationBook; review?: Review | undefined; reviewError?: string | undefined; handoff?: Handoff | undefined;
-	started: boolean; discovered: Set<string>; handedOff: Map<string, PrHandoff>; stopCheck?: Promise<StopResult> | undefined;
+	started: boolean; discovered: Set<string>; landing: Map<string, LandingEntry>; stopCheck?: Promise<StopResult> | undefined;
 };
 type StopResult = { decision: "block"; reason: string } | undefined;
 // Bounded under omp's 30 s extension handler budget; a slower check is left for the agent to run.
@@ -63,6 +63,8 @@ const branchEntrySchema = z.object({ type: z.literal("message"), message: z.obje
 	toolCallId: z.string().optional(), isError: z.boolean().optional(),
 }) });
 const continuationSchema = z.object({ type: z.literal("custom_message"), customType: z.literal("session-stop-continuation"), content: z.string() });
+const LANDING_ENTRY = "agent-rails-pr-landing";
+const landingEntrySchema = z.object({ type: z.literal("custom"), customType: z.literal(LANDING_ENTRY), data: landingEntry });
 const toolArgumentsSchema = z.object({ command: z.string().optional(), cwd: z.string().optional(), rollout: z.literal(true).optional() }).catch({});
 type BranchMessage = z.infer<typeof branchEntrySchema>["message"];
 type ReplayCall = { name: string; input: z.infer<typeof toolArgumentsSchema> };
@@ -99,6 +101,7 @@ export type SessionRails = {
 	acknowledge(ctx: ExtensionContext): Promise<string>;
 	addSource(source: ObligationSource): void;
 	landSubmitted: LandSubmitted;
+	landLocally: LandLocally;
 	judged: JudgedRails;
 	pr: PrChecks;
 };
@@ -107,7 +110,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	const sessions = new Map<string, Session>();
 	const sessionFor = (ctx: ExtensionContext): Session => {
 		const id = ctx.sessionManager.getSessionId();
-		const found = sessions.get(id) ?? { book: new ObligationBook(), started: false, discovered: new Set<string>(), handedOff: new Map<string, PrHandoff>() };
+		const found = sessions.get(id) ?? { book: new ObligationBook(), started: false, discovered: new Set<string>(), landing: new Map<string, LandingEntry>() };
 		sessions.set(id, found);
 		return found;
 	};
@@ -123,7 +126,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	});
 	// The repository's config when the engine accepted it; any other state, or a failure to resolve it, has none to read.
 	const configOf = (root: string) => deps.configOf(root).catch(() => undefined);
-	const landing = prLanding(pi, { repository, currentBranch, configOf, read: pr.read });
+	const landing = prLanding(pi, { repository, currentBranch, configOf });
 
 	async function reviewChecks(root: string): Promise<string> {
 		if (!await configOf(root)) return "no valid .agentrails/config.json; review the config against the change by hand.";
@@ -226,7 +229,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	}
 
 	async function remotePrStatus(at: PrBranch, session: Session): Promise<PrStatus> {
-		if (session.handedOff.has(branchKey(at))) return { status: "met" };
+		if (session.landing.get(branchKey(at))?.mode === "remote") return { status: "met" };
 		const view = await pr.read(at.cwd, at.branch).catch(() => undefined);
 		if (view && "head" in view && view.state !== "OPEN") return { status: "met" };
 		return { status: "unmet", reason: `hand off the PR for ${at.branch} to the NUC with \`pr-lander submit\` or \`/land\` from its checkout once ready` };
@@ -235,10 +238,11 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	function trackBranch(ctx: ExtensionContext, session: Session, at: PrBranch): void {
 		const { cwd, root, branch } = at;
 		const key = branchKey(at);
+		const requiresRemote = async () => session.landing.get(key)?.mode !== "local" && await landing.remote(root);
 		session.discovered.add(key);
 		const merged = `the PR for ${branch} is open; finish babysitting, then ship the qualified head (skill://git-tool/references/merge-and-recover.md)`;
 		const obligation: Obligation = { id: `pr:${branch}`, root, text: merged, status: async () => {
-			if (await landing.remote(root)) {
+			if (await requiresRemote()) {
 				const result = await remotePrStatus(at, session);
 				if (result.reason) obligation.text = result.reason;
 				return result.status;
@@ -262,8 +266,8 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		]) {
 			const status = check.status;
 			check.status = async () => {
-				if (!await landing.remote(root)) return status();
-				return session.handedOff.has(key) ? "met" : "waiting";
+				if (!await requiresRemote()) return status();
+				return session.landing.get(key)?.mode === "remote" ? "met" : "waiting";
 			};
 			session.book.add(check);
 		}
@@ -289,7 +293,10 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		const branch = flag >= 0 ? action.args[flag + 1] : await currentBranch(action.cwd);
 		if (!branch) return;
 		const target = { cwd: repo, root: repo, branch };
-		if (live) session.handedOff.delete(branchKey(target));
+		if (session.landing.get(branchKey(target))?.mode === "remote") {
+			setLanding(ctx, session, { mode: "clear", target }, live);
+			return;
+		}
 		trackBranch(ctx, session, target);
 	}
 
@@ -306,23 +313,42 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		trackBranch(ctx, session, target);
 	}
 
-	const landSubmitted: LandSubmitted = async (ctx, cwd, args) => {
+	function setLanding(ctx: ExtensionContext, session: Session, entry: LandingEntry, persist: boolean): void {
+		if (persist) pi.appendEntry(LANDING_ENTRY, entry);
+		const key = branchKey(entry.target);
+		if (entry.mode === "clear") session.landing.delete(key);
+		else session.landing.set(key, entry);
+		trackBranch(ctx, session, entry.target);
+	}
+
+	const landSubmitted: LandSubmitted = async (ctx, cwd, job) => {
 		if (deps.loadError() || ctx.agent.kind !== "main") return;
-		const handoff = await landing.handoff(cwd, args);
-		if (!handoff) return;
 		const session = sessionFor(ctx);
-		session.handedOff.set(branchKey(handoff.target), handoff);
-		trackBranch(ctx, session, handoff.target);
+		if (!acceptedJob(job)) {
+			for (const saved of session.landing.values()) {
+				if (saved.mode === "remote" && saved.pr === job.pr && saved.repo.toLowerCase() === job.repo.toLowerCase()) {
+					setLanding(ctx, session, { mode: "clear", target: saved.target }, true);
+				}
+			}
+			return;
+		}
+		const handoff = await landing.handoff(cwd, job);
+		if (handoff) setLanding(ctx, session, handoff, true);
+	};
+
+	const landLocally: LandLocally = async (ctx, number) => {
+		if (deps.loadError() || ctx.agent.kind !== "main") return;
+		const target = await landing.localTarget(ctx.cwd, number);
+		if (target) setLanding(ctx, sessionFor(ctx), { mode: "local", target }, true);
 	};
 
 	async function afterPush(action: GitAction, ctx: ExtensionContext, session: Session): Promise<void> {
-		if (!action.cwd || !session.handedOff.size) return;
+		if (!action.cwd || !session.landing.size) return;
 		const root = await repository(action.cwd);
-		for (const [key, handoff] of session.handedOff) {
-			if (handoff.target.root !== root || !await landing.pushedNewHead(handoff)) continue;
-			if (session.handedOff.get(key) !== handoff) continue;
-			session.handedOff.delete(key);
-			trackBranch(ctx, session, handoff.target);
+		for (const [key, handoff] of session.landing) {
+			if (handoff.mode !== "remote" || handoff.target.root !== root || !await landing.pushedNewHead(handoff)) continue;
+			if (session.landing.get(key) !== handoff) continue;
+			setLanding(ctx, session, { mode: "clear", target: handoff.target }, true);
 		}
 	}
 
@@ -361,14 +387,10 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 
 	async function bashResult(event: ToolEvent, ctx: ExtensionContext, session: Session, live = true): Promise<void> {
 		const command = event.input.command;
-		if (command === undefined || (event.isError && !session.handedOff.size)) return;
+		if (command === undefined || (event.isError && !session.landing.size)) return;
 		const cwd = event.input.cwd ?? ctx.cwd;
 		if (!event.isError) await satisfied(event, cwd, session);
 		await gitResults(command, cwd, ctx, session, { live, succeeded: !event.isError });
-		// Replay cannot establish what PR head an earlier submit queued.
-		if (!live || event.isError) return;
-		const submitted = await verifiedSubmit(command, cwd);
-		if (submitted) await landSubmitted(ctx, cwd, submitted);
 	}
 
 	async function addRollout(ctx: ExtensionContext, session: Session): Promise<string> {
@@ -400,27 +422,46 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 	async function replay(ctx: ExtensionContext, session: Session): Promise<void> {
 		session.book = new ObligationBook();
 		session.discovered.clear();
+		session.landing.clear();
 		const calls = new Map<string, ReplayCall>();
 		for (const entry of ctx.sessionManager.getBranch()) {
 			const parsed = branchEntrySchema.safeParse(entry);
 			if (parsed.success) await replayMessage(parsed.data.message, calls, ctx, session);
 			const continuation = continuationSchema.safeParse(entry);
 			if (continuation.success) session.book.restore(continuation.data.content);
+			const saved = landingEntrySchema.safeParse(entry);
+			if (saved.success) setLanding(ctx, session, saved.data.data, false);
 		}
+		const handoffs = [...session.landing.values()].filter((entry): entry is PrHandoff => entry.mode === "remote");
+		await Promise.all(handoffs.map(async handoff => {
+			if (!await landing.revalidate(handoff)) session.landing.delete(branchKey(handoff.target));
+		}));
+	}
+
+	async function recordBashSubmit(event: ToolEvent, ctx: ExtensionContext, content: ToolResultEvent["content"]): Promise<void> {
+		if (event.isError || !event.input.command) return;
+		const output = content[0];
+		if (content.length !== 1 || output?.type !== "text") return;
+		// OMP appends a wall-time footer to successful Bash results taking at least one second.
+		const job = parseJob(output.text.replace(/\r?\n\r?\nWall time: \d+(?:\.\d+)? seconds\s*$/, ""));
+		const cwd = event.input.cwd ?? ctx.cwd;
+		if (job && await verifiedSubmit(event.input.command, cwd)) await landSubmitted(ctx, cwd, job);
 	}
 
 	pi.on("tool_result", async (runtimeEvent, ctx) => {
 		const event = policyEvent(runtimeEvent);
 		if (deps.loadError() || event.toolName !== "bash") return;
 		await bashResult(event, ctx, sessionFor(ctx));
+		await recordBashSubmit(event, ctx, runtimeEvent.content ?? []);
 	});
 
 	async function checkTurnEnd(ctx: ExtensionContext, session: Session): Promise<StopResult> {
 		try {
-			for (const [key, handoff] of session.handedOff) {
-				if (await landing.remote(handoff.target.root) || session.handedOff.get(key) !== handoff) continue;
-				session.handedOff.delete(key);
-				trackBranch(ctx, session, handoff.target);
+			for (const [key, handoff] of session.landing) {
+				if (handoff.mode !== "remote") continue;
+				if (await landing.remote(handoff.target.root) && !await landing.pushedNewHead(handoff)) continue;
+				if (session.landing.get(key) !== handoff) continue;
+				setLanding(ctx, session, { mode: "clear", target: handoff.target }, true);
 			}
 			await discoverPr(ctx, session);
 			const extra = (await Promise.all(deps.sources.map(source => source(ctx.sessionManager.getSessionId())))).flat();
@@ -499,6 +540,7 @@ export function sessionRails(pi: SessionApi, deps: SessionDeps): SessionRails {
 		},
 		addSource(source) { deps.sources.push(source); },
 		landSubmitted,
+		landLocally,
 		judged, pr,
 	};
 	return rails;

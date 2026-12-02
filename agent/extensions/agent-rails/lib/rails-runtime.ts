@@ -255,7 +255,7 @@ const SCRIPT_BYTES = 1_048_576;
 const SHELL_NAME = /^(?:[A-Za-z_]\w*|ci-gate|pr-lander)$/;
 const SEPARATOR_TOKEN = /^(?:&&|\|\||[;&|()\n])$/;
 const SUBSTITUTION_MARK = /\0(\d+)\0/g;
-const QUOTED_TEXT = /"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/g;
+const QUOTED_TEXT = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\(.)/g;
 
 const isGitWord = (word: string) => ["git", "gh"].includes(basename(word));
 const isProcessWord = (word: string) => PROCESS_WORDS.has(basename(word));
@@ -270,7 +270,14 @@ const unseen = (what: string) =>
 
 function unquote(text: string): string {
 	return text.replace(QUOTED_TEXT, (_match, double: string | undefined, single: string | undefined, escaped: string | undefined) =>
-		double?.replace(/\\(["\\$`])/g, "$1") ?? single ?? escaped ?? "");
+		double?.replace(/\\(["\\$`\n])/g, (_pair, char: string) => char === "\n" ? "" : char) ?? single ?? escaped ?? "");
+}
+
+function expandsShellWord(token: string): boolean {
+	if (token.includes("\0") || token.startsWith("~")) return true;
+	const unquoted = token.replace(QUOTED_TEXT, (_match, double: string | undefined) =>
+		double && /[$`]/.test(double.replace(/\\(["\\$`\n])/g, "")) ? "$" : "");
+	return /[$`*?[{}]/.test(unquoted);
 }
 
 interface NestedOpening {
@@ -369,8 +376,8 @@ class ShellSourceScan {
 	}
 
 	step(index: number): number {
-		const char = this.command[index] ?? "";
-		if (char === "\\") return this.copy(index, 2);
+		const char = this.command[index];
+		if (char === "\\") return this.command[index + 1] === "\n" ? index + 1 : this.copy(index, 2);
 		const quoted = this.quotedLength(index);
 		if (quoted) return this.copy(index, quoted);
 		if (char === "#" && COMMENT_START.test(this.command[index - 1] ?? " ")) return this.comment(index);
@@ -501,14 +508,23 @@ function isPrLanderWorker(): boolean {
 
 const NUC_CLIENT_VERBS = new Map<string, string[]>([
 	[CI_GATE_CLI, ["submit", "wait", "status", "logs", "cancel", "health", "jobs"]],
-	[PR_LANDER_CLI, ["health", "submit", "wait", "status", "logs", "cancel", "jobs", "inbox"]],
+	[PR_LANDER_CLI, ["health", "submit", "wait", "status", "logs", "cancel", "jobs", "inbox", "ack"]],
 ]);
 
-function verifyNucClientVerb(name: string, verb: string): void {
+function verifyNucClientVerb(name: string, [verb = "", ...args]: string[], expanding: ReadonlySet<string>): void {
 	if (!NUC_CLIENT_VERBS.get(name)?.includes(verb)) throw unseen(name);
-	if (name === PR_LANDER_CLI && verb === "submit" && isPrLanderWorker()) {
+	if (name !== PR_LANDER_CLI || verb !== "submit") return;
+	if (isPrLanderWorker()) {
 		throw new RailError("git-unseen", "This pr-lander worker lands in its own session. Use /land --local.");
 	}
+	if (args.some(arg => {
+		const flag = arg.split("=")[0] ?? "";
+		// The Python client also accepts unique long-option prefixes.
+		return flag.startsWith("--") && flag.length > 2 && "--approve-merge".startsWith(flag);
+	})) {
+		throw new RailError("git-unseen", "pr-lander merge approval is owner-only. Use the owner /land --approve-merge command or owner $approve.");
+	}
+	if (args.some(arg => expanding.has(arg))) throw unseen("pr-lander submit with shell expansions");
 }
 
 function installedNucClient(name: string): string {
@@ -653,6 +669,7 @@ class ShellScan {
 	piped = false;
 	words: string[] = [];
 	readonly literalTildes = new Set<string>();
+	readonly expanding = new Set<string>();
 	redirects: string[] = [];
 	redirectTarget = false;
 
@@ -733,6 +750,7 @@ class ShellScan {
 	addWord(token: string): void {
 		const word = unquote(token.replace(SUBSTITUTION_MARK, (_match, index: string) => `$(${this.substitutions[Number(index)] ?? ""})`));
 		if (word.startsWith("~/") && !token.startsWith("~/")) this.literalTildes.add(word);
+		if (expandsShellWord(token)) this.expanding.add(word);
 		const redirection = this.redirectTarget ? undefined : REDIRECTION.exec(token);
 		(this.redirectTarget || redirection ? this.redirects : this.words).push(word);
 		this.redirectTarget = redirection?.[1] === "";
@@ -758,7 +776,7 @@ class ShellScan {
 	}
 
 	async flush(): Promise<void> {
-		try { await this.flushCommand(); } finally { this.literalTildes.clear(); this.redirects = []; this.redirectTarget = false; }
+		try { await this.flushCommand(); } finally { this.literalTildes.clear(); this.expanding.clear(); this.redirects = []; this.redirectTarget = false; }
 	}
 
 	async flushCommand(): Promise<void> {
@@ -896,7 +914,7 @@ class ShellScan {
 	}
 
 	nucClientCommand(word: string, name: string): void {
-		verifyNucClientVerb(name, this.words[0] ?? "");
+		verifyNucClientVerb(name, this.words, this.expanding);
 		const bare = word === name;
 		if (bare) (this.scan.bareClients ??= new Set()).add(name);
 		try {
@@ -1128,7 +1146,7 @@ async function gitActions(command: string, cwd: string | undefined, scan?: ScanS
 	const state = scan ?? { commands: [], executables: [], source: command };
 	const { text, heredocs } = new ShellSourceScan(command).read();
 	const { shell, substitutions } = maskSubstitutions(text);
-	const tokens = shell.match(/(?:[<>]&|&>>?|[<>]+|[^\s;&|()"'\\<>]+|\\.|"(?:\\.|[^"\\])*"|'[^']*')+|&&|\|\||[;&|()\n]/g) ?? [];
+	const tokens = shell.match(/(?:[<>]&|&>>?|[<>]+|[^\s;&|()"'\\<>]+|\\.|"(?:\\[\s\S]|[^"\\])*"|'[^']*')+|&&|\|\||[;&|()\n]/g) ?? [];
 	const reader = new ShellScan({ substitutions, heredocs }, state, depth, cwd, inline);
 	await reader.read(tokens);
 	if (depth === 0) reader.verifyClientLookups();

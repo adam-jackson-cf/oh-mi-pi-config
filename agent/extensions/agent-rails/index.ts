@@ -78,7 +78,7 @@ function headFormatReason(head: string | undefined): Refusal | undefined {
 	return undefined;
 }
 type ExecApi = Pick<ExtensionAPI, "exec">;
-type AgentRailsApi = Pick<ExtensionAPI, "on" | "exec" | "registerCommand" | "registerTool" | "sendUserMessage" | "getActiveTools" | "setActiveTools"> &
+type AgentRailsApi = Pick<ExtensionAPI, "on" | "exec" | "registerCommand" | "registerTool" | "sendUserMessage" | "getActiveTools" | "setActiveTools" | "appendEntry"> &
 	{ pi: Pick<ExtensionAPI["pi"], "settings"> };
 const toolReply = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 interface ExtensionState extends State {
@@ -537,7 +537,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 	registerOwnerCommands(pi, {
 		check: { argv: defaultConfigCheckCommand }, review: { argv: engineRun(guardrailsProject, ["guardrails", "shadow-review"]) },
 		engineDir: guardrailsProject, skillsDir: join(import.meta.dir, "skills"), session: stateFor,
-	}, sessionRail.landSubmitted);
+	}, sessionRail.landSubmitted, sessionRail.landLocally);
 	// The rails' scope for the repository holding cwd: the config state, and onboarding in progress in this session.
 	async function railsScope(ctx: ExtensionContext, cwd: string): Promise<RailsScope> {
 		const state = await configAt(pi, cwd);
