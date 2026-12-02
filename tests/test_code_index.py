@@ -3,21 +3,18 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import numpy as np
 import pytest
 
 from guardrails.commands.duplication import candidates as duplication
-from guardrails.context.code_index import embedding, languages
+from guardrails.commands.structure_naming import home_folder_candidates as home
+from guardrails.context.code_index import embedding, languages, repo_index
 from guardrails.context.code_index.definitions import Definition, extract
 from guardrails.context.code_index.repo_index import Index
 from guardrails.foundation import conventions
@@ -135,6 +132,7 @@ class ModelTests(unittest.TestCase):
             mock.patch.dict(os.environ, {"PI_CODING_AGENT_DIR": agent}),
         ):
             embedding.model.cache_clear()
+            self.addCleanup(embedding.model.cache_clear)
             assert any(
                 "onnx/model.onnx is missing" in problem
                 for problem in embedding.problems()
@@ -143,7 +141,6 @@ class ModelTests(unittest.TestCase):
                 embedding.ModelError, match="guardrails code-index install-model"
             ):
                 embedding.model()
-            embedding.model.cache_clear()
 
 
 def owned(path: str, body: str = "") -> Definition:
@@ -217,3 +214,43 @@ class RepositoryPairCapTests(unittest.TestCase):
             line.endswith(f"the PR reached {duplication.PER_PR} repository pairs")
             for line in left_out
         )
+
+
+class HomeFolderCandidateTests(unittest.TestCase):
+    def test_a_folder_description_is_its_prose_never_its_code(self) -> None:
+        files = {
+            "billing/__init__.py": "from __future__ import annotations\nimport json\n",
+            "shipping/__init__.py": '"""Route and weigh parcels."""\nimport json\n',
+            "shipping/doc.go": "// Unused: a README or docstring wins first.\npackage shipping\n",
+        }
+        with mock.patch.object(
+            home, "file_at", side_effect=lambda _repo, _head, path: files.get(path)
+        ):
+            assert home._description(Path("."), "head", "billing") == ""
+            assert (
+                home._description(Path("."), "head", "shipping")
+                == "Route and weigh parcels."
+            )
+
+    def test_candidates_filter_changes_and_compare_only_the_same_language(self) -> None:
+        path = "shipping/tax.py"
+        index = Index(
+            [
+                owned(path),
+                owned("shipping/parcel.py"),
+                owned("billing/refund.py"),
+                replace(owned("shipping/ship.sh"), grammar="bash"),
+            ],
+            np.array([[1, 0], [0.9, 0.19**0.5], [1, 0], [1, 0]], dtype=float),
+        )
+        with (
+            mock.patch.object(repo_index, "build", return_value=index),
+            mock.patch.object(repo_index, "changed_paths") as changed,
+            mock.patch.object(home, "file_at", return_value=None),
+        ):
+            changed.return_value = [path, "shipping/unindexed.py"]
+            proposed = home.candidates(Path("."), "base", "head", ("python",))
+            assert [item["path"] for item in proposed] == [path]
+            assert home.candidates(Path("."), "base", "head", ("go",)) == []
+            changed.return_value = ["shipping/parcel.py", "shipping/unindexed.py"]
+            assert home.candidates(Path("."), "base", "head", ("python",)) == []

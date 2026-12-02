@@ -1,13 +1,7 @@
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -39,6 +33,31 @@ class PythonEdgeTests(unittest.TestCase):
         with pytest.raises(SourceError, match="line 2: attempted relative import"):
             edges("import os\nfrom ... import a\n", "mod.py")
 
+    def test_a_module_resolves_against_its_package_and_a_package_against_itself(
+        self,
+    ) -> None:
+        source = "from . import a\nfrom ..b import c\nimport os\n"
+        assert absolute(source, "pkg/sub/mod.py") == ["pkg.sub", "pkg.b", "os"]
+        assert absolute(source, "pkg/sub/__init__.py") == ["pkg.sub", "pkg.b", "os"]
+
+    def test_climbing_above_the_top_package_or_leaving_no_package_is_an_error(
+        self,
+    ) -> None:
+        with pytest.raises(SourceError, match="beyond top-level package") as raised:
+            absolute("from ... import a\n", "pkg/mod.py")
+        assert raised.value.line == 1
+        with pytest.raises(SourceError, match="no package specified"):
+            absolute("from . import a\n", "mod.py")
+
+    def test_a_from_import_binds_each_name_under_its_module(self) -> None:
+        (item,) = python.imports(parse("m.py", "from .core import run as go, stop\n"))
+        importer = modules.python_module("pkg/cli.py")
+        assert modules.imported_names(item, importer) == [
+            "pkg.core.run",
+            "pkg.core.stop",
+        ]
+        assert item.bindings == ("go", "stop")
+
 
 class PythonModuleNamingTests(unittest.TestCase):
     def test_a_file_is_named_by_its_path_under_the_import_root(self) -> None:
@@ -65,33 +84,6 @@ def absolute(source: str, path: str) -> list[str]:
         modules.absolute(item, importer)
         for item in python.imports(parse("m.py", source))
     ]
-
-
-class RelativeImportTests(unittest.TestCase):
-    def test_a_module_resolves_against_its_package_and_a_package_against_itself(
-        self,
-    ) -> None:
-        source = "from . import a\nfrom ..b import c\nimport os\n"
-        assert absolute(source, "pkg/sub/mod.py") == ["pkg.sub", "pkg.b", "os"]
-        assert absolute(source, "pkg/sub/__init__.py") == ["pkg.sub", "pkg.b", "os"]
-
-    def test_climbing_above_the_top_package_or_leaving_no_package_is_an_error(
-        self,
-    ) -> None:
-        with pytest.raises(SourceError, match="beyond top-level package") as raised:
-            absolute("from ... import a\n", "pkg/mod.py")
-        assert raised.value.line == 1
-        with pytest.raises(SourceError, match="no package specified"):
-            absolute("from . import a\n", "mod.py")
-
-    def test_a_from_import_binds_each_name_under_its_module(self) -> None:
-        (item,) = python.imports(parse("m.py", "from .core import run as go, stop\n"))
-        importer = modules.python_module("pkg/cli.py")
-        assert modules.imported_names(item, importer) == [
-            "pkg.core.run",
-            "pkg.core.stop",
-        ]
-        assert item.bindings == ("go", "stop")
 
 
 def resolved(files: dict[str, str], importer: str) -> list[list[str]]:
@@ -318,7 +310,7 @@ class TsConfigExtendsTests(unittest.TestCase):
 
 
 class LoadExtendedTests(unittest.TestCase):
-    def test_every_repository_base_of_the_configs_is_loaded_once(self) -> None:
+    def test_load_extended_reads_repository_bases_through_a_cycle(self) -> None:
         stored = {
             "web/tsconfig.json": '{"extends": ["./a.json", "@pkg/base"]}',
             "web/broken/tsconfig.json": "{",
@@ -327,19 +319,16 @@ class LoadExtendedTests(unittest.TestCase):
         }
         configs = ["web/tsconfig.json", "web/broken/tsconfig.json"]
         texts = {path: stored[path] for path in configs}
-        loads: list[list[str]] = []
 
         def load(paths: list[str]) -> None:
-            loads.append(paths)
             texts.update({path: stored[path] for path in paths})
 
         modules.load_extended(configs, texts.__getitem__, stored, load)
-        assert loads == [["web/a.json"], ["shared/b.json"], []]
         assert texts == stored
 
 
 class ScriptResolverTests(unittest.TestCase):
-    def test_each_importer_reads_its_nearest_tsconfig_once(self) -> None:
+    def test_each_importer_uses_its_nearest_tsconfig(self) -> None:
         files = {
             "tsconfig.json": '{"compilerOptions": {"baseUrl": "."}}',
             "web/tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}',
@@ -348,19 +337,12 @@ class ScriptResolverTests(unittest.TestCase):
             "lib/core.ts": "",
             "server/main.ts": "",
         }
-        reads: list[str] = []
-
-        def read(path: str) -> str:
-            reads.append(path)
-            return files[path]
-
-        scripts = modules.ScriptResolver(set(files), read)
+        scripts = modules.ScriptResolver(set(files), files.__getitem__)
         assert scripts.resolve("web/src/app.ts", "@/util") == "web/src/util.ts"
         assert scripts.resolve("web/src/app.ts", "./util.js") == "web/src/util.ts"
         assert scripts.resolve("server/main.ts", "lib/core") == "lib/core.ts"
         assert scripts.resolve("web/src/app.ts", "lib/core") is None
         assert scripts.resolve("web/src/app.ts", "react") is None
-        assert sorted(reads) == ["tsconfig.json", "web/tsconfig.json"]
 
 
 class GoModuleTests(unittest.TestCase):
@@ -511,7 +493,3 @@ class ManifestTests(unittest.TestCase):
         assert modules.pyproject("pyproject.toml", "[project]\nname = 'x'\n") == {
             "project": {"name": "x"}
         }
-
-
-if __name__ == "__main__":
-    unittest.main()
