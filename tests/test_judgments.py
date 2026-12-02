@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_tune_threshold import run_main
 
 pytestmark = pytest.mark.fast
 JUDGMENTS = (
@@ -140,3 +141,160 @@ def check_score(
     assert row["label"] in {"0", "1"}
     if questions[row["question_id"]]["type"] == "bool":
         assert row["label"] == str(label)
+
+
+def calibration(
+    name: str, question: str
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    path = JUDGMENTS / name
+    document = json.loads((path / "thresholds.json").read_text())
+    with (path / "scores.csv").open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    return document["decisions"][question], rows
+
+
+def test_in_scope_ships_the_measured_no_side() -> None:
+    decision, rows = calibration("in-scope", "ask_first")
+    band = decision["measured_band"]
+    low, high = band["no_threshold"], band["yes_threshold"]
+    assert decision["threshold"] == low < high
+    assert band["adopted"] is False
+    for split in ("dev", "test"):
+        part = [
+            (float(row["score"]), int(row["label"]))
+            for row in rows
+            if row["split"] == split
+        ]
+        no = [label for score, label in part if score <= low]
+        yes = [label for score, label in part if score >= high]
+        measured = band[split]
+        assert measured["no_side"] == {
+            "n": len(no),
+            "npv": round(1 - sum(no) / len(no), 2) if no else None,
+        }
+        assert measured["yes_side"] == {
+            "n": len(yes),
+            "precision": round(sum(yes) / len(yes), 2),
+        }
+        assert measured["escalation_rate"] == round(
+            (len(part) - len(no) - len(yes)) / len(part), 2
+        )
+
+
+def test_extension_impact_ships_the_measured_no_side() -> None:
+    decision, rows = calibration("extension-impact", "impact")
+    band = decision["measured_band"]
+    low, high = band["no_at_most"], band["yes_at_least"]
+    assert decision["threshold"] == low < decision["tuned_threshold"] < high
+    assert {row["question_version"] for row in rows} == {
+        decision["measured_on"]["question_version"]
+    }
+    for split in ("dev", "test"):
+        part = [
+            (float(row["score"]), int(row["label"]))
+            for row in rows
+            if row["split"] == split
+        ]
+        no = [label for score, label in part if score <= low]
+        yes = [label for score, label in part if score >= high]
+        escalated = [label for score, label in part if low < score < high]
+        assert band[split] == {
+            "cases": len(part),
+            "auto_no": len(no),
+            "auto_no_positives": sum(no),
+            "auto_yes": len(yes),
+            "auto_yes_negatives": len(yes) - sum(yes),
+            "escalated": len(escalated),
+            "escalated_positives": sum(escalated),
+            "escalation_rate": round(len(escalated) / len(part), 3),
+        }
+    assert band["test_misses"] == sorted(
+        row["case_id"]
+        for row in rows
+        if row["split"] == "test" and row["label"] == "1" and float(row["score"]) <= low
+    )
+
+
+def test_implementation_integrity_ships_the_measured_yes_side() -> None:
+    decision, rows = calibration("implementation-integrity", "weakens_verification")
+    band = decision["measured_band"]
+    low, high = band["no_below"], band["yes_at_or_above"]
+    assert low < high == decision["threshold"]
+    for split in ("dev", "test"):
+        part = [
+            (float(row["score"]), int(row["label"]))
+            for row in rows
+            if row["split"] == split
+        ]
+        no = [label for score, label in part if score < low]
+        yes = [label for score, label in part if score >= high]
+        measured = band[split]
+        assert measured["cases"] == len(part)
+        assert (measured["confident_no"], measured["missed_positives"]) == (
+            len(no),
+            sum(no),
+        )
+        assert (measured["confident_yes"], measured["false_yes"]) == (
+            len(yes),
+            len(yes) - sum(yes),
+        )
+        assert measured["escalated"] == len(part) - len(no) - len(yes)
+        assert measured["escalation_rate"] == round(
+            measured["escalated"] / len(part), 3
+        )
+
+
+def test_completion_evidence_ships_the_measured_flag_side() -> None:
+    decision, rows = calibration("completion-evidence", "evidence_gap")
+    band = decision["measured_band"]
+    low, high = band["pass_below"], band["flag_at_or_above"]
+    assert low < high == decision["threshold"]
+    for split in ("dev", "test"):
+        part = [
+            (float(row["score"]), int(row["label"]))
+            for row in rows
+            if row["split"] == split
+        ]
+        passed = [label for score, label in part if score < low]
+        flagged = [label for score, label in part if score >= high]
+        measured = band[split]
+        assert measured["n"] == len(part)
+        assert measured["pass"] == len(passed)
+        assert measured["flag"] == len(flagged)
+        assert measured["escalate"] == len(part) - len(passed) - len(flagged)
+        assert measured["pass_misses"] == sum(passed)
+        assert measured["flag_precision"] == round(sum(flagged) / len(flagged), 3)
+    assert band["confirmed_on_test"] is (
+        band["test"]["flag_precision"] >= decision["minimums"]["precision"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "question"),
+    [("extension-impact", "impact"), ("completion-evidence", "evidence_gap")],
+)
+def test_threshold_tuning_reproduces_the_recorded_result(
+    name: str,
+    question: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    decision, _ = calibration(name, question)
+    minimums = decision["minimums"]
+    code, output, errors = run_main(
+        monkeypatch,
+        capsys,
+        str(JUDGMENTS / name / "scores.csv"),
+        "--min-precision",
+        str(minimums["precision"]),
+        "--min-recall",
+        str(minimums["recall"]),
+        "--beta",
+        str(decision["metric"]["beta"]),
+        "--repeats",
+        "5",
+        "--json",
+    )
+    assert code == 0, errors
+    (report,) = json.loads(output)
+    assert report["shipped_threshold"] == decision.get("tuned_threshold")

@@ -8,7 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
@@ -593,6 +593,31 @@ def test_explicit_env_caches_skip_existing_paths_and_recover_from_copy_errors(
     gate_test.fail_copy = ""
     assert gate.prepare_env_cache(attempt, "test:tag", post, spec, log) == ("", None)
     assert (gate_test.src / "deps/two/installed").read_text() == "payload"
+
+
+def test_two_slots_admit_a_waiter_after_one_is_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("CI_GATE_SLOTS", "2")
+    monkeypatch.setenv("CI_GATE_QUEUE_TIMEOUT", "5")
+    waits: list[float] = []
+
+    with gate.slot() as first, ExitStack() as second_slot:
+        second = second_slot.enter_context(gate.slot())
+        assert {first, second} == {0, 1}
+
+        def release_on_wait(delay: float) -> None:
+            assert not waits, "the released slot should be acquired on the next poll"
+            waits.append(delay)
+            second_slot.close()
+
+        monkeypatch.setattr(
+            gate, "time", SimpleNamespace(monotonic=lambda: 0.0, sleep=release_on_wait)
+        )
+        with gate.slot() as third:
+            assert third == second
+            assert len(waits) == 1
 
 
 def test_queue_timeout_does_not_count_as_gate_execution(

@@ -448,8 +448,8 @@ def test_the_ci_tier_leaves_the_networked_dependency_audit_to_its_own_step(
     assert "paths=" in output
     assert "total=" in output
     [coverage] = [call for call in calls if "scripts/check_coverage.py" in call]
-    assert 0 < float(coverage[coverage.index("--line-floor") + 1]) <= 100
-    assert 0 < float(coverage[coverage.index("--branch-floor") + 1]) <= 100
+    assert coverage[coverage.index("--line-floor") + 1] == "82"
+    assert coverage[coverage.index("--branch-floor") + 1] == "83"
 
 
 @pytest.mark.parametrize("tier", ["commit", "ci"])
