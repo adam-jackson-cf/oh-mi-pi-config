@@ -15,6 +15,7 @@ TIER_KEYS = ("t1", "t2", "t3")
 CATALOGUE = {
     "bun_test": "javascript.cases",
     "go": "go.cases",
+    "jest": "javascript.cases",
     "pytest": "pytest.cases",
     "vitest": "javascript.cases",
 }

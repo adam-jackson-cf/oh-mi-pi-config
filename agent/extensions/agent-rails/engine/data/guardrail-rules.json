@@ -1928,6 +1928,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.vitest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.jest"
         }
       ]
     },
@@ -1996,6 +2000,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.vitest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.jest"
         }
       ]
     },
@@ -2035,6 +2043,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.vitest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.jest"
         },
         {
           "subcommand": "report-check",
@@ -2085,6 +2097,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.vitest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.jest"
         }
       ]
     },
@@ -2277,6 +2293,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.vitest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.jest"
         }
       ]
     },
@@ -2315,6 +2335,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.vitest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.jest"
         },
         {
           "subcommand": "mutation-check",
@@ -3280,6 +3304,10 @@
         {
           "subcommand": "adapter",
           "module": "guardrails.commands.adapters.vitest"
+        },
+        {
+          "subcommand": "adapter",
+          "module": "guardrails.commands.adapters.jest"
         },
         {
           "subcommand": "adapter",

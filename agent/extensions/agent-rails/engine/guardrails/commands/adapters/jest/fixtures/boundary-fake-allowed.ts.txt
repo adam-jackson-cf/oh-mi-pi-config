@@ -1,0 +1,3 @@
+import { test, jest } from '@jest/globals';
+import * as os from 'node:os';
+test('boundary fake', () => { jest.spyOn(os, 'hostname').mockReturnValue('fixture'); });

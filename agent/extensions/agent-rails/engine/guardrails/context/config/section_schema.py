@@ -111,6 +111,7 @@ SCHEMA: dict[str, Any] = {
 CHECKER_SECTIONS = (
     "adapter_bun_test",
     "adapter_go",
+    "adapter_jest",
     "adapter_pytest",
     "adapter_vitest",
     "check",
