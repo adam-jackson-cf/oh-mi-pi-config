@@ -2,9 +2,11 @@ import ast
 import json
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +63,9 @@ if [ -n "${FAKE_T2-}" ]; then
         *) framework= ;;
     esac
     if [ -n "$framework" ]; then
+        if [ -n "${FAKE_T2_INTERRUPT-}" ]; then
+            exec "$FAKE_PYTHON" "$FAKE_T2_INTERRUPT" "${FAKE_LOG%/*}/$framework.pids"
+        fi
         if [ "$framework" = pytest ]; then
             printf '%s first\n' "$framework" >&2
         else
@@ -193,9 +198,12 @@ def test_t1_runs_fast_pytest_under_the_guards_and_bun_files_outside_the_seams(
     ]
 
 
-@pytest.mark.parametrize(("cpus", "workers"), [(2, "1"), (8, "5")])
+@pytest.mark.parametrize(
+    ("cpus", "bun_workers", "pytest_workers"),
+    [(1, 1, 1), (2, 1, 1), (8, 3, 5), (16, 6, 10)],
+)
 def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
-    checkout: Any, cpus: int, workers: str
+    checkout: Any, cpus: int, bun_workers: int, pytest_workers: int
 ) -> None:
     root, env = checkout
     code, output, calls = run(
@@ -214,7 +222,7 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
         "--coverage-reporter=lcov",
         "--coverage-dir=/cov/bun-t2",
     ]
-    assert bun[5:8] == ["--timeout", "60000", "--parallel"]
+    assert bun[5:8] == ["--timeout", "60000", f"--parallel={bun_workers}"]
     assert bun[8] == "--preload"
     assert bun[9].endswith("/bun-t2.preload.mjs")
     assert bun[10:] == ["./tests/flow-seams.test.ts", "NODE_V8_COVERAGE=/cov/node"]
@@ -226,13 +234,99 @@ def test_t2_runs_only_seams_under_the_user_data_guard_and_writes_both_reports(
         "-m",
         "seam",
         "-n",
-        workers,
+        str(pytest_workers),
         "--durations=25",
         "--cov",
         "--cov-append",
         "--cov-report=",
         "COVERAGE_FILE=/cov/python.coverage",
     ]
+
+
+@pytest.mark.parametrize("framework", ["bun", "pytest"])
+def test_t2_gives_a_single_framework_the_full_cpu_budget(
+    checkout: Any, framework: str
+) -> None:
+    root, env = checkout
+    code, output, calls = run(
+        root, env, "scripts/run-test-tier.sh", "t2", "--framework", framework
+    )
+    assert code == 0, output
+    if framework == "bun":
+        [bun] = bun_runs(calls)
+        assert "--parallel=8" in bun
+        assert pytest_runs(calls) == []
+    else:
+        [pytest_call] = pytest_runs(calls)
+        assert pytest_call[pytest_call.index("-n") + 1] == "8"
+        assert bun_runs(calls) == []
+
+
+@pytest.mark.parametrize(
+    ("interrupt", "status"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)]
+)
+def test_interrupting_t2_terminates_both_runner_process_trees(
+    checkout: Any, interrupt: signal.Signals, status: int
+) -> None:
+    root, env = checkout
+    fixture = Path(env["FAKE_LOG"]).parent
+    runner = fixture / "runner.py"
+    runner.write_text(
+        """import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+ready = Path(sys.argv[1])
+if len(sys.argv) == 2:
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    subprocess.run([sys.executable, __file__, str(ready), "worker"], check=False)
+else:
+    pids = ready.with_suffix(".tmp")
+    pids.write_text(f"{os.getppid()} {os.getpid()}")
+    pids.rename(ready)
+    signal.pause()
+"""
+    )
+    scratch = fixture / "scratch"
+    scratch.mkdir()
+    ready = [fixture / "bun.pids", fixture / "pytest.pids"]
+    log = fixture / "output"
+    with log.open("wb") as output:
+        child = start_logged(
+            ["bash", "scripts/run-test-tier.sh", "t2"],
+            output=output,
+            cwd=root,
+            env={
+                **env,
+                "FAKE_T2": "none",
+                "FAKE_T2_INTERRUPT": str(runner),
+                "TMPDIR": str(scratch),
+            },
+        )
+    try:
+        deadline = time.monotonic() + PROCESS_TIMEOUT
+        while not all(path.exists() for path in ready):
+            assert child.poll() is None, log.read_text()
+            assert time.monotonic() < deadline, log.read_text()
+            time.sleep(0.01)
+        child.send_signal(interrupt)
+        assert child.wait(timeout=5) == status, log.read_text()
+        assert list(scratch.iterdir()) == []
+        for path in ready:
+            for pid in map(int, path.read_text().split()):
+                with pytest.raises(ProcessLookupError):
+                    os.kill(pid, 0)
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=5)
+        for path in ready:
+            if path.exists():
+                for pid in map(int, path.read_text().split()):
+                    with suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
 
 
 @pytest.mark.parametrize(
@@ -328,7 +422,7 @@ def test_commit_tier_runs_the_t2_seams_a_staged_path_reaches(
     ) is pytest_t2
     assert (
         any(
-            call[-5:] == ["-m", "seam", "-n", "auto", "--durations=25"]
+            call[-5:] == ["-m", "seam", "-n", "8", "--durations=25"]
             for call in pytest_runs(calls)
         )
         is pytest_t2

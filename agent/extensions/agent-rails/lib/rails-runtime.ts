@@ -252,7 +252,7 @@ const INERT = new Set(["echo", "printf", "cat", "ls", "rg", "grep", "egrep", "fg
 const OMP_QUERIES = ["--version", "-v", "--help", "-h"];
 const PROCESS_WORDS = new Set(["git", "gh", "hub", "omp"]);
 const SCRIPT_BYTES = 1_048_576;
-const SHELL_NAME = /^[A-Za-z_]\w*$/;
+const SHELL_NAME = /^(?:[A-Za-z_]\w*|ci-gate)$/;
 const SEPARATOR_TOKEN = /^(?:&&|\|\||[;&|()\n])$/;
 const SUBSTITUTION_MARK = /\0(\d+)\0/g;
 const QUOTED_TEXT = /"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/g;
@@ -553,6 +553,8 @@ type ScanState = {
 	/** A HOME or XDG_CONFIG_HOME assignment, and whether it outlives one command (export, a bare assignment). */
 	home?: string;
 	homePersistent?: boolean;
+	ciGateLookupChanged?: boolean;
+	bareCiGate?: boolean;
 	/** Every parsed command position (basename of the command word, then its words), wrappers included. */
 	commands: string[];
 	/** Every executable the scan dispatched, in order. */
@@ -627,6 +629,7 @@ class ShellScan {
 	segmentCwd: string | undefined;
 	piped = false;
 	words: string[] = [];
+	readonly literalTildes = new Set<string>();
 	redirects: string[] = [];
 	redirectTarget = false;
 
@@ -644,7 +647,8 @@ class ShellScan {
 
 	touch(word: string | undefined, persistent = true): void {
 		if (word === undefined) return;
-		const name = word.split("=")[0] ?? "";
+		const name = (word.split("=")[0] ?? "").replace(/\+$/, "");
+		if (name === "PATH") this.scan.ciGateLookupChanged = true;
 		if (Object.hasOwn(hookSkipVariables, name)) this.scan.hookSkip ??= word;
 		if (!Object.hasOwn(homeVariables, name)) return;
 		this.scan.home ??= word;
@@ -660,7 +664,11 @@ class ShellScan {
 			const body = this.functionBodyStart(tokens, index);
 			const end = body === index ? undefined : await this.functionDefinition(tokens, body);
 			if (end === undefined) await this.token(tokens[index] ?? "");
-			else index = end - 1;
+			else {
+				const name = tokens[index] === "function" ? tokens[index + 1] : tokens[index];
+				if (name === CI_GATE_CLI) this.scan.ciGateLookupChanged = true;
+				index = end - 1;
+			}
 		}
 		await this.flush();
 	}
@@ -701,6 +709,7 @@ class ShellScan {
 
 	addWord(token: string): void {
 		const word = unquote(token.replace(SUBSTITUTION_MARK, (_match, index: string) => `$(${this.substitutions[Number(index)] ?? ""})`));
+		if (word.startsWith("~/") && !token.startsWith("~/")) this.literalTildes.add(word);
 		const redirection = this.redirectTarget ? undefined : REDIRECTION.exec(token);
 		(this.redirectTarget || redirection ? this.redirects : this.words).push(word);
 		this.redirectTarget = redirection?.[1] === "";
@@ -726,7 +735,7 @@ class ShellScan {
 	}
 
 	async flush(): Promise<void> {
-		try { await this.flushCommand(); } finally { this.redirects = []; this.redirectTarget = false; }
+		try { await this.flushCommand(); } finally { this.literalTildes.clear(); this.redirects = []; this.redirectTarget = false; }
 	}
 
 	async flushCommand(): Promise<void> {
@@ -747,10 +756,11 @@ class ShellScan {
 
 
 	skipCommandPrefixes(): void {
-		while (/^[A-Za-z_]\w*=/.test(this.words[0] ?? "") || COMMAND_PREFIXES.includes(this.words[0] ?? "")) this.touch(this.words.shift(), false);
+		while (/^[A-Za-z_]\w*\+?=/.test(this.words[0] ?? "") || COMMAND_PREFIXES.includes(this.words[0] ?? "")) this.touch(this.words.shift(), false);
 	}
 
 	async unwrapTool(launcher: string, tool: ToolLauncher): Promise<void> {
+		this.scan.ciGateLookupChanged = true;
 		this.words.shift();
 		if (tool.subcommands.length) this.words.shift();
 		if (tool.separator && !this.words.includes("--")) {
@@ -785,6 +795,7 @@ class ShellScan {
 	}
 
 	async unwrapWrapper(launcher: string, valued: string[]): Promise<boolean> {
+		if (launcher === "sudo") this.scan.ciGateLookupChanged = true;
 		this.words.shift();
 		while (this.words[0]?.startsWith("-")) {
 			const option = this.words.shift() ?? "";
@@ -798,14 +809,19 @@ class ShellScan {
 
 	async wrapperOption(launcher: string, option: string, value: string | undefined): Promise<boolean> {
 		const name = option.split("=")[0] ?? "";
-		if (launcher === "env" && ["-S", "--split-string"].includes(name)) {
+		if (changesDirectory(launcher, name)) this.cwd = await directory(value, this.cwd);
+		return launcher === "env" && this.envOption(name, option, value);
+	}
+
+	async envOption(name: string, option: string, value: string | undefined): Promise<boolean> {
+		if (name === "-" || name === "--ignore-environment" || /^-[iv]*i[iv]*$/.test(name)) this.scan.ciGateLookupChanged = true;
+		if (["-S", "--split-string"].includes(name)) {
 			if (value) await this.nested([value, ...this.words.map(word => JSON.stringify(word))].join(" "));
 			this.words = [];
 			return true;
 		}
-		if (changesDirectory(launcher, name)) this.cwd = await directory(value, this.cwd);
-		if (launcher === "env" && ["-u", "--unset"].includes(name)) this.touch(value);
-		else if (launcher === "env" && /^-u./.test(option)) this.touch(option.slice(2));
+		if (["-u", "--unset"].includes(name)) this.touch(value);
+		else if (/^-u./.test(option)) this.touch(option.slice(2));
 		return false;
 	}
 
@@ -815,6 +831,7 @@ class ShellScan {
 		if (!word) return;
 		this.scan.executables.push(executable);
 		this.refuseDynamic(word);
+		if (["alias", "hash"].includes(executable) && this.words.some(item => item.split("=")[0] === CI_GATE_CLI)) this.scan.ciGateLookupChanged = true;
 		if (executable === "alias") this.refuseGitAlias();
 		if (VARIABLE_COMMANDS.includes(executable)) this.words.forEach(variable => this.touch(variable));
 		else if (executable === "eval") await this.nested(this.words.join(" "));
@@ -827,7 +844,7 @@ class ShellScan {
 		else if (["cd", "pushd", "popd"].includes(executable)) await this.changeDirectory(executable);
 		else if (executable === "git") await this.git();
 		else if (executable === "gh") this.gh();
-		else if (executable === CI_GATE_CLI && CI_GATE_VERBS.includes(this.words[0] ?? "")) await this.ciGateCommand(word);
+		else if (executable === CI_GATE_CLI) this.ciGateCommand(word);
 		else await this.other(word, executable);
 	}
 
@@ -849,19 +866,37 @@ class ShellScan {
 		if (word.includes("/") && !runner) await this.scriptFile(word, true, true);
 	}
 
-	async ciGateCommand(word: string): Promise<void> {
-		if (!word.includes("/")) return;
-		// Give an explicit path the same trust as the bare command only for the installed CLI.
-		const target = this.scriptTarget(word);
-		const installed = Bun.which(CI_GATE_CLI);
-		if (target && installed) {
-			const [actual, trusted] = await Promise.all([target, installed].map(path => realpath(path).catch(() => undefined)));
-			if (actual !== undefined && actual === trusted) return;
+	ciGateCommand(word: string): void {
+		if (!CI_GATE_VERBS.includes(this.words[0] ?? "")) throw unseen(word);
+		const bare = word === CI_GATE_CLI;
+		this.scan.bareCiGate ||= bare;
+		try {
+			const target = bare ? this.bareCiGatePath() : this.explicitCiGatePath(word);
+			const installed = realpathSync(join(homedir(), ".local/bin/ci-gate"));
+			if (target && realpathSync(target) === installed) return;
+		} catch {
+			// A missing or unreadable path cannot establish trust.
 		}
-		const source = await interpreterScript(target, this.cwd);
-		if (source !== undefined && mentionsGit(source)) throw unseen(word);
-		this.program(CI_GATE_CLI, CI_GATE_CLI);
-		await this.scriptFile(word, true, true);
+		throw unseen(word);
+	}
+
+	bareCiGatePath(): string | null {
+		// Bun.which defaults to Bun's initial PATH; the shell inherits the live environment.
+		const PATH = process.env["PATH"];
+		return PATH ? Bun.which(CI_GATE_CLI, { PATH, cwd: this.cwd ?? process.cwd() }) : null;
+	}
+
+	explicitCiGatePath(word: string): string | undefined {
+		if (/[$`*?[{}]/.test(word)) return undefined;
+		if (word.startsWith("~/") && (this.scan.home || this.literalTildes.has(word))) return undefined;
+		const path = word.startsWith("~/") ? homedir() + word.slice(1) : word;
+		// Keep '..' until the filesystem resolves it in case its preceding component is a symlink.
+		const target = isAbsolute(path) ? path : this.cwd && `${this.cwd}/${path}`;
+		return target ? realpathSync.native(target) : undefined;
+	}
+
+	verifyCiGateLookup(): void {
+		if (this.scan.bareCiGate && this.scan.ciGateLookupChanged) throw unseen(CI_GATE_CLI);
 	}
 
 	program(name: string, executable: string): void {
@@ -983,8 +1018,8 @@ class ShellScan {
 	}
 
 	async scriptText(path: string, text: string, inline: boolean): Promise<void> {
-		if (!mentionsProcess(text)) return;
-		if (text.length > SCRIPT_LIMIT) throw new RailError("shell-unparseable", `script ${path} with a git/gh word exceeds the scan limit`);
+		if (!mentionsProcess(text) && !text.includes(CI_GATE_CLI) && !(this.scan.source.includes(CI_GATE_CLI) && /\bPATH\b/.test(text))) return;
+		if (text.length > SCRIPT_LIMIT) throw new RailError("shell-unparseable", `script ${path} exceeds the scan limit`);
 		this.actions.push(...await gitActions(text, this.cwd, this.scan, this.depth + 1, inline));
 	}
 
@@ -1066,6 +1101,7 @@ async function gitActions(command: string, cwd: string | undefined, scan?: ScanS
 	const tokens = shell.match(/(?:[<>]&|&>>?|[<>]+|[^\s;&|()"'\\<>]+|\\.|"(?:\\.|[^"\\])*"|'[^']*')+|&&|\|\||[;&|()\n]/g) ?? [];
 	const reader = new ShellScan({ substitutions, heredocs }, state, depth, cwd, inline);
 	await reader.read(tokens);
+	if (depth === 0) reader.verifyCiGateLookup();
 	return markHookSkip(reader.actions, state, reader.cwd);
 }
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { test } from "bun:test";
@@ -333,24 +333,6 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 		]) assert.equal(await h.call("bash", { command }), undefined, command);
 		const commitTier = join(import.meta.dir, "../scripts/run-ci-quality-gates.sh");
 		assert.equal(isBlocked(await h.call("bash", { command: `bash ${commitTier} --tier commit` })), false, "the repository's own gate script parses");
-		const client = join(h.root, "ci-gate");
-		writeFileSync(client, "#!/usr/bin/env python3\nprint('ci-gate fixture')\n", { mode: 0o755 });
-		for (const [verb, args] of [
-			...["submit", "wait", "status", "logs", "cancel"].map(action => [action, ` owner/repo ${ciHead}`]),
-			["health", ""], ["jobs", ""],
-		]) {
-			for (const executable of ["ci-gate", `"${client}"`]) {
-				const command = `${executable} ${verb}${args}`;
-				assert.equal(await h.call("bash", { command }), undefined, command);
-			}
-		}
-		writeFileSync(client, "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['git', 'push', 'origin', 'main'])\n");
-		for (const command of [`./ci-gate submit owner/repo ${ciHead}`, `python3 ./ci-gate submit owner/repo ${ciHead}`, "ci-gate unknown git"]) {
-			assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
-		}
-		writeFileSync(client, "#!/bin/sh\ngit commit --no-verify -m x\n");
-		assertBlocked(await h.call("bash", { command: "./ci-gate health" }), "where the rails cannot check it");
-		assertBlocked(await h.call("bash", { command: "sh ./ci-gate health" }), "pre-commit hook");
 		const testTier = join(import.meta.dir, "../scripts/run-test-tier.sh");
 		for (const command of [`bash ${testTier} t1`, "# it's only a note\ngit status", "git status # it's clean", "cat <<'EOF'\nit's data, not $(gh pr merge 5)\nEOF\ngit status",
 			"cat <<-EOF\n\tit's indented\n\tEOF\ngit status", "python3 - <<'EOF'\nprint('no process here')\nEOF\ngit status", "git log 2>&1 | head"]) {
@@ -360,6 +342,49 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 		assertBlocked(await h.call("bash", { command: "python3 - <<'EOF'\nimport os; os.system('git push origin main')\nEOF" }), "where the rails cannot check it", "an interpreter's heredoc is its script");
 		assert.equal(isBlocked(await h.call("bash", { command: "cat <<EOF\n$(gh pr merge 5)\nEOF" })), true, "an unquoted heredoc runs its substitutions");
 	} finally { h.cleanup(); }
+});
+
+test("the bash rail only exempts known verbs on the trusted ci-gate client", async () => {
+	const h = harness();
+	const bin = join(homedir(), ".local/bin");
+	const installed = join(bin, "ci-gate");
+	const path = process.env["PATH"];
+	const stub = "#!/bin/sh\nexit 0\n";
+	let created = false;
+	try {
+		h.govern();
+		if (!existsSync(installed)) {
+			mkdirSync(bin, { recursive: true });
+			writeFileSync(installed, stub, { flag: "wx", mode: 0o755 });
+			created = true;
+		}
+		process.env["PATH"] = `${bin}:${path ?? ""}`;
+		for (const [verb, args] of [
+			...["submit", "wait", "status", "logs", "cancel"].map(action => [action, ` owner/repo ${ciHead}`]),
+			["health", ""], ["jobs", ""],
+		]) {
+			for (const executable of ["ci-gate", "~/.local/bin/ci-gate", `"${installed}"`]) {
+				const command = `${executable} ${verb}${args}`;
+				assert.equal(await h.call("bash", { command }), undefined, command);
+			}
+		}
+		const lookalike = join(h.root, "ci-gate");
+		writeFileSync(lookalike, stub, { mode: 0o755 });
+		const submit = `ci-gate submit owner/repo ${ciHead}`;
+		for (const command of [
+			`./${submit}`, `"${lookalike}" submit owner/repo ${ciHead}`, "ci-gate gh-anything", "'~/.local/bin/ci-gate' health",
+			...["PATH=/tmp/fake:$PATH ", "env PATH=/tmp/fake:$PATH ", "export PATH=/tmp/fake:$PATH; ", "unset PATH; ", "env -u PATH ", "env -i "].map(prefix => prefix + submit),
+			...["ci-gate() { ./ci-gate health; }; ", "alias ci-gate=./ci-gate; ", "hash -p ./ci-gate ci-gate; "].map(prefix => prefix + submit),
+		]) assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
+		writeFileSync(lookalike, "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['git', 'push', 'origin', 'main'])\n");
+		assertBlocked(await h.call("bash", { command: `python3 ./${submit}` }), "where the rails cannot check it");
+		writeFileSync(lookalike, "#!/bin/sh\ngit commit --no-verify -m x\n");
+		assertBlocked(await h.call("bash", { command: "sh ./ci-gate health" }), "pre-commit hook");
+	} finally {
+		restoreEnvironment("PATH", path);
+		if (created) rmSync(installed);
+		h.cleanup();
+	}
 });
 
 // The rails refuse any gh command outside gh's built-in set without reading gh's config, so
