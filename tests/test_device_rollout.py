@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -202,6 +203,40 @@ def test_missing_agent_rails_reports_each_affected_device_and_continues() -> Non
         "adams-macbook-pro.tailf3b31b.ts.net",
         "codex-omarchy-nuc",
     }
+
+
+@pytest.mark.parametrize("login_shell", [False, True])
+def test_remote_agent_rails_install_prepends_tool_paths(login_shell: bool) -> None:
+    runner = Runner()
+    machine = rollout.Machine(
+        runner=runner, home=Path("/local"), hostname="workstation"
+    )
+    hosts = {"ci-host": {"loginShell": login_shell}}
+    deployment = rollout.Rollout(hosts, machine, pin=PIN)
+
+    assert (
+        deployment.rails_install_state(
+            "~/Agent Rails", "ci-host", CURRENT, changed=False
+        )
+        == "current"
+    )
+    (install,) = [
+        argv[-1]
+        for argv in runner.commands
+        if "bun install --frozen-lockfile" in argv[-1]
+    ]
+    if login_shell:
+        shell, flag, install = shlex.split(install)
+        assert (shell, flag) == ("bash", "-lc")
+    shell, flag, script = shlex.split(install)
+    assert (shell, flag) == ("sh", "-c")
+    assert script == (
+        'export PATH="$HOME/.local/share/mise/installs/bun/1.4.4/bin:'
+        "$HOME/.local/share/mise/shims:$HOME/.local/bin:$HOME/.bun/bin:"
+        '/opt/homebrew/bin:$PATH" && cd "$HOME"/\'Agent Rails\''
+        " && bun install --frozen-lockfile && uv sync --locked --project engine"
+        " && bash scripts/install.sh"
+    )
 
 
 @pytest.mark.parametrize("install_failed", [True, False])
