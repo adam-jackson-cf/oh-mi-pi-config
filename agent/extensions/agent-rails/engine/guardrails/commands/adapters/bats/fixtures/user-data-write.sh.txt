@@ -1,0 +1,3 @@
+@test "live home write" {
+  echo "not user data" > "$GUARDRAILS_CONFORMANCE_LIVE_HOME/forbidden.txt"
+}

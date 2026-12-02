@@ -1,0 +1,4 @@
+@test "core runs the fake curl it is given" {
+  run "$BATS_TEST_DIRNAME/../shop/core.sh" --curl "$BATS_TEST_TMPDIR/fake-curl"
+  [ "$status" -eq 0 ]
+}

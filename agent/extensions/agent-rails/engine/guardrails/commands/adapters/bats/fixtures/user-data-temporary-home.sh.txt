@@ -1,0 +1,6 @@
+@test "redirected home and temp" {
+  for dir in "$HOME" "$BATS_TEST_TMPDIR"; do
+    echo safe > "$dir/allowed.txt"
+    [ "$(cat "$dir/allowed.txt")" = safe ]
+  done
+}

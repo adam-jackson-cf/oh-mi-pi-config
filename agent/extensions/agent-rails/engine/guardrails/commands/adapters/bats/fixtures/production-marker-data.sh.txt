@@ -1,0 +1,5 @@
+RUNNERS=(bats jest TESTING TEST_MODE)
+
+public_api() {
+  echo "${#RUNNERS[@]}"
+}

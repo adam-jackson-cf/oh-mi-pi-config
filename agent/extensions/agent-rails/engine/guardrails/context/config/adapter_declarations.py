@@ -13,6 +13,7 @@ TIER_KEYS = ("t1", "t2", "t3")
 # Every adapter under PACKAGE by name, with the module (under PACKAGE) that collects its
 # static test cases. The other modules under PACKAGE are parts the adapters share.
 CATALOGUE = {
+    "bats": "bats.cases",
     "bun_test": "javascript.cases",
     "go": "go.cases",
     "jest": "javascript.cases",

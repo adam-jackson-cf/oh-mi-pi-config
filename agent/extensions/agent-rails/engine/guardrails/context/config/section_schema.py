@@ -109,6 +109,7 @@ SCHEMA: dict[str, Any] = {
     "house_style": {"version": "integer"},
 }
 CHECKER_SECTIONS = (
+    "adapter_bats",
     "adapter_bun_test",
     "adapter_go",
     "adapter_jest",
