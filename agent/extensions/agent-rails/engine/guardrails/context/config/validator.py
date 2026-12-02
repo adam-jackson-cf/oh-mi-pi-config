@@ -683,18 +683,11 @@ CI = _union(
         (False, _strict({"enabled": _leaf(_literal(False))})),
         (
             True,
-            _strict(
-                {
-                    "enabled": _leaf(_literal(True)),
-                    "runner": _leaf(_one_of(CI_RUNNERS)),
-                    "requiredContext": TEXT,
-                },
-                {
-                    "budgetSeconds": _leaf(
-                        lambda value: section_schema.number_problem(value, "positive")
-                    )
-                },
-            ),
+            _strict({
+                "enabled": _leaf(_literal(True)),
+                "runner": _leaf(_one_of(CI_RUNNERS)),
+                "requiredContext": TEXT,
+            }),
         ),
     ),
 )
