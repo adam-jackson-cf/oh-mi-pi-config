@@ -1,1172 +1,615 @@
-"""Consumer contracts using real checkouts, fake Podman/systemd and local HTTP."""
+"""Exact-head gate decisions with a deterministic clock and no external commands."""
 
-import base64
-import fcntl
+import importlib.util
+import io
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import sys
-import tempfile
-import threading
-import time
-import unittest
-from collections.abc import Callable
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import nullcontext
+from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from urllib.error import HTTPError
+from urllib.request import Request
 
 import pytest
 
-from guardrails.host.process import run_text, start_logged
+pytestmark = pytest.mark.fast
 
-pytestmark = pytest.mark.seam
+MODULE = Path(__file__).resolve().parents[1] / "scripts/ci_gate.py"
+spec = importlib.util.spec_from_file_location("ci_gate", MODULE)
+assert spec is not None
+assert spec.loader is not None
+gate = importlib.util.module_from_spec(spec)
+sys.modules["ci_gate"] = gate
+spec.loader.exec_module(gate)
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci_gate.py"
-PROCESS_TIMEOUT = 60
-REPO = "adam-jackson-cf/oh-mi-pi-config"
-TOKEN_ENV = "NUC_GATE_GITHUB_TOKEN_ADAM_JACKSON_CF"
-# A context other than the default 'nuc-ci' proves the status context comes from the declared ci-gate section.
-CONTEXT = "exact-head-gate"
-GATE = {
-    "command": ["bash", "gate script.sh", "a'b"],
+REPO = "fixture/project"
+SHA = "a" * 40
+TOKEN_ENV = "CI_GATE_TEST_TOKEN"
+CONTEXT = "fixture-ci"
+DECLARATION = {
+    "command": ["bash", "gate script.sh"],
+    "audit": ["audit"],
     "context": CONTEXT,
-    "audit": ["bash", "audit script.sh"],
 }
 
 
-def mentions(call: list[str], text: str) -> bool:
-    return any(text in arg for arg in call)
+class Harness:
+    def __init__(self, root: Path, patch: pytest.MonkeyPatch) -> None:
+        self.root = root
+        self.job = root / "state/ci-gate/jobs" / REPO / SHA
+        self.src = self.job / "src"
+        self.commands: list[list[str]] = []
+        self.statuses: list[dict[str, Any]] = []
+        self.clock = 0.0
+        self.final_http_error = False
+        self.bootstrap_code = 0
+        self.audit_code = 0
+        self.gate_code = 0
+        self.image_exists = 1
+        self.build_code = 0
+        self.image_user = ""
+        self.images = ""
+        self.index = b""
+        self.fail_copy = ""
+        self.shell_token = "fixture-credential"
+        allowlist = root / "repos.json"
+        allowlist.write_text(json.dumps({REPO: {"tokenEnv": TOKEN_ENV}}))
+        for kind in ("STATE", "CACHE", "DATA"):
+            patch.setenv(f"XDG_{kind}_HOME", str(root / kind.lower()))
+        for key in (
+            "RUNTIME_FLAGS",
+            "BUILD_RUNTIME_FLAGS",
+            "GITHUB_API",
+            "GIT",
+            "PODMAN",
+            "CP",
+            "SYSTEMD_RUN",
+            "INFISICAL",
+        ):
+            patch.delenv(f"CI_GATE_{key}", raising=False)
+        for key, value in {
+            "REPOS": str(allowlist),
+            "INFISICAL_PROJECT": "fixture-project",
+            "INFISICAL_ENV": "fixture-env",
+            "TIMEOUT": "9",
+            "QUEUE_TIMEOUT": "5",
+            "SLOTS": "1",
+        }.items():
+            patch.setenv(f"CI_GATE_{key}", value)
+        patch.setenv(TOKEN_ENV, self.shell_token)
+        patch.setattr(
+            gate,
+            "time",
+            SimpleNamespace(
+                monotonic=lambda: self.clock,
+                sleep=self.advance,
+                time=lambda: 0,
+                time_ns=lambda: 123,
+            ),
+        )
+        patch.setattr(gate, "deadline_alarm", lambda limit: nullcontext())
+        patch.setattr(gate, "slot_resources", lambda slot: nullcontext())
+        patch.setattr(gate, "run_logged", self.run_logged)
+        patch.setattr(gate, "container_command", self.container_command)
+        patch.setattr(
+            gate,
+            "urllib",
+            SimpleNamespace(
+                request=SimpleNamespace(Request=Request, urlopen=self.urlopen),
+            ),
+        )
 
+    def advance(self, seconds: float) -> None:
+        self.clock += seconds
 
-def success_description(result: dict[str, Any]) -> str:
-    times = result["timings"]
-    return (
-        f"success: passed (run {result['durationSeconds']:.0f}s "
-        f"[boot {times['bootstrapSeconds']:.0f}s, audit {times['auditSeconds']:.0f}s, "
-        f"gate {times['gateSeconds']:.0f}s], queued {result['queuedSeconds']:.0f}s)"
-    )
-
-
-FAKE = r"""#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys, time
-name = pathlib.Path(sys.argv[0]).name
-args = sys.argv[1:]
-root = pathlib.Path(os.environ['FAKE_ROOT'])
-with (root / (name + '.jsonl')).open('a') as out:
-    out.write(json.dumps(args) + '\n')
-if name == 'git':
-    config = {key: value for key, value in os.environ.items() if key.startswith('GIT_CONFIG_')}
-    with (root / 'git-env.jsonl').open('a') as out:
-        out.write(json.dumps({'args': args, 'config': config}) + '\n')
-    if 'fetch' in args and os.environ.get('FAKE_REQUIRED_AUTH'):
-        if config.get('GIT_CONFIG_VALUE_0') != os.environ['FAKE_REQUIRED_AUTH']:
-            sys.exit(128)
-    args = [os.environ['FAKE_REPO'] if a.startswith('https://github.com/') else a for a in args]
-    sys.exit(subprocess.call([os.environ['REAL_GIT'], *args]))
-if name == 'systemd-run':
-    (root / 'launched').write_text('yes')
-    sys.exit(0)
-if name == 'cp':
-    assert args[:3] == ['--reflink=auto', '-a', '--']
-    if os.environ.get('FAIL_COPY') and os.environ['FAIL_COPY'] in args[-1]:
-        pathlib.Path(args[-1]).mkdir()
-        sys.exit(1)
-    sys.exit(subprocess.call(['/bin/cp', '-a', *args[3:]]))
-if name == 'infisical':
-    if os.environ.get('FAKE_INFISICAL_TOKEN'):
-        os.environ['NUC_GATE_GITHUB_TOKEN_ADAM_JACKSON_CF'] = os.environ['FAKE_INFISICAL_TOKEN']
-    sys.exit(subprocess.call(args[args.index('--') + 1:]))
-if args[:2] == ['image', 'inspect']:
-    print(os.environ.get('FAKE_INSPECT_WARNING', ''), file=sys.stderr)
-    print(os.environ.get('FAKE_IMAGE_USER', ''))
-    sys.exit(0)
-if args[:2] == ['image', 'exists']:
-    sys.exit(0 if (root / ('image-' + args[-1].split(':')[-1])).exists() else 1)
-if args[:2] == ['image', 'ls']:
-    listing = root / 'images'
-    print(listing.read_text() if listing.exists() else '', end='')
-    sys.exit(0)
-if args[:2] == ['image', 'rm']:
-    listing = root / 'images'
-    listing.write_text(''.join(name + '\n' for name in listing.read_text().split() if name != args[-1]))
-    (root / ('image-' + args[-1].split(':')[-1])).unlink()
-    sys.exit(0)
-if args[0] == 'build':
-    if os.environ.get('FAIL_BUILD'):
-        sys.exit(1)
-    image = args[args.index('-t') + 1]
-    (root / ('image-' + image.split(':')[-1])).touch()
-    with (root / 'images').open('a') as out:
-        out.write(image + '\n')
-    sys.exit(0)
-if args[0] == 'run':
-    src = pathlib.Path(args[args.index('-v') + 1].removesuffix(':/work:rw'))
-    marker = root / ('entered-' + src.parent.name)
-    marker.touch()
-    if os.environ.get('BLOCK_RUN'):
-        while not (root / ('release-' + src.parent.name)).exists():
-            time.sleep(.01)
-    print('container gate output', flush=True)
-    if int(os.environ.get('GATE_EXIT', '0')) in (125, 126, 127):
-        sys.exit(int(os.environ['GATE_EXIT']))
-    # Execute the real shell boundary; only Podman's bind mounts are translated.
-    command = args[-1]
-    for index, value in enumerate(args):
-        if value == '-v':
-            host, container, mode = args[index + 1].rsplit(':', 2)
-            command = command.replace(container, host)
-    sys.exit(subprocess.call(['bash', '-c', command], cwd=src))
-sys.exit(0)
-"""
-
-
-class GateFixture(unittest.TestCase):
-    """A temp source repo, fake git/Podman/systemd/Infisical on the CI_GATE_* paths and a local status API."""
-
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="ci-gate-test-")
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
-        self.source = self.root / "repo"
-        self.source.mkdir()
-        self.git("init", "-q")
-        self.git("config", "user.name", "Gate Test")
-        self.git("config", "user.email", "gate@example.invalid")
-        (self.source / ".devcontainer").mkdir()
-        self.devcontainer()
-        (self.source / ".devcontainer/Containerfile").write_text("FROM test-image\n")
-        (self.source / "gate script.sh").write_text('exit "${GATE_EXIT:-0}"\n')
-        (self.source / "audit script.sh").write_text('exit "${AUDIT_EXIT:-0}"\n')
-        self.sha = self.commit()
-        self.requests: list[dict[str, Any]] = []
-        requests = self.requests
-        self.final_status_started = threading.Event()
-        self.release_final_status = threading.Event()
-        self.release_final_status.set()
-        self.final_status_code = 201
-        gate = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self) -> None:
-                request = {
-                    "path": self.path,
-                    "headers": dict(self.headers),
-                    "body": json.loads(
-                        self.rfile.read(int(self.headers["Content-Length"]))
-                    ),
-                }
-                final = request["body"]["state"] != "pending"
-                if final:
-                    gate.final_status_started.set()
-                    gate.release_final_status.wait(timeout=PROCESS_TIMEOUT)
-                requests.append(request)
-                self.send_response(gate.final_status_code if final else 201)
-                self.end_headers()
-                self.wfile.write(b"{}")
-
-            def log_message(self, *args: Any) -> None:
-                pass
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        self.addCleanup(self.release_final_status.set)
-        binary = self.root / "bin"
-        binary.mkdir()
-        real_git = shutil.which("git")
-        assert real_git is not None, "the tests drive a real git"
-        for name in ("git", "podman", "systemd-run", "infisical", "cp"):
-            file = binary / name
-            file.write_text(FAKE)
-            file.chmod(0o755)
-        self.env = {
-            **os.environ,
-            "XDG_STATE_HOME": str(self.root / "state"),
-            "XDG_DATA_HOME": str(self.root / "data"),
-            "XDG_CACHE_HOME": str(self.root / "cache"),
-            "FAKE_ROOT": str(self.root),
-            "FAKE_REPO": str(self.source),
-            "REAL_GIT": real_git,
-            "CI_GATE_GITHUB_API": f"http://127.0.0.1:{server.server_port}",
-            "CI_GATE_INFISICAL_PROJECT": "test-project",
-            "CI_GATE_INFISICAL_ENV": "test-env",
-            TOKEN_ENV: "test-super-secret-token",
-        }
-        self.env.pop("CI_GATE_SLOTS", None)
-        self.env.pop("CI_GATE_TIMEOUT", None)
-        self.env.pop("CI_GATE_QUEUE_TIMEOUT", None)
-        for name in ("git", "podman", "systemd-run", "infisical", "cp"):
-            self.env["CI_GATE_" + name.upper().replace("-", "_")] = str(binary / name)
-        self.children: list[subprocess.Popen[bytes]] = []
-        self.run_logs: dict[int, Path] = {}
-        self.addCleanup(self.stop_children)
-
-    def stop_children(self) -> None:
-        for child in self.children:
-            if child.poll() is None:
-                child.kill()
-            child.communicate(timeout=PROCESS_TIMEOUT)
-
-    def git(self, *args: str) -> str:
-        return run_text(
-            ["git", "-C", str(self.source), *args], timeout=PROCESS_TIMEOUT, check=True
-        ).stdout.strip()
-
-    def devcontainer(self, gate: object = GATE, **fields: object) -> None:
-        """Write the devcontainer.json the gate reads; gate=None leaves out customizations."""
-        values: dict[str, object] = {
-            "build": {"dockerfile": "Containerfile"},
-            "postCreateCommand": ["echo", "setup words"],
+    def config(
+        self, declaration: object = DECLARATION, **fields: object
+    ) -> dict[str, Any]:
+        return {
+            "customizations": {"ci-gate": declaration},
+            "image": "test:tag",
             **fields,
         }
-        if gate is not None:
-            values["customizations"] = {"ci-gate": gate}
-        (self.source / ".devcontainer/devcontainer.json").write_text(json.dumps(values))
 
-    def commit(self) -> str:
-        self.git("add", ".")
-        self.git("commit", "--allow-empty", "-qm", "fixture")
-        return self.git("rev-parse", "HEAD")
+    def source(self, config: object) -> None:
+        path = self.src / gate.DEVCONTAINER
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(config))
 
-    def cli(
-        self, *args: object, expected: int = 0, env: dict[str, str] | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        result = run_text(
-            [sys.executable, str(SCRIPT), *map(str, args)],
-            env=env or self.env,
-            timeout=PROCESS_TIMEOUT,
-        )
-        assert result.returncode == expected, result.stdout + result.stderr
+    def metadata(self, context: str = CONTEXT) -> dict[str, str]:
+        self.job.mkdir(parents=True, exist_ok=True)
+        metadata = {"repo": REPO, "sha": SHA, "context": context}
+        gate.save(self.job / "job.json", metadata)
+        return metadata
+
+    def result(self) -> dict[str, Any]:
+        result: dict[str, Any] = gate.load(self.job / "result.json")
         return result
 
-    def job(self, sha: str | None = None) -> Path:
-        return self.root / "state/ci-gate/jobs" / REPO / (sha or self.sha)
+    def urlopen(self, request: Request, *, timeout: int) -> io.BytesIO:
+        assert request.full_url.endswith(f"/repos/{REPO}/statuses/{SHA}")
+        assert isinstance(request.data, bytes)
+        body = json.loads(request.data)
+        self.statuses.append(body)
+        if self.final_http_error and body["state"] != "pending":
+            raise HTTPError(request.full_url, 503, "fixture failure", Message(), None)
+        return io.BytesIO(b"{}")
 
-    def submit(self, sha: str | None = None) -> subprocess.CompletedProcess[str]:
-        return self.cli("submit", REPO, sha or self.sha)
+    def run_logged(
+        self, argv: list[str], log: Any, *, check: bool, **options: Any
+    ) -> subprocess.CompletedProcess[bytes]:
+        self.commands.append(argv)
+        match argv:
+            case ["git", "init", "--bare", path]:
+                Path(path).mkdir()
+            case ["git", "clone", *_, destination]:
+                Path(destination).mkdir(exist_ok=True)
+            case ["git", "-C", _, "ls-files", "--stage", *_]:
+                log[0].write(self.index)
+            case ["podman", "image", "inspect", *_]:
+                log[0].write(self.image_user.encode())
+                log[1].write("inspect warning text\n")
+            case ["podman", "image", "ls", *_]:
+                log[0].write(self.images.encode())
+            case ["cp", "--reflink=auto", "-a", "--", source, target]:
+                if self.fail_copy and self.fail_copy in target:
+                    raise subprocess.CalledProcessError(1, argv)
+                shutil.copytree(source, target)
+        return subprocess.CompletedProcess(argv, 0)
 
-    def calls(self, name: str) -> list[Any]:
-        file = self.root / (name + ".jsonl")
-        return (
-            [json.loads(line) for line in file.read_text().splitlines()]
-            if file.exists()
-            else []
-        )
-
-    def start_run(
-        self, sha: str, setting: tuple[str, str] = ("BLOCK_RUN", "1")
-    ) -> subprocess.Popen[bytes]:
-        log = self.root / f"run-{len(self.children)}.log"
-        with log.open("wb") as output:
-            child = start_logged(
-                [sys.executable, str(SCRIPT), "run", str(self.job(sha))],
-                output=output,
-                env={**self.env, setting[0]: setting[1]},
-            )
-        self.children.append(child)
-        self.run_logs[child.pid] = log
-        return child
-
-    def run_output(self, child: subprocess.Popen[bytes]) -> str:
-        child.wait(timeout=PROCESS_TIMEOUT)
-        return self.run_logs[child.pid].read_text()
-
-    def until(self, predicate: Callable[[], bool]) -> None:
-        deadline = time.monotonic() + PROCESS_TIMEOUT
-        while not predicate():
-            assert time.monotonic() < deadline, (
-                "Timed out waiting for fake process handshake"
-            )
-            time.sleep(0.01)
-
-    def fetch_environment(self, mode: str, header: str) -> dict[str, str]:
-        """The submit environment for a fetch mode: the token from the shell, from Infisical or none."""
-        environment = {**self.env}
-        if mode != "shell-private":
-            del environment[TOKEN_ENV]
-        if mode == "infisical-private":
-            environment["FAKE_INFISICAL_TOKEN"] = self.env[TOKEN_ENV]
-        if mode != "public":
-            environment["FAKE_REQUIRED_AUTH"] = header
-        return environment
-
-    def _assert_package_caches(
-        self, online: list[str], offline: list[str], repo: str = REPO
-    ) -> set[Path]:
-        caches = {
-            "uv": "UV_CACHE_DIR",
-            "bun": "BUN_INSTALL_CACHE_DIR",
-            "go-mod": "GOMODCACHE",
-            "go-build": "GOCACHE",
-        }
-        assert [online[i + 1] for i, arg in enumerate(online) if arg == "-e"] == [
-            f"{variable}=/ci-gate-cache/{name}" for name, variable in caches.items()
-        ]
-        paths = set()
-        for name in caches:
-            cache = self.root / "cache/ci-gate/packages" / repo / name
-            assert stat.S_IMODE(cache.stat().st_mode) == 0o700
-            assert f"{cache}:/ci-gate-cache/{name}:rw" in online
-            paths.add(cache)
-        assert not mentions(offline, "/ci-gate-cache")
-        assert "-e" not in offline
-        return paths
+    def container_command(self, argv: list[str], log: Any) -> int:
+        self.commands.append(argv)
+        match argv:
+            case ["podman", "image", "exists", _]:
+                return self.image_exists
+            case ["podman", "build", *_]:
+                return self.build_code
+            case ["podman", "image", "rm", _]:
+                return 0
+            case ["podman", "run", *_] if "--network=none" in argv:
+                self.advance(3)
+                return self.gate_code
+            case ["podman", "run", *_]:
+                mount = next(arg for arg in argv if arg.endswith(":/ci-gate-state:rw"))
+                phase = Path(mount.removesuffix(":/ci-gate-state:rw"))
+                if not self.bootstrap_code:
+                    (phase / "bootstrapped").touch()
+                    if "/auditing" in argv[-1]:
+                        marker = phase / "auditing"
+                        marker.touch()
+                        os.utime(marker, (1, 1))
+                self.advance(2)
+                return self.bootstrap_code or self.audit_code
+            case _:
+                raise AssertionError(argv)
 
 
-class CiGateTests(GateFixture):
-    def test_rejects_unlisted_repositories_and_malformed_shas_before_execution(
-        self,
-    ) -> None:
-        for repo, sha in [
-            ("other/repo", self.sha),
-            ("../repo", self.sha),
-            (REPO, "A" * 40),
-            (REPO, "a" * 39),
-        ]:
-            self.cli("submit", repo, sha, expected=1)
-        forged = self.root / "forged"
-        forged.mkdir()
-        (forged / "job.json").write_text(
-            json.dumps({"repo": REPO, "sha": self.sha, "context": "gate"})
-        )
-        published = self.cli("publish", forged, "success", "ok", expected=1)
-        assert "does not match configured state directory" in published.stderr
-        assert self.calls("git") == []
-        assert self.requests == []
-
-    def test_submit_run_status_and_credentials_boundary(self) -> None:
-        submitted = json.loads(self.submit().stdout)
-        assert submitted["job"] == str(self.job())
-        assert self.git("rev-parse", "HEAD") == self.sha
-        assert (self.job() / "src/.git").is_dir()
-        self.cli("run", self.job())
-        result = json.loads(self.cli("status", REPO, self.sha).stdout)
-        assert result["state"] == "success"
-        assert result["sha"] == self.sha
-        assert result["exitCode"] == 0
-        assert result["context"] == CONTEXT
-        assert json.loads((self.job() / "job.json").read_text())["context"] == CONTEXT
-        assert not (self.job() / "src").exists()
-        assert [r["body"]["state"] for r in self.requests] == [
-            "pending",
-            "pending",
-            "success",
-        ]
-        assert [r["body"]["description"] for r in self.requests] == [
-            "Queued on NUC (0s)",
-            "Running on NUC (slot 0)",
-            success_description(result),
-        ]
-        assert result["queuedSeconds"] >= 0
-        assert all(
-            value > 0 and value == round(value, 3)
-            for value in result["timings"].values()
-        )
-        for request in self.requests:
-            assert request["body"]["context"] == CONTEXT
-            assert len(request["body"]["description"]) <= 140
-            assert (
-                request["headers"]["Authorization"] == "Bearer " + self.env[TOKEN_ENV]
-            )
-            assert {k.lower(): v for k, v in request["headers"].items()}[
-                "x-github-api-version"
-            ] == "2022-11-28"
-            assert self.sha in request["path"]
-        args, gate = [argv for argv in self.calls("podman") if argv[0] == "run"]
-        assert "--network=none" not in args
-        assert "--network=none" in gate
-        mounted = args.index("-v") + 2
-        assert gate[: mounted + 2] == [
-            *args[:mounted],
-            "--network=none",
-            "--runtime-flag=network=none",
-        ]
-        assert "--runtime-flag=ignore-cgroups" in args
-        assert "--runtime-flag=platform=kvm" in args
-        assert args[args.index("--runtime") + 1] == "/usr/local/bin/runsc"
-        build = next(argv for argv in self.calls("podman") if argv[0] == "build")
-        assert "--runtime" not in build
-        assert not any(arg.startswith("--runtime") for arg in build)
-        assert "/usr/local/bin/runsc" not in build
-        assert "echo 'setup words'" in args[-1]
-        assert args[-1].endswith("exec bash 'audit script.sh'")
-        assert gate[-1] == "exec bash 'gate script.sh' 'a'\"'\"'b'"
-        assert "commit only.sh" not in json.dumps([args, gate])
-        assert not any(arg.startswith("--userns") for arg in args + gate)
-        self._assert_package_caches(args, gate)
-        assert "RuntimeMaxSec=2520" in self.calls("systemd-run")[0]
-        assert (
-            f"--setenv=XDG_CACHE_HOME={self.root / 'cache'}"
-            in self.calls("systemd-run")[0]
-        )
-        assert "--env-host" not in args
-        assert (
-            self.env[TOKEN_ENV]
-            not in json.dumps(self.calls("podman")) + (self.job() / "log").read_text()
-        )
-        for argv in self.calls("git"):
-            assert self.env[TOKEN_ENV] not in json.dumps(argv)
-            assert not any("Authorization:" in arg for arg in argv)
-        self.cli("logs", REPO, self.sha, "--tail", 1)
-        self.cli("wait", REPO, self.sha, "--timeout", 0)
-        before = len(self.calls("systemd-run"))
-        assert json.loads(self.submit().stdout) == result
-        assert len(self.calls("systemd-run")) == before
-
-    def test_fetch_credentials_are_ephemeral_for_shell_and_infisical_tokens(
-        self,
-    ) -> None:
-        token = self.env[TOKEN_ENV]
-        header = (
-            "Authorization: Basic "
-            + base64.b64encode(("x-access-token:" + token).encode()).decode()
-        )
-        inherited_config = {
-            key: value
-            for key, value in self.env.items()
-            if key.startswith("GIT_CONFIG_")
-        }
-        for mode in ("shell-private", "infisical-private", "public"):
-            with self.subTest(mode=mode):
-                (self.source / "fetch-mode").write_text(mode)
-                sha = self.commit()
-                self.cli("submit", REPO, sha, env=self.fetch_environment(mode, header))
-                assert (
-                    run_text(
-                        ["git", "-C", str(self.job(sha) / "src"), "rev-parse", "HEAD"],
-                        timeout=PROCESS_TIMEOUT,
-                        check=True,
-                    ).stdout.strip()
-                    == sha
-                )
-                fetch = next(
-                    call
-                    for call in self.calls("git-env")
-                    if "fetch" in call["args"] and call["args"][-1] == sha
-                )
-                if mode == "public":
-                    assert fetch["config"] == inherited_config
-                else:
-                    assert fetch["config"] == {
-                        **inherited_config,
-                        "GIT_CONFIG_COUNT": "1",
-                        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-                        "GIT_CONFIG_VALUE_0": header,
-                    }
-                if mode != "shell-private":
-                    assert all(
-                        call[:5]
-                        == ["run", "--projectId", "test-project", "--env", "test-env"]
-                        for call in self.calls("infisical")
-                    )
-                    assert any(
-                        call[call.index("--") + 1 :]
-                        == [sys.executable, str(SCRIPT), "fetch", str(self.job(sha))]
-                        for call in self.calls("infisical")
-                    )
-                if mode == "infisical-private":
-                    assert (
-                        self.requests[-1]["headers"]["Authorization"]
-                        == "Bearer " + token
-                    )
-                mirror = self.root / "data/ci-gate/mirrors" / (REPO + ".git")
-                config = (mirror / "config").read_text()
-                assert "extraheader" not in config.lower()
-                assert token not in config
-                assert header not in config
-                for call in self.calls("git"):
-                    assert token not in json.dumps(call)
-                    assert header not in json.dumps(call)
-                    assert not mentions(call, "Authorization:")
-                for call in self.calls("git-env"):
-                    if "fetch" not in call["args"]:
-                        assert call["config"] == inherited_config
-                assert token not in (self.job(sha) / "log").read_text()
-                assert header not in (self.job(sha) / "log").read_text()
-        assert token not in json.dumps(self.calls("systemd-run"))
-
-    def test_running_resubmit_and_wait_timeout_do_not_relaunch(self) -> None:
-        self.submit()
-        self.cli("wait", REPO, self.sha, "--timeout", 0, expected=2)
-        self.submit()
-        assert len(self.calls("systemd-run")) == 1
-        assert (
-            json.loads(self.cli("status", REPO, self.sha).stdout)["state"] == "running"
-        )
-
-    def test_an_undeclared_gate_is_an_error_on_the_default_context(self) -> None:
-        self.devcontainer(gate=None)
-        sha = self.commit()
-        self.submit(sha)
-        self.cli("run", self.job(sha), expected=1)
-        result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
-        assert result["state"] == "error"
-        assert "declares no customizations.ci-gate section" in result["error"]
-        assert [r["body"]["context"] for r in self.requests] == ["nuc-ci"] * 3
-        assert self.requests[-1]["body"]["state"] == "error"
-        assert not any(argv[0] == "run" for argv in self.calls("podman"))
-
-    def test_nonzero_gate_is_failure(self) -> None:
-        self.submit()
-        self.env["GATE_EXIT"] = "7"
-        self.cli("run", self.job(), expected=1)
-        result = json.loads(self.cli("wait", REPO, self.sha, expected=1).stdout)
-        assert (result["state"], result["exitCode"]) == ("failure", 7)
-        assert self.requests[-1]["body"]["state"] == "failure"
-        assert self.requests[-1]["body"]["description"].startswith(
-            "failure: exit 7 (run "
-        )
-        assert json.loads(self.submit().stdout) == result
-        assert len(self.calls("systemd-run")) == 1
-
-    def test_failed_audit_is_a_cached_failure_and_skips_the_offline_gate(self) -> None:
-        self.submit()
-        self.env["AUDIT_EXIT"] = "3"
-        self.cli("run", self.job(), expected=1)
-        result = json.loads(self.cli("wait", REPO, self.sha, expected=1).stdout)
-        assert (result["state"], result["exitCode"]) == ("failure", 3)
-        assert result["error"] == "dependency audit failed"
-        assert result["timings"]["auditSeconds"] > 0
-        assert result["timings"]["gateSeconds"] == 0
-        assert self.requests[-1]["body"]["state"] == "failure"
-        runs = [argv for argv in self.calls("podman") if argv[0] == "run"]
-        assert len(runs) == 1
-        assert "--network=none" not in runs[0]
-        assert json.loads(self.submit().stdout) == result
-        assert len(self.calls("systemd-run")) == 1
-
-    def test_numeric_image_user_owns_the_checkout_in_both_containers(self) -> None:
-        for user, mapping in (
-            ("1000:1000", "--userns=keep-id:uid=1000,gid=1000"),
-            ("1001", "--userns=keep-id:uid=1001,gid=1001"),
-        ):
-            with self.subTest(user=user):
-                (self.source / "image-user").write_text(user)
-                sha = self.commit()
-                self.submit(sha)
-                before = len(self.calls("podman"))
-                self.cli(
-                    "run", self.job(sha), env={**self.env, "FAKE_IMAGE_USER": user}
-                )
-                runs = [
-                    argv for argv in self.calls("podman")[before:] if argv[0] == "run"
-                ]
-                assert len(runs) == 2
-                for argv in runs:
-                    assert argv[argv.index(mapping) + 1] == "-v"
-
-    def test_image_inspection_warnings_reach_the_job_log_not_the_user(self) -> None:
-        (self.source / "image-user").write_text("warned")
-        sha = self.commit()
-        self.submit(sha)
-        before = len(self.calls("podman"))
-        self.cli(
-            "run",
-            self.job(sha),
-            env={
-                **self.env,
-                "FAKE_IMAGE_USER": "1000",
-                "FAKE_INSPECT_WARNING": "inspect warning text",
-            },
-        )
-        runs = [argv for argv in self.calls("podman")[before:] if argv[0] == "run"]
-        assert len(runs) == 2
-        assert all("--userns=keep-id:uid=1000,gid=1000" in argv for argv in runs)
-        assert "inspect warning text" in self.cli("logs", REPO, sha).stdout
-
-    def test_resubmitting_infrastructure_error_recreates_checkout_and_runs_again(
-        self,
-    ) -> None:
-        for stage in ("build", "bootstrap"):
-            with self.subTest(stage=stage):
-                (self.source / "retry-stage").write_text(stage)
-                if stage == "bootstrap":
-                    self.devcontainer(postCreateCommand="test -f bootstrap-ready")
-                sha = self.commit()
-                self.submit(sha)
-                launches = len(self.calls("systemd-run"))
-                environment = {
-                    **self.env,
-                    **({"FAIL_BUILD": "1"} if stage == "build" else {}),
-                }
-                self.cli("run", self.job(sha), expected=1, env=environment)
-                assert (
-                    json.loads((self.job(sha) / "result.json").read_text())["state"]
-                    == "error"
-                )
-                assert not (self.job(sha) / "src").exists()
-                retried = json.loads(self.submit(sha).stdout)
-                assert retried["state"] == "running"
-                assert not (self.job(sha) / "result.json").exists()
-                assert (self.job(sha) / "src/.git").is_dir()
-                assert len(self.calls("systemd-run")) == launches + 1
-                units = [
-                    argv[argv.index("--unit") + 1] for argv in self.calls("systemd-run")
-                ]
-                assert units[-2] != units[-1]
-                if stage == "bootstrap":
-                    (self.job(sha) / "src/bootstrap-ready").touch()
-                self.cli("run", self.job(sha))
-                result = json.loads(self.cli("wait", REPO, sha).stdout)
-                assert (result["state"], result["sha"]) == ("success", sha)
-                assert [request["body"]["state"] for request in self.requests][-6:] == [
-                    "pending",
-                    "pending",
-                    "error",
-                    "pending",
-                    "pending",
-                    "success",
-                ]
-
-    def test_infrastructure_failures_are_errors(self) -> None:
-        for failure in (
-            "build",
-            "podman",
-            "bootstrap-string",
-            "bootstrap-array",
-            "named-user",
-        ):
-            with self.subTest(failure=failure):
-                gate = {**GATE, "command": ["true", failure], "audit": ["true"]}
-                if failure.startswith("bootstrap-"):
-                    post = (
-                        "exit 7"
-                        if failure.endswith("string")
-                        else ["bash", "-c", "exit 9"]
-                    )
-                    self.devcontainer(gate, postCreateCommand=post)
-                else:
-                    self.devcontainer(gate)
-                sha = self.commit()
-                self.submit(sha)
-                environment = {**self.env}
-                if failure == "build":
-                    environment["FAIL_BUILD"] = "1"
-                if failure == "podman":
-                    environment["GATE_EXIT"] = "125"
-                if failure == "named-user":
-                    environment["FAKE_IMAGE_USER"] = "bun"
-                self.cli("run", self.job(sha), expected=1, env=environment)
-                result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
-                assert result["state"] == "error"
-                assert self.requests[-1]["body"]["state"] == "error"
-                assert self.requests[-1]["body"]["context"] == CONTEXT
-                if failure.startswith("bootstrap-"):
-                    assert "Container bootstrap failed" in result["error"]
-                if failure == "named-user":
-                    assert result["error"] == "Container image user bun must be numeric"
-                assert list(self.job(sha).glob("execute-*")) == []
-
-    def test_malformed_declarations_are_errors_on_the_declared_context(self) -> None:
-        cases: dict[str, tuple[object, str, str]] = {
-            "no-command": ({"context": "custom"}, "custom", "command is missing"),
-            "string-command": (
-                {"command": "make ci"},
-                "nuc-ci",
-                "command in .devcontainer/devcontainer.json must be a non-empty list",
-            ),
-            "empty-command": ({"command": []}, "nuc-ci", "must be a non-empty list"),
-            "empty-argument": ({"command": ["make", ""]}, "nuc-ci", "non-empty list"),
-            "bad-audit": (
-                {"command": ["true"], "audit": "audit"},
-                "nuc-ci",
-                "customizations.ci-gate.audit",
-            ),
-            "bad-context": (
-                {"command": ["true"], "context": 7},
-                "nuc-ci",
-                "context in .devcontainer/devcontainer.json must be a non-empty string",
-            ),
-            "bad-budget": ({**GATE, "budgetSeconds": True}, CONTEXT, "budgetSeconds"),
-            "bad-cache-dir": (
-                {**GATE, "envCacheDirs": [".venv", ".venv/nested"]},
-                CONTEXT,
-                "envCacheDirs",
-            ),
-            "not-an-object": (["true"], "nuc-ci", "declares no customizations.ci-gate"),
-        }
-        for failure, (gate, context, named) in cases.items():
-            with self.subTest(failure=failure):
-                self.devcontainer(gate)
-                sha = self.commit()
-                before = len(self.requests)
-                self.submit(sha)
-                self.cli("run", self.job(sha), expected=1)
-                result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
-                assert result["state"] == "error"
-                assert named in result["error"], result["error"]
-                published = self.requests[before:]
-                assert [r["body"]["context"] for r in published] == [context] * 3
-                assert published[-1]["body"]["state"] == "error"
-
-    def test_unreadable_devcontainer_is_an_error_on_the_default_context(self) -> None:
-        (self.source / ".devcontainer/devcontainer.json").write_text("{")
-        sha = self.commit()
-        self.submit(sha)
-        self.cli("run", self.job(sha), expected=1)
-        result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
-        assert result["state"] == "error"
-        assert self.requests[-1]["body"]["context"] == "nuc-ci"
-
-    def test_submit_fails_before_job_state_without_infisical_settings(self) -> None:
-        for name in ("CI_GATE_INFISICAL_PROJECT", "CI_GATE_INFISICAL_ENV"):
-            with self.subTest(missing=name):
-                environment = {
-                    key: value for key, value in self.env.items() if key != name
-                }
-                result = self.cli("submit", REPO, self.sha, expected=1, env=environment)
-                assert name + " not set" in result.stderr
-                assert "device_rollout.py" in result.stderr
-                assert not self.job().exists()
-                assert self.calls("git") == []
-                assert self.requests == []
-
-    def test_publication_failure_preserves_gate_result_but_wait_fails(self) -> None:
-        for failure in ("missing-token", "http-error"):
-            with self.subTest(failure=failure):
-                (self.source / "publication-failure").write_text(failure)
-                sha = self.commit()
-                self.submit(sha)
-                environment = {**self.env}
-                if failure == "missing-token":
-                    del environment[TOKEN_ENV]
-                    message = "Missing GitHub token"
-                else:
-                    self.final_status_code = 503
-                    message = "GitHub status publication failed"
-                result = self.cli("run", self.job(sha), expected=1, env=environment)
-                assert message in result.stderr
-                waited = self.cli("wait", REPO, sha, "--timeout", 0, expected=1)
-                assert message in waited.stderr
-                saved = json.loads(waited.stdout)
-                assert saved["state"] == "success"
-                assert message in saved["publicationError"]
-                assert not (self.job(sha) / "src").exists()
-                self.cli("status", REPO, sha, expected=1)
-                self.cli("run", self.job(sha), expected=1)
-
-    def test_resubmit_republishes_failed_final_status_without_rerunning_gate(
-        self,
-    ) -> None:
-        for mode in ("shell", "infisical"):
-            with self.subTest(mode=mode):
-                (self.source / "publication-retry").write_text(mode)
-                sha = self.commit()
-                self.submit(sha)
-                self.final_status_code = 503
-                self.cli("run", self.job(sha), expected=1)
-                saved = json.loads((self.job(sha) / "result.json").read_text())
-                assert saved["state"] == "success"
-                assert "GitHub status publication failed" in saved["publicationError"]
-                self.cli("wait", REPO, sha, "--timeout", 0, expected=1)
-                before = len(self.requests)
-                launches = len(self.calls("systemd-run"))
-                runs = len([call for call in self.calls("podman") if call[0] == "run"])
-                self.final_status_code = 201
-                environment = {**self.env}
-                if mode == "infisical":
-                    del environment[TOKEN_ENV]
-                    environment["FAKE_INFISICAL_TOKEN"] = self.env[TOKEN_ENV]
-                retried = json.loads(
-                    self.cli("submit", REPO, sha, env=environment).stdout
-                )
-                assert len(self.requests) == before + 1, (
-                    "resubmit must POST the cached final status again"
-                )
-                assert self.requests[-1]["body"]["state"] == "success"
-                assert self.requests[-1]["body"]["description"] == success_description(
-                    saved
-                )
-                assert "publicationError" not in retried
-                assert retried == {
-                    key: value
-                    for key, value in saved.items()
-                    if key != "publicationError"
-                }
-                assert (
-                    json.loads((self.job(sha) / "result.json").read_text()) == retried
-                )
-                assert (
-                    json.loads(self.cli("wait", REPO, sha, "--timeout", 0).stdout)
-                    == retried
-                )
-                assert len(self.calls("systemd-run")) == launches
-                assert (
-                    len([call for call in self.calls("podman") if call[0] == "run"])
-                    == runs
-                )
-                if mode == "infisical":
-                    assert any(
-                        call[call.index("--") + 1 :]
-                        == [
-                            sys.executable,
-                            str(SCRIPT),
-                            "publish",
-                            str(self.job(sha)),
-                            "success",
-                            success_description(saved),
-                        ]
-                        for call in self.calls("infisical")
-                    )
-
-    def test_wait_finishes_after_final_status_publication(self) -> None:
-        for exit_code, state in ((0, "success"), (7, "failure"), (125, "error")):
-            with self.subTest(state=state):
-                (self.source / "publication-state").write_text(state)
-                sha = self.commit()
-                self.submit(sha)
-                self.final_status_started.clear()
-                self.release_final_status.clear()
-                runner = self.start_run(sha, ("GATE_EXIT", str(exit_code)))
-                try:
-                    assert self.final_status_started.wait(timeout=PROCESS_TIMEOUT)
-                    # The server has received the final POST but has not accepted it.
-                    self.cli("wait", REPO, sha, "--timeout", 0, expected=2)
-                    assert self.requests[-1]["body"]["state"] == "pending"
-                    assert not (self.job(sha) / "result.json").exists()
-                finally:
-                    self.release_final_status.set()
-                waited = self.cli(
-                    "wait",
-                    REPO,
-                    sha,
-                    "--timeout",
-                    PROCESS_TIMEOUT,
-                    expected=0 if state == "success" else 1,
-                )
-                assert json.loads(waited.stdout)["state"] == state
-                assert self.requests[-1]["body"]["state"] == state
-                assert self.run_output(runner) == ""
-                assert runner.returncode == (0 if state == "success" else 1)
-
-    def test_unchanged_dockerfile_reuses_image(self) -> None:
-        self.submit()
-        self.cli("run", self.job())
-        (self.source / "new-file").write_text("changed source, same Dockerfile")
-        sha = self.commit()
-        self.submit(sha)
-        self.cli("run", self.job(sha))
-        assert len([a for a in self.calls("podman") if a[0] == "build"]) == 1
-        images = [
-            json.loads((self.job(s) / "result.json").read_text())["image"]
-            for s in (self.sha, sha)
-        ]
-        assert images[0] == images[1]
-
-    def test_image_configuration_without_build(self) -> None:
-        (self.source / ".devcontainer/devcontainer.json").write_text(
-            json.dumps({
-                "image": "example/pinned:tag",
-                "customizations": {"ci-gate": GATE},
-            })
-        )
-        sha = self.commit()
-        self.submit(sha)
-        self.cli("run", self.job(sha))
-        assert not any(a[0] == "build" for a in self.calls("podman"))
-        assert (
-            json.loads((self.job(sha) / "result.json").read_text())["image"]
-            == "example/pinned:tag"
-        )
-
-    def test_sigterm_records_timeout_and_removes_container(self) -> None:
-        self.submit()
-        child = self.start_run(self.sha)
-        self.until(lambda: (self.root / ("entered-" + self.sha)).exists())
-        child.send_signal(signal.SIGTERM)
-        child.communicate(timeout=PROCESS_TIMEOUT)
-        assert child.returncode == 1
-        result = json.loads((self.job() / "result.json").read_text())
-        assert (result["state"], result["error"]) == ("error", "timeout")
-        assert self.requests[-1]["body"]["state"] == "error"
-        assert any(a[:2] == ["rm", "--force"] for a in self.calls("podman"))
+@pytest.fixture
+def gate_test(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
+    return Harness(tmp_path, monkeypatch)
 
 
-class SlotTests(GateFixture):
-    """Slots, CPU shares, the queue and gate limits, and `hold`."""
-
-    def test_default_slot_serializes_runs(self) -> None:
-        self.submit()
-        (self.source / "second").write_text("second")
-        second = self.commit()
-        self.submit(second)
-        first = self.start_run(self.sha)
-        self.until(lambda: (self.root / ("entered-" + self.sha)).exists())
-        other = self.start_run(second)
-        # The second process is alive but cannot enter podman before the first releases.
-        self.until(lambda: (self.job(second) / "run.lock").exists())
-        assert not (self.root / ("entered-" + second)).exists()
-        with (
-            (self.root / "state/ci-gate/locks/slot-0").open("a") as held_slot,
-            pytest.raises(BlockingIOError),
-        ):
-            fcntl.flock(held_slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert len(list((self.root / "state/ci-gate/locks").glob("slot-*"))) == 1
-        (self.root / ("release-" + self.sha)).touch()
-        self.until(lambda: (self.root / ("entered-" + second)).exists())
-        (self.root / ("release-" + second)).touch()
-        assert self.run_output(first) == ""
-        assert self.run_output(other) == ""
-        assert (first.returncode, other.returncode) == (0, 0)
-
-    def test_two_configured_slots_run_side_by_side_and_a_third_job_queues(self) -> None:
-        self.env["CI_GATE_SLOTS"] = "2"
-        shas = [self.sha]
-        for name in ("second", "third"):
-            (self.source / name).write_text(name)
-            shas.append(self.commit())
-        for sha in shas:
-            self.submit(sha)
-        first, second = self.start_run(shas[0]), self.start_run(shas[1])
-        self.until(
-            lambda: all((self.root / ("entered-" + s)).exists() for s in shas[:2])
-        )
-        third = self.start_run(shas[2])
-        self.until(lambda: (self.job(shas[2]) / "run.lock").exists())
-        assert not (self.root / ("entered-" + shas[2])).exists()
-        assert len(list((self.root / "state/ci-gate/locks").glob("slot-*"))) == 2
-        (self.root / ("release-" + shas[0])).touch()
-        self.until(lambda: (self.root / ("entered-" + shas[2])).exists())
-        for sha in shas[1:]:
-            (self.root / ("release-" + sha)).touch()
-        for child in (first, second, third):
-            assert self.run_output(child) == ""
-            assert child.returncode == 0
-
-    def test_queue_and_gate_limits_count_separately(self) -> None:
-        self.env.update(
-            CI_GATE_SLOTS="1", CI_GATE_QUEUE_TIMEOUT="1", CI_GATE_TIMEOUT="1"
-        )
-        self.submit()
-        unit = self.calls("systemd-run")[-1]
-        assert "RuntimeMaxSec=122" in unit
-        (self.source / "queued").write_text("queued")
-        queued = self.commit()
-        self.submit(queued)
-        with (self.root / "state/ci-gate/locks/slot-0").open("a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            self.cli("run", self.job(queued), expected=1)
-        result = json.loads((self.job(queued) / "result.json").read_text())
-        assert (result["state"], result["error"]) == ("error", "queue timeout")
-        assert result["durationSeconds"] == 0
-        assert result["queuedSeconds"] >= 1, "a job that never got a slot only queued"
-        assert not (self.root / ("entered-" + queued)).exists()
-        # The gate's own limit starts once it holds the slot and stops a blocked container.
-        child = self.start_run(self.sha)
-        assert self.run_output(child) == ""
-        result = json.loads((self.job() / "result.json").read_text())
-        assert (result["state"], result["error"]) == ("error", "timeout")
-        assert any(a[:2] == ["rm", "--force"] for a in self.calls("podman"))
-
-    def test_hold_runs_a_command_inside_a_slot(self) -> None:
-        self.env["CI_GATE_SLOTS"] = "1"
-        probe = (
-            "import fcntl, sys\n"
-            "with open(sys.argv[1], 'a') as slot:\n"
-            "    try:\n"
-            "        fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
-            "    except BlockingIOError:\n"
-            "        sys.exit(7)\n"
-        )
-        held = self.cli(
-            "hold",
-            "--",
-            sys.executable,
-            "-c",
-            probe,
-            self.root / "state/ci-gate/locks/slot-0",
-            expected=7,
-        )
-        assert "Holding gate slot 0" in held.stderr
-        self.cli("hold", expected=1)
+def test_validate_rejects_unlisted_repositories_and_malformed_shas(
+    gate_test: Harness,
+) -> None:
+    for repo, sha in (
+        ("other/repo", SHA),
+        ("../repo", SHA),
+        (REPO, "A" * 40),
+        (REPO, "a" * 39),
+    ):
+        with pytest.raises(RuntimeError, match="allowlisted|40 lowercase hex"):
+            gate.validate(repo, sha)
+    gate.validate(REPO, SHA)
+    forged = gate_test.root / "forged"
+    forged.mkdir()
+    gate.save(forged / "job.json", {"repo": REPO, "sha": SHA, "context": CONTEXT})
+    with pytest.raises(RuntimeError, match="does not match configured state directory"):
+        gate.publish(forged, "success", "ok")
+    assert gate_test.commands == []
+    assert gate_test.statuses == []
 
 
-class AuditGateTests(GateFixture):
-    def test_no_audit_runs_setup_alone_and_context_defaults_to_nuc_ci(self) -> None:
-        self.devcontainer({"command": ["bash", "gate script.sh"]})
-        sha = self.commit()
-        self.env["AUDIT_EXIT"] = "3"
-        self.submit(sha)
-        self.cli("run", self.job(sha))
-        result = json.loads(self.cli("wait", REPO, sha).stdout)
-        assert (result["state"], result["context"]) == ("success", "nuc-ci")
-        setup, gate = [argv for argv in self.calls("podman") if argv[0] == "run"]
-        assert "echo 'setup words'" in setup[-1]
-        assert setup[-1].endswith(": > /ci-gate-state/bootstrapped")
-        assert "audit script.sh" not in setup[-1]
-        assert "--network=none" in gate
-        assert gate[-1] == "exec bash 'gate script.sh'"
-        assert result["timings"]["auditSeconds"] == 0
-
-    def test_a_passing_gate_over_budget_publishes_failure_with_its_actual_exit_code(
-        self,
-    ) -> None:
-        self.devcontainer({**GATE, "budgetSeconds": 0.001})
-        sha = self.commit()
-        self.submit(sha)
-        self.cli("run", self.job(sha), expected=1)
-        result = json.loads(self.cli("wait", REPO, sha, expected=1).stdout)
-        assert (result["state"], result["exitCode"]) == ("failure", 0)
-        assert result["timings"]["gateSeconds"] > 0.001
-        assert result["error"].startswith("CI budget exceeded (")
-        assert result["error"].endswith(" > 0.001s)")
-        assert result["error"] in self.requests[-1]["body"]["description"]
-        assert self.requests[-1]["body"]["state"] == "failure"
+def test_declared_context_survives_invalid_gate_settings(gate_test: Harness) -> None:
+    for declaration, context, error in (
+        (None, "nuc-ci", "declares no"),
+        (["true"], "nuc-ci", "declares no"),
+        ({"context": "custom"}, "custom", "command is missing"),
+        ({"command": "make ci"}, "nuc-ci", "must be a non-empty list"),
+        ({"command": []}, "nuc-ci", "must be a non-empty list"),
+        ({"command": ["make", ""]}, "nuc-ci", "must be a non-empty list"),
+        ({"command": ["true"], "audit": "audit"}, "nuc-ci", "ci-gate.audit"),
+        ({"command": ["true"], "context": 7}, "nuc-ci", "context.*must be"),
+        ({**DECLARATION, "budgetSeconds": True}, CONTEXT, "budgetSeconds"),
+        ({**DECLARATION, "budgetSeconds": float("inf")}, CONTEXT, "budgetSeconds"),
+        ({**DECLARATION, "envCacheDirs": ".venv"}, CONTEXT, "envCacheDirs"),
+        (
+            {**DECLARATION, "envCacheDirs": [".venv", ".venv/nested"]},
+            CONTEXT,
+            "envCacheDirs",
+        ),
+    ):
+        config = gate_test.config(declaration)
+        gate_test.source(config)
+        assert gate.declared_context(gate_test.src) == context
+        with pytest.raises(RuntimeError, match=error):
+            gate.gate_spec(config)
 
 
-class PackageCacheTests(GateFixture):
-    def test_online_package_cache_mounts_are_isolated_by_repository(self) -> None:
-        repos = ("an-org/project", "an/org-project")
-        allowlist = self.root / "repos.json"
-        allowlist.write_text(
-            json.dumps({repo: {"tokenEnv": TOKEN_ENV} for repo in repos})
-        )
-        self.env["CI_GATE_REPOS"] = str(allowlist)
-        paths: set[Path] = set()
-        for repo in repos:
-            submitted = json.loads(self.cli("submit", repo, self.sha).stdout)
-            self.cli("run", submitted["job"])
-            online, offline = [
-                argv for argv in self.calls("podman") if argv[0] == "run"
-            ][-2:]
-            mounted = self._assert_package_caches(online, offline, repo)
-            assert paths.isdisjoint(mounted)
-            paths.update(mounted)
+def test_unreadable_devcontainer_is_an_error_on_the_default_context(
+    gate_test: Harness,
+) -> None:
+    gate_test.source({})
+    (gate_test.src / gate.DEVCONTAINER).write_text("{")
+    assert gate.declared_context(gate_test.src) == "nuc-ci"
+    assert gate.execute(gate_test.job, gate_test.metadata("nuc-ci")) == 1
+    assert gate_test.result()["error"] == "Infrastructure failure (JSONDecodeError)"
+    assert gate_test.statuses[-1]["context"] == "nuc-ci"
 
 
-class EnvironmentCacheTests(GateFixture):
-    def prepare(self, *directories: str, **gate: object) -> None:
-        post = ["echo installing-environments"]
-        checks = []
-        for directory in directories:
-            post.extend([
-                f"mkdir -p {directory}",
-                f"printf payload > {directory}/installed",
-            ])
-            checks.append(f"test -s {directory}/installed")
-        self.devcontainer(
-            {**GATE, **gate, "command": ["bash", "-ec", "\n".join(checks)]},
-            postCreateCommand=" && ".join(post),
-        )
-        (self.source / "audit script.sh").write_text("echo auditing-environments\n")
-
-    def run_revision(self, **env: str) -> str:
-        sha = self.commit()
-        self.submit(sha)
-        self.cli("run", self.job(sha), env={**self.env, **env})
-        return (self.job(sha) / "log").read_text()
-
-    def snapshots(self) -> list[Path]:
-        return sorted((self.root / "cache/ci-gate/envs").glob("*/*"))
-
-    def test_lock_and_image_changes_invalidate_the_snapshot(self) -> None:
-        self.prepare(".venv", ".venv-engine", "node_modules")
-        lockfile = self.source / "engine/package-lock.json"
-        lockfile.parent.mkdir()
-        lockfile.write_text("locked")
-        assert "installing-environments" in self.run_revision()
-        [snapshot] = self.snapshots()
-        assert {item.name for item in snapshot.iterdir()} == {
-            ".venv",
-            ".venv-engine",
-            "node_modules",
-        }
-        (self.source / "unrelated").touch()
-        log = self.run_revision()
-        assert "installing-environments" not in log
-        assert "auditing-environments" in log
-        assert len(self.calls("cp")) == 6
-        lockfile.write_text("updated lock")
-        assert "installing-environments" in self.run_revision()
-        (self.source / ".devcontainer/Containerfile").write_text("FROM changed-image\n")
-        assert "installing-environments" in self.run_revision()
-        assert len(self.snapshots()) == 3
-
-    def test_manifest_and_setup_script_changes_invalidate_the_snapshot(self) -> None:
-        self.devcontainer(
-            {**GATE, "command": ["test", "-s", "node_modules/installed"]},
-            postCreateCommand="true&&bash './scripts/setup env.sh'",
-        )
-        manifest = self.source / "web/package.json"
-        manifest.parent.mkdir()
-        manifest.write_text('{"name": "original"}\n')
-        setup = self.source / "scripts/setup env.sh"
-        setup.parent.mkdir()
-        setup.write_text(
-            "echo installing-original\n"
-            "mkdir -p node_modules\n"
-            "cp web/package.json node_modules/installed\n"
-        )
-        assert "installing-original" in self.run_revision()
-        assert "installing-original" not in self.run_revision()
-        assert len(self.snapshots()) == 1
-
-        manifest.write_text('{"name": "updated"}\n')
-        assert "installing-original" in self.run_revision()
-        assert len(self.snapshots()) == 2
-
-        setup.write_text(setup.read_text().replace("original", "updated"))
-        assert "installing-updated" in self.run_revision()
-        assert "installing-updated" not in self.run_revision()
-        assert len(self.snapshots()) == 3
-
-    def test_explicit_cache_dirs_skip_existing_paths_and_recover_from_copy_errors(
-        self,
-    ) -> None:
-        self.prepare(
-            "deps/one", "deps/two", envCacheDirs=["deps/one", "deps/two", "existing"]
-        )
-        (self.source / "existing").mkdir()
-        (self.source / "existing/tracked").touch()
-        log = self.run_revision(FAIL_COPY="snapshot/deps/two")
-        assert "Environment cache save failed" in log
-        assert self.snapshots() == []
-        (self.source / "retry-save").touch()
-        assert "installing-environments" in self.run_revision()
-        [snapshot] = self.snapshots()
-        assert not (snapshot / "existing").exists()
-        assert (snapshot / "deps/one/installed").read_text() == "payload"
-        assert (snapshot / "deps/two/installed").read_text() == "payload"
-        (self.source / "retry-restore").touch()
-        # A partially copied snapshot stays in staging until every directory is ready.
-        log = self.run_revision(FAIL_COPY="deps/two")
-        assert "Environment cache unavailable" in log
-        assert "installing-environments" in log
-        assert self.snapshots() == [snapshot]
-        (self.source / "restored").touch()
-        assert "installing-environments" not in self.run_revision()
+def test_running_resubmit_and_wait_timeout_do_not_relaunch(
+    gate_test: Harness, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gate_test.source(gate_test.config())
+    assert gate.submit(REPO, SHA) == 0
+    assert gate.await_result(gate_test.job, "wait", 0.2) == 2
+    assert gate_test.clock == 0.2
+    assert "Timed out" in capsys.readouterr().err
+    assert gate.submit(REPO, SHA) == 0
+    assert gate.await_result(gate_test.job, "status", 0) == 0
+    assert all(
+        json.loads(line)["state"] == "running"
+        for line in capsys.readouterr().out.splitlines()
+    )
+    [launch] = [argv for argv in gate_test.commands if argv[0] == "systemd-run"]
+    assert "RuntimeMaxSec=134" in launch
+    assert not any(TOKEN_ENV in arg for arg in launch)
 
 
-class ImageCleanupTests(GateFixture):
-    def test_a_new_image_build_removes_only_the_repositorys_older_images(self) -> None:
-        (self.root / "images").write_text("localhost/ci-gate/other-repo:kept\n")
-        self.submit()
-        self.cli("run", self.job())
-        (self.source / ".devcontainer/Containerfile").write_text(
-            "FROM test-image\nRUN true\n"
-        )
-        sha = self.commit()
-        self.submit(sha)
-        self.cli("run", self.job(sha))
-        old, new = [
-            json.loads((self.job(s) / "result.json").read_text())["image"]
-            for s in (self.sha, sha)
-        ]
-        assert old != new
-        assert ["image", "rm", old] in self.calls("podman")
-        assert (self.root / "images").read_text().split() == [
-            "localhost/ci-gate/other-repo:kept",
-            new,
-        ]
-        assert json.loads((self.job(sha) / "result.json").read_text())["state"] == (
-            "success"
-        )
+def test_submit_requires_infisical_before_creating_job_state(
+    gate_test: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("CI_GATE_INFISICAL_PROJECT", "CI_GATE_INFISICAL_ENV"):
+        with monkeypatch.context() as patch:
+            patch.delenv(name)
+            with pytest.raises(
+                RuntimeError, match=f"{name} not set.*device_rollout.py"
+            ):
+                gate.submit(REPO, SHA)
+    assert not gate_test.job.exists()
+    assert gate_test.commands == []
+    assert gate_test.statuses == []
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_nonzero_gate_is_a_cached_failure(gate_test: Harness) -> None:
+    gate_test.source(gate_test.config())
+    assert gate.submit(REPO, SHA) == 0
+    gate_test.gate_code = 7
+    assert gate.run(gate_test.job) == 1
+    final = gate_test.result()
+    assert (final["state"], final["exitCode"]) == ("failure", 7)
+    assert gate_test.statuses[-1]["description"].startswith("failure: exit 7")
+    commands = gate_test.commands.copy()
+    assert gate.submit(REPO, SHA) == 0
+    assert gate_test.commands == commands
+    assert gate.await_result(gate_test.job, "wait", 0) == 1
+
+
+def test_failed_audit_skips_the_offline_gate(gate_test: Harness) -> None:
+    gate_test.source(gate_test.config())
+    gate_test.audit_code = 3
+    assert gate.execute(gate_test.job, gate_test.metadata()) == 1
+    result = gate_test.result()
+    assert (result["state"], result["exitCode"], result["error"]) == (
+        "failure",
+        3,
+        "dependency audit failed",
+    )
+    assert result["timings"]["auditSeconds"] == 1
+    assert result["timings"]["gateSeconds"] == 0
+    [online] = [argv for argv in gate_test.commands if argv[:2] == ["podman", "run"]]
+    assert "--network=none" not in online
+
+
+def test_numeric_image_users_map_both_containers_and_log_diagnostics(
+    gate_test: Harness,
+) -> None:
+    log = io.StringIO()
+    for user, mapping in (
+        ("", []),
+        ("root", []),
+        ("0:0", []),
+        ("1000:1002", ["--userns=keep-id:uid=1000,gid=1002"]),
+        ("1001", ["--userns=keep-id:uid=1001,gid=1001"]),
+    ):
+        gate_test.image_user = user
+        assert gate.user_mapping("podman", "test:tag", log) == mapping
+    assert "inspect warning text" in log.getvalue()
+    gate_test.source(gate_test.config())
+    attempt = gate.Attempt(gate_test.job, gate_test.metadata())
+    gate.run_gate(attempt, "podman", "fixture", log)
+    online, offline = [
+        argv for argv in gate_test.commands if argv[:2] == ["podman", "run"]
+    ]
+    for argv in (online, offline):
+        assert argv[argv.index("--userns=keep-id:uid=1001,gid=1001") + 1] == "-v"
+
+
+def test_infrastructure_failures_are_errors(gate_test: Harness) -> None:
+    for attribute, value, message in (
+        ("build_code", 1, "Image build failed"),
+        ("gate_code", 125, "Podman execution failed"),
+        ("bootstrap_code", 7, "Container bootstrap failed (exit 7)"),
+        ("image_user", "bun", "Container image user bun must be numeric"),
+    ):
+        gate_test.source(gate_test.config(build={"dockerfile": "Containerfile"}))
+        (gate_test.src / ".devcontainer/Containerfile").write_text("FROM scratch")
+        previous = getattr(gate_test, attribute)
+        setattr(gate_test, attribute, value)
+        assert gate.execute(gate_test.job, gate_test.metadata()) == 1
+        assert gate_test.result()["error"] == message
+        assert gate_test.statuses[-1]["state"] == "error"
+        assert not gate_test.src.exists()
+        assert not list(gate_test.job.glob("execute-*"))
+        setattr(gate_test, attribute, previous)
+
+
+def test_resubmitting_infrastructure_error_recreates_checkout(
+    gate_test: Harness,
+) -> None:
+    gate_test.source(gate_test.config())
+    assert gate.submit(REPO, SHA) == 0
+    gate_test.bootstrap_code = 9
+    assert gate.run(gate_test.job) == 1
+    assert gate_test.result()["state"] == "error"
+    assert gate.submit(REPO, SHA) == 0
+    assert gate_test.src.is_dir()
+    assert not (gate_test.job / "result.json").exists()
+    units = [
+        argv[argv.index("--unit") + 1]
+        for argv in gate_test.commands
+        if "--unit" in argv
+    ]
+    assert len(units) == 2
+    assert units[1].startswith(units[0] + "-retry-")
+    gate_test.source(gate_test.config())
+    gate_test.bootstrap_code = 0
+    assert gate.run(gate_test.job) == 0
+
+
+def test_publication_error_preserves_the_result_but_wait_fails(
+    gate_test: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    metadata = gate_test.metadata()
+    result = {**metadata, "state": "success"}
+    for message in ("Missing GitHub token", "GitHub status publication failed"):
+        with monkeypatch.context() as patch:
+            if message.startswith("Missing"):
+                patch.delenv(TOKEN_ENV)
+            else:
+                gate_test.final_http_error = True
+            assert gate.finish(gate_test.job, result.copy(), "passed") == 1
+            assert gate.await_result(gate_test.job, "wait", 0) == 1
+            assert gate.await_result(gate_test.job, "status", 0) == 1
+            assert gate.run(gate_test.job) == 1
+            assert message in capsys.readouterr().err
+            assert gate_test.result()["state"] == "success"
+            assert message in gate_test.result()["publicationError"]
+
+
+def test_resubmit_republishes_cached_status_with_shell_or_infisical(
+    gate_test: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = {
+        **gate_test.metadata(),
+        "state": "success",
+        "exitCode": 0,
+        "durationSeconds": 3,
+        "queuedSeconds": 1,
+    }
+    gate_test.final_http_error = True
+    assert gate.finish(gate_test.job, result.copy(), "passed") == 1
+    assert gate.submit(REPO, SHA) == 1
+    assert "publicationError" in gate_test.result()
+    gate_test.final_http_error = False
+    assert gate.submit(REPO, SHA) == 0
+    assert gate_test.result() == result
+    assert gate_test.statuses[-1]["description"] == gate.status_description(result)
+
+    gate.save(gate_test.job / "result.json", {**result, "publicationError": "offline"})
+    monkeypatch.delenv(TOKEN_ENV)
+    assert gate.submit(REPO, SHA) == 0
+    assert gate_test.result() == result
+    [publish] = gate_test.commands
+    assert publish[:7] == [
+        "infisical",
+        "run",
+        "--projectId",
+        "fixture-project",
+        "--env",
+        "fixture-env",
+        "--",
+    ]
+    assert publish[7:] == [
+        sys.executable,
+        str(gate.SELF),
+        "publish",
+        str(gate_test.job),
+        "success",
+        gate.status_description(result),
+    ]
+
+
+def test_finish_publishes_before_exposing_the_result(
+    gate_test: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def publish(job: Path, state: str, description: str) -> None:
+        assert gate.await_result(job, "wait", 0) == 2
+
+    monkeypatch.setattr(gate, "publish", publish)
+    for state, code in (("success", 0), ("failure", 1), ("error", 1)):
+        gate_test.metadata()
+        assert gate.finish(gate_test.job, {"state": state}, state) == code
+        assert gate.await_result(gate_test.job, "wait", 0) == code
+        (gate_test.job / "result.json").unlink()
+
+
+def test_image_configuration_reuses_builds_and_removes_older_repository_images(
+    gate_test: Harness,
+) -> None:
+    image, path = gate.configured_image(gate_test.src, gate_test.config(), REPO)
+    assert path is None
+    assert gate.prepare_image("podman", image, path, io.StringIO()) == "test:tag"
+    assert gate_test.commands == []
+    with pytest.raises(RuntimeError, match="Invalid container image"):
+        gate.prepare_image("podman", "-argument", None, io.StringIO())
+
+    config = gate_test.config(build={"dockerfile": "Containerfile"})
+    gate_test.source(config)
+    dockerfile = gate_test.src / ".devcontainer/Containerfile"
+    dockerfile.write_text("FROM scratch")
+    image, path = gate.configured_image(gate_test.src, config, REPO)
+    assert path == dockerfile
+    assert isinstance(image, str)
+    repository = image.rsplit(":", 1)[0]
+    old = repository + ":old"
+    gate_test.images = f"{image}\nlocalhost/ci-gate/other:kept\n{old}\n"
+    log = io.StringIO()
+    assert gate.prepare_image("podman", image, path, log) == image
+    assert [
+        argv for argv in gate_test.commands if argv[:3] == ["podman", "image", "rm"]
+    ] == [["podman", "image", "rm", old]]
+    gate_test.image_exists = 0
+    assert gate.configured_image(gate_test.src, config, REPO) == (image, path)
+    assert gate.prepare_image("podman", image, path, log) == image
+    assert sum(argv[:2] == ["podman", "build"] for argv in gate_test.commands) == 1
+    dockerfile.write_text("FROM scratch\nRUN true")
+    assert gate.configured_image(gate_test.src, config, REPO)[0] != image
+
+
+def test_setup_only_uses_default_context_and_skips_audit(gate_test: Harness) -> None:
+    config = gate_test.config(
+        {"command": ["true"]}, postCreateCommand=["echo", "setup words"]
+    )
+    gate_test.source(config)
+    assert gate.gate_spec(config).context == "nuc-ci"
+    bootstrap = gate.bootstrap_command(gate.post_create(config), None)
+    assert bootstrap.startswith("echo 'setup words'\n")
+    assert bootstrap.endswith(": > /ci-gate-state/bootstrapped")
+    assert gate.execute(gate_test.job, gate_test.metadata("nuc-ci")) == 0
+    assert gate_test.result()["timings"]["auditSeconds"] == 0
+
+
+def test_gate_budget_failure_retains_the_actual_exit_code(gate_test: Harness) -> None:
+    gate_test.source(gate_test.config({**DECLARATION, "budgetSeconds": 2}))
+    assert gate.execute(gate_test.job, gate_test.metadata()) == 1
+    result = gate_test.result()
+    assert (result["state"], result["exitCode"], result["timings"]["gateSeconds"]) == (
+        "failure",
+        0,
+        3,
+    )
+    assert result["error"] == "CI budget exceeded (3.0s > 2s)"
+    assert result["error"] in gate_test.statuses[-1]["description"]
+
+
+def test_package_cache_mounts_are_private_and_isolated_by_repository(
+    gate_test: Harness,
+) -> None:
+    for repo in ("an-org/project", "an/org-project"):
+        flags = gate.package_cache_flags(repo)
+        for name, variable in gate.PACKAGE_CACHES.items():
+            host = gate_test.root / "cache/ci-gate/packages" / repo / name
+            assert stat.S_IMODE(host.stat().st_mode) == 0o700
+            assert f"{host}:/ci-gate-cache/{name}:rw" in flags
+            assert f"{variable}=/ci-gate-cache/{name}" in flags
+
+
+def test_cache_keys_include_tracked_dependencies_image_and_setup_inputs(
+    gate_test: Harness,
+) -> None:
+    gate_test.src.mkdir(parents=True)
+    setup = gate_test.src / "setup env.sh"
+    setup.write_text("echo original")
+    post = "true&&bash './setup env.sh'"
+    attempt = gate.Attempt(gate_test.job, gate_test.metadata())
+    log = io.StringIO()
+    assert gate.env_cache(attempt, "test:tag", post, None, log) is None
+    assert set(gate.setup_inputs(gate_test.src, post)) == {"./setup env.sh"}
+    gate_test.index = b"100644 hash 0\tuv.lock\0"
+    original = gate.env_cache(attempt, "test:tag", post, None, log)
+    assert original is not None
+    assert original[1] == [".venv", ".venv-engine", "node_modules"]
+    (gate_test.src / "unrelated").touch()
+    assert gate.env_cache(attempt, "test:tag", post, None, log) == original
+    assert gate.env_cache(attempt, "test:changed", post, None, log) != original
+    assert gate.env_cache(attempt, "test:tag", post, ["custom"], log) != original
+    gate_test.index = b"100644 updated 0\tuv.lock\0"
+    updated = gate.env_cache(attempt, "test:tag", post, None, log)
+    assert updated != original
+    setup.write_text("echo updated")
+    assert gate.env_cache(attempt, "test:tag", post, None, log) != updated
+
+
+def test_explicit_env_caches_skip_existing_paths_and_recover_from_copy_errors(
+    gate_test: Harness,
+) -> None:
+    dirs = ["deps/one", "deps/two", "existing"]
+    spec = gate.gate_spec(gate_test.config({**DECLARATION, "envCacheDirs": dirs}))
+    attempt = gate.Attempt(gate_test.job, gate_test.metadata())
+    (gate_test.src / "existing").mkdir(parents=True)
+    log = io.StringIO()
+    post = "true"
+    setup, cache = gate.prepare_env_cache(attempt, "test:tag", post, spec, log)
+    assert setup == post
+    assert cache is not None
+    snapshot, pending = cache
+    assert pending == dirs[:2]
+    for relative in pending:
+        directory = gate_test.src / relative
+        directory.mkdir(parents=True)
+        (directory / "installed").write_text("payload")
+    gate_test.fail_copy = "snapshot/deps/two"
+    with pytest.raises(subprocess.CalledProcessError):
+        gate.save_env(snapshot, gate_test.src, pending, log)
+    assert not snapshot.exists()
+
+    gate_test.fail_copy = ""
+    gate.save_env(snapshot, gate_test.src, pending, log)
+    assert not (snapshot / "existing").exists()
+    shutil.rmtree(gate_test.src / "deps")
+    gate_test.fail_copy = "deps/two"
+    assert gate.prepare_env_cache(attempt, "test:tag", post, spec, log) == (post, None)
+    assert "Environment cache unavailable" in log.getvalue()
+    assert not (gate_test.src / "deps").exists()
+    gate_test.fail_copy = ""
+    assert gate.prepare_env_cache(attempt, "test:tag", post, spec, log) == ("", None)
+    assert (gate_test.src / "deps/two/installed").read_text() == "payload"
+
+
+def test_queue_timeout_does_not_count_as_gate_execution(
+    gate_test: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(*args: object) -> None:
+        raise BlockingIOError
+
+    # Simulate only the occupied slot. The controlled clock advances through polling.
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "fcntl", SimpleNamespace(flock=busy, LOCK_EX=1, LOCK_NB=2))
+        metadata = gate_test.metadata()
+        assert gate.execute(gate_test.job, metadata) == 1
+    result = gate_test.result()
+    assert result["error"] == "queue timeout"
+    assert result["durationSeconds"] == 0
+    assert result["queuedSeconds"] >= 5
+    assert gate_test.commands == []
+    assert gate.slot_cpus({0, 1, 2, 3}, 1, 2) == {2, 3}
+    assert gate.slot_cpus({0}, 1, 2) == {0}

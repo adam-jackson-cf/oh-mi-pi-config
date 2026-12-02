@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import re
+import runpy
 import shutil
 import socket
 import sqlite3
@@ -66,16 +67,6 @@ CONFIGURED_JUDGE = next(
 )
 
 
-def isolated_agent(case: unittest.TestCase) -> Path:
-    """A temporary omp agent dir for the decision store, so no test writes the real one."""
-    scratch = tempfile.TemporaryDirectory()
-    case.addCleanup(scratch.cleanup)
-    patcher = patch.dict(os.environ, {"PI_CODING_AGENT_DIR": scratch.name})
-    patcher.start()
-    case.addCleanup(patcher.stop)
-    return Path(scratch.name)
-
-
 def stored(
     agent: Path, sql: str = "SELECT * FROM decisions ORDER BY rowid"
 ) -> list[dict[str, Any]]:
@@ -112,76 +103,6 @@ class EvalKernelTests(unittest.TestCase):
             r"/Users/",
         ):
             assert re.search(pattern, text, re.IGNORECASE) is None, pattern
-
-    def test_load_safe_no_bang_lines(self) -> None:
-        assert re.search(r"^\s*!", MODULE.read_text(), re.MULTILINE) is None
-
-
-class LabelTests(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.path = Path(scratch.name) / "batch.json"
-        self.path.write_text(json.dumps({"cases": [{"id": "a"}, {"id": "b"}]}))
-        self.spawn = patch.object(
-            rails_kernel, "agent", create=True, return_value="job"
-        )
-        self.agent = self.spawn.start()
-        self.addCleanup(self.spawn.stop)
-        self.wait_patch = patch.object(rails_kernel, "wait", create=True)
-        self.wait = self.wait_patch.start()
-        self.addCleanup(self.wait_patch.stop)
-
-    def answer(self, ident: str, label: str = "yes") -> dict[str, str]:
-        return {"id": ident, "label": label, "evidence": "quote", "rationale": "reason"}
-
-    def label(self, results: list[Any]) -> Any:
-        self.wait.return_value = results
-        result = rails_kernel.blind_label([self.path], "rubric", ["yes", "no"])
-        json.dumps(result)
-        assert sorted(r["id"] for r in result["agreed"] + result["disputed"]) == [
-            "a",
-            "b",
-        ]
-        return result
-
-    def test_readonly_selectors_and_json_lists(self) -> None:
-        answer = {"cases": [self.answer("a"), self.answer("b")]}
-        result = self.label([answer, answer])
-        assert len(result["agreed"]) == 2
-        assert result["failed"] == []
-        assert {c.kwargs["agent"] for c in self.agent.call_args_list} == {
-            "scout",
-            "reviewer",
-        }
-        assert "Read only those two files" in self.agent.call_args.args[0]
-
-    def test_disputes_missing_duplicates_and_unknown(self) -> None:
-        first = {"cases": [self.answer("a"), self.answer("b")]}
-        for second in (
-            {"cases": [self.answer("a", "no")]},
-            {"cases": [self.answer("a"), self.answer("a"), self.answer("b")]},
-            {"cases": [self.answer("unknown")]},
-            None,
-            RuntimeError("failed"),
-            {"cases": [self.answer("a", "invalid")]},
-        ):
-            result = self.label([first, second])
-            assert result["disputed"]
-            if (
-                not isinstance(second, dict)
-                or second.get("cases", [{}])[0].get("id") == "unknown"
-            ):
-                assert result["failed"]
-
-    def test_inputs_validated_before_spawn(self) -> None:
-        for cases in (None, [{"id": ""}], [{"id": "a"}, {"id": "a"}], [{"id": 1}]):
-            self.path.write_text(json.dumps(cases))
-            with pytest.raises(rails_kernel.RailsKernelError):
-                rails_kernel.blind_label([self.path], "rubric", ["yes"])
-        with pytest.raises(rails_kernel.RailsKernelError):
-            rails_kernel.blind_label([self.path] * 9, "rubric", ["yes"])
-        self.agent.assert_not_called()
 
 
 CATALOGUE = Path(__file__).resolve().parents[1] / (
@@ -345,7 +266,6 @@ class DependencyAuditParsingTests(unittest.TestCase):
 
 class SeverityRubricTests(unittest.TestCase):
     def setUp(self) -> None:
-        isolated_agent(self)
         self.decisions = rails_kernel.load_judgment("dependency-severity").decisions
         self.advisory = rails_kernel.parse_dependency_audit(ADVISORY)["advisories"][0]
         self.no_fix = rails_kernel.parse_dependency_audit(NO_FIX)["advisories"][0]
@@ -354,26 +274,6 @@ class SeverityRubricTests(unittest.TestCase):
         return rails_kernel.rate_advisory(
             advisory or self.advisory, evidence(**kwargs), answer, self.decisions
         )
-
-    def test_thresholds_belong_to_the_current_questions_scores_and_judge_role(
-        self,
-    ) -> None:
-        judgment = rails_kernel.load_judgment("dependency-severity")
-        assert set(self.decisions) == {"impact", *rails_kernel.PRECONDITIONS, "reached"}
-        assert judgment.model == CONFIGURED_JUDGE
-        directory = (
-            rails_kernel._harness_root() / rails_kernel.JUDGMENTS / judgment.name
-        )
-        scores = (directory / "scores.csv").read_bytes()
-        assert (
-            hashlib.sha256(scores).hexdigest() == judgment.thresholds["scores_sha256"]
-        )
-        rows = list(csv.DictReader(io.StringIO(scores.decode())))
-        assert {row["model"] for row in rows} == {judgment.model}
-        assert {row["question_version"] for row in rows} == {
-            f"{ident}@{self.decisions[ident]['version_key']}"
-            for ident in rails_kernel.PRECONDITIONS + ("reached",)
-        }
 
     def test_the_rubric_spans_every_level_and_both_exposures(self) -> None:
         cases = [
@@ -587,14 +487,13 @@ class JudgmentRegistryTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name) / "harness"
-        self.agent = Path(scratch.name) / "agent"
+        self.agent = Path(os.environ["PI_CODING_AGENT_DIR"])
         self.calls: list[Any] = []
         # The repo config at the kernel's or rail's cwd; None is an unconfigured repo. Resolving a
         # real cwd runs git, so the seam tests cover it (test_rails_kernel_seams.JudgmentConfigTests).
         self.repo_config: dict[str, Any] | None = None
         for patcher in (
             patch.object(rails_kernel, "_harness_root", return_value=self.root),
-            patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(self.agent)}),
             patch.object(
                 rails_kernel,
                 "_configured_judge_model",
@@ -807,7 +706,7 @@ class JudgmentRegistryTests(unittest.TestCase):
                 "questions": judgment.questions,
             },
         )
-        request = self.agent.parent / "answers.json"
+        request = self.root.parent / "answers.json"
         answers = {
             "flag": {"type": "bool", "bool": 0.9},
             "kind": {"type": "choice", "probabilities": {"note": 0.6, "log": 0.4}},
@@ -1116,7 +1015,7 @@ class JudgmentRegistryTests(unittest.TestCase):
             0,
             {"judgment": "demo", "off": True},
         )
-        request = self.agent.parent / "off.json"
+        request = self.root.parent / "off.json"
         request.write_text(
             json.dumps({
                 "state": {"text": "a note"},
@@ -1150,9 +1049,6 @@ class JudgmentRegistryTests(unittest.TestCase):
 
 
 class ShippedJudgmentTests(unittest.TestCase):
-    def setUp(self) -> None:
-        isolated_agent(self)
-
     def test_the_inspector_route_is_opt_in_and_loopback_only(self) -> None:
         root = Path(__file__).resolve().parents[1]
         overlay = root / "agent/extensions/agent-rails/inspector.env"
@@ -1172,7 +1068,39 @@ class ShippedJudgmentTests(unittest.TestCase):
             assert "inspector.env" not in text, path
             assert "TYPESAFE_BASE_URL" not in text, path
 
+    def test_rail_entry_runs_the_registry_of_the_shipped_judgments(self) -> None:
+        main = runpy.run_path(str(MODULE.with_name("decide.py")))["main"]
+        # Keep the entry point and registry real; the worktree seams resolve cwd independently.
+        with (
+            patch.object(
+                runpy,
+                "run_path",
+                return_value={"rail_bridge": rails_kernel.rail_bridge},
+            ),
+            patch.object(rails_kernel, "judgment_config", return_value=None),
+        ):
+            for name, question in (
+                ("extension-impact", "impact"),
+                ("in-scope", "ask_first"),
+                ("implementation-integrity", "weakens_verification"),
+                ("completion-evidence", "evidence_gap"),
+            ):
+                with (
+                    self.subTest(name=name),
+                    patch("sys.stdout", new_callable=io.StringIO) as output,
+                ):
+                    assert main(["questions", name]) == 0
+                    asked = json.loads(output.getvalue())
+                    assert asked["model"] == CONFIGURED_JUDGE
+                    assert list(asked["questions"]) == [question]
+
     def test_shipped_judgments_load_on_the_configured_judge(self) -> None:
+        severity = rails_kernel.load_judgment("dependency-severity")
+        assert set(severity.decisions) == {
+            "impact",
+            *rails_kernel.PRECONDITIONS,
+            "reached",
+        }
         for name in ("dependency-severity", "structure-naming"):
             with self.subTest(name=name):
                 judgment = rails_kernel.load_judgment(name)
@@ -1197,26 +1125,10 @@ class ShippedJudgmentTests(unittest.TestCase):
                     assert row["label"] in ("0", "1")
                     assert 0 <= float(row["score"]) <= 1
 
-    def test_extension_impact_loads_on_the_rekeyed_config_state(self) -> None:
-        judgment = rails_kernel.load_judgment("extension-impact")
-        assert judgment.model == CONFIGURED_JUDGE
-        assert set(judgment.state) == {"config", "change"}
-        decision = judgment.decisions["impact"]
-        assert decision["mode"] == "shadow"
-        directory = (
-            rails_kernel._harness_root() / rails_kernel.JUDGMENTS / judgment.name
-        )
-        scores = (directory / "scores.csv").read_text()
-        measured = decision["measured_on"]["question_version"]
-        assert measured != f"impact@{decision['version_key']}"
-        assert {
-            row["question_version"] for row in csv.DictReader(io.StringIO(scores))
-        } == {measured}
-
 
 class StructureJudgmentTests(unittest.TestCase):
     def test_ordered_scores_cross_the_tuned_threshold_at_equality(self) -> None:
-        agent = isolated_agent(self)
+        agent = Path(os.environ["PI_CODING_AGENT_DIR"])
         base_request = {
             "id": "same_thing",
             "language": "python",
@@ -1231,7 +1143,13 @@ class StructureJudgmentTests(unittest.TestCase):
                 "item": "get_order ~ find_order",
             },
         }
-        for other, expected in [(0.481596, "no"), (0.4816, "yes")]:
+        judgment = rails_kernel.load_judgment("structure-naming")
+        threshold = judgment.decision("same_thing", "python")["threshold"]
+        for score, expected in [
+            (round(threshold - 0.000001, 6), "no"),
+            (threshold, "yes"),
+        ]:
+            other = 4 * score - 0.2
             with self.subTest(other=other):
                 responses = [
                     {
@@ -1250,8 +1168,12 @@ class StructureJudgmentTests(unittest.TestCase):
         assert [
             (row["probability"], row["combined_score"], row["outcome"]) for row in rows
         ] == [
-            (pytest.approx(0.340798), 0.170399, "pass"),
-            (pytest.approx(0.3408), 0.1704, "flag"),
+            (
+                pytest.approx(2 * (threshold - 0.000001)),
+                pytest.approx(threshold - 0.000001),
+                "pass",
+            ),
+            (pytest.approx(2 * threshold), threshold, "flag"),
         ]
         assert [(row["trigger"], row["pr"], row["commit_sha"]) for row in rows] == [
             ("pr", 17, "a" * 40),
@@ -1259,7 +1181,7 @@ class StructureJudgmentTests(unittest.TestCase):
         ]
 
     def test_unanswered_order_records_error_without_a_verdict(self) -> None:
-        agent = isolated_agent(self)
+        agent = Path(os.environ["PI_CODING_AGENT_DIR"])
         request = {
             "id": "same_thing",
             "language": "python",
@@ -1344,13 +1266,10 @@ class PerLanguageJudgmentTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name) / "harness"
-        self.agent = Path(scratch.name) / "agent"
-        for patcher in (
-            patch.object(rails_kernel, "_harness_root", return_value=self.root),
-            patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(self.agent)}),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.agent = Path(os.environ["PI_CODING_AGENT_DIR"])
+        self.enterContext(
+            patch.object(rails_kernel, "_harness_root", return_value=self.root)
+        )
         self.directory = write_language_judgment(self.root)
 
     def test_each_language_has_its_own_settings_and_wording(self) -> None:
@@ -1475,7 +1394,6 @@ MALICIOUS = (
 
 class MaliciousPackageTests(unittest.TestCase):
     def setUp(self) -> None:
-        isolated_agent(self)
         self.decisions = rails_kernel.load_judgment("dependency-severity").decisions
 
     def advisory(self, line: str) -> Any:

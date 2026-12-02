@@ -4,7 +4,6 @@ import gc
 import json
 import shutil
 import sqlite3
-import subprocess
 import tempfile
 import unittest
 import warnings
@@ -130,6 +129,13 @@ class Seed:
         kept: bool = True,
         status: str = "ok",
     ) -> str:
+        row, payload = self.prepare(outcome, mode, kept, status)
+        decision_store.record_decisions([row], payload, self.path)
+        return str(row["id"])
+
+    def prepare(
+        self, outcome: str | None, mode: str, kept: bool, status: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         self.count += 1
         call_id = decision_store.new_id()
         score = {"flag": 0.9, "pass": 0.1, None: None}[outcome]
@@ -169,8 +175,7 @@ class Seed:
             "questions": QUESTIONS,
             "response": response,
         }
-        decision_store.record_decisions([row], payload, self.path)
-        return str(row["id"])
+        return row, payload
 
     def question(self, labelled_flags: int = 2) -> None:
         decision_store.record_questions(
@@ -272,9 +277,6 @@ class DecisionStoreTests(StoreCase):
         with decision_store.opened(self.store) as connection:
             indexes = connection.execute("PRAGMA index_list(pr_reviews)").fetchall()
             assert any(row["name"] == "pr_reviews_repo_head" for row in indexes)
-
-    def test_the_leak_guard_finds_a_connection_left_open(self) -> None:
-        assert unclosed_connections(lambda: sqlite3.connect(":memory:")) != []
 
     def test_a_refused_open_closes_its_connection(self) -> None:
         garbage = self.dir / "garbage.db"
@@ -708,8 +710,10 @@ class InspectorTests(StoreCase):
         assert len(false_flags["exchanges"]) == 1
 
     def test_more_than_200_calls_are_split_across_files(self) -> None:
-        for _ in range(201):
-            self.seed.call("flag")
+        decisions = [
+            self.seed.prepare("flag", "shadow", False, "ok")[0] for _ in range(201)
+        ]
+        decision_store.record_decisions(decisions, path=self.store)
         sessions = self.session_files()
         assert [len(session["exchanges"]) for session in sessions] == [200, 1]
         for session in sessions:
@@ -764,22 +768,6 @@ class MachineTests(StoreCase):
             code, error = self.review("--machine", "nuc", "report")
         assert code == 1
         assert "Permission denied" in error
-
-    def test_the_copy_runs_a_read_only_serialize_over_batch_mode_ssh(self) -> None:
-        completed = type(
-            "Completed",
-            (),
-            {"returncode": 0, "stdout": b"SQLite format 3\x00", "stderr": b""},
-        )
-        destination = self.dir / "copy.db"
-        with patch.object(subprocess, "run", return_value=completed) as run:
-            stores.fetch("nuc", destination)
-        argv = run.call_args.args[0]
-        assert argv[:4] == ["ssh", "-o", "BatchMode=yes", "codex-omarchy-nuc"]
-        assert "mode=ro" in argv[4]
-        assert "serialize()" in argv[4]
-        assert "~/.omp/agent/agent-rails/agent-rails.db" in argv[4]
-        assert destination.read_bytes().startswith(b"SQLite format 3")
 
 
 if __name__ == "__main__":

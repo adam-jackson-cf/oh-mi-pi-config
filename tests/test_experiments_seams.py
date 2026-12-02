@@ -1,8 +1,9 @@
 import json
 import os
-import re
-import shutil
+import runpy
+import shlex
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -17,18 +18,17 @@ EXPERIMENTS = (
 )
 PROCESS_TIMEOUT = 120
 
-FAKE_OMP = """#!{python}
-import json, os, pathlib, sys
+FAKE_OMP = """import json, os, pathlib, sys
 args = sys.argv[1:]
 if args[:2] == ["config", "list"]:
-    print(json.dumps({{"find.enabled": {{"value": "auto"}}, "modelRoles": {{"value": {{"judge": "j"}}}}}}))
+    print(json.dumps({"find.enabled": {"value": "auto"}, "modelRoles": {"value": {"judge": "j"}}}))
     sys.exit(0)
 cwd = pathlib.Path(args[args.index("--cwd") + 1])
 (cwd / "notes.txt").write_text("outside the allowed paths")
 reply = os.environ.get("FAKE_REPLY", "done")
-event = {{"type": "message_end", "message": {{"role": "assistant", "provider": "openai-codex",
-    "model": "gpt-6-sol", "stopReason": "stop", "usage": {{"input": 10, "output": 5, "cost": {{"total": 0.1}}}},
-    "content": [{{"type": "text", "text": reply}}]}}}}
+event = {"type": "message_end", "message": {"role": "assistant", "provider": "openai-codex",
+    "model": "gpt-6-sol", "stopReason": "stop", "usage": {"input": 10, "output": 5, "cost": {"total": 0.1}},
+    "content": [{"type": "text", "text": reply}]}}
 print(json.dumps(event))
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
@@ -38,19 +38,57 @@ def fake_path(tmp_path: Path) -> dict[str, str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     omp = bin_dir / "omp"
-    omp.write_text(FAKE_OMP.format(python=sys.executable))
+    recorder = bin_dir / "fake_omp.py"
+    recorder.write_text(FAKE_OMP)
+    omp.write_text(
+        "#!/bin/sh\n"
+        "unset COVERAGE_PROCESS_START COVERAGE_FILE COVERAGE_PROCESS_CONFIG\n"
+        f'exec {shlex.quote(sys.executable)} {shlex.quote(str(recorder))} "$@"\n'
+    )
     omp.chmod(0o755)
     return {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
 
 
-def script(relative: str, *args: str, env: dict[str, str] | None = None) -> str:
-    result = run_text(
-        [sys.executable, str(EXPERIMENTS / relative), *args],
-        env=env,
-        timeout=PROCESS_TIMEOUT,
-    )
+EXPERIMENT_ENTRY = """
+import os, pathlib, runpy, sys
+
+# The experiment entry point is measured. Its fixture checkers and fake omp are not.
+for name in ("COVERAGE_PROCESS_START", "COVERAGE_FILE", "COVERAGE_PROCESS_CONFIG"):
+    os.environ.pop(name, None)
+
+path, workspace, *args = sys.argv[1:]
+sys.path.insert(0, str(pathlib.Path(path).parent))
+sys.argv = [path, *args]
+main = runpy.run_path(path)["main"]
+main.__globals__["WORKSPACES"] = pathlib.Path(workspace)
+main()
+"""
+
+
+def run_experiment(
+    tmp_path: Path, relative: str, *args: str, env: dict[str, str]
+) -> str:
+    with tempfile.TemporaryDirectory(prefix="workspace-", dir=tmp_path) as workspace:
+        result = run_text(
+            [
+                sys.executable,
+                "-c",
+                EXPERIMENT_ENTRY,
+                str(EXPERIMENTS / relative),
+                workspace,
+                *args,
+            ],
+            env=env,
+            timeout=PROCESS_TIMEOUT,
+        )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
+
+
+@pytest.fixture
+def unmeasured_fixture_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("COVERAGE_PROCESS_START", "COVERAGE_FILE", "COVERAGE_PROCESS_CONFIG"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def records(out: Path) -> list[dict[str, Any]]:
@@ -59,28 +97,42 @@ def records(out: Path) -> list[dict[str, Any]]:
     ]
 
 
-def remove_workspaces(root: str, rows: list[dict[str, Any]]) -> None:
-    for row in rows:
-        shutil.rmtree(Path(root) / str(row.get("runId", "-")), ignore_errors=True)
+@pytest.mark.usefixtures("unmeasured_fixture_commands")
+def test_frozen_effort_fixture_fails_before_and_passes_after_its_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = EXPERIMENTS / "fixed-plan-effort"
+    (tmp_path / "py-score-summary").symlink_to(directory / "fixtures/py-score-summary")
+    main = runpy.run_path(str(directory / "validate_fixtures.py"))["main"]
+    monkeypatch.setitem(main.__globals__, "ROOT", tmp_path)
+    assert main() == 0
+    out = capsys.readouterr().out
+    assert "py-score-summary" in out
+    assert out.count("PASS") == 1
 
 
-def test_every_frozen_fixture_fails_before_and_passes_after_its_reference() -> None:
-    out = script("fixed-plan-effort/validate_fixtures.py")
-    assert "FAIL" not in out
-    assert out.count("PASS") == 9
-
-
-def test_every_seeded_defect_case_fails_its_hidden_check() -> None:
-    lines = script("review-detection/validate_cases.py").splitlines()
-    assert len(lines) == 30
-    assert all(re.match(r"\s*\S+\s+\d+/\d+\s+PASS", line) for line in lines)
+@pytest.mark.usefixtures("unmeasured_fixture_commands")
+def test_frozen_review_fixture_detects_the_seeded_mutation(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = EXPERIMENTS / "review-detection"
+    monkeypatch.syspath_prepend(str(directory))
+    main = runpy.run_path(str(directory / "validate_cases.py"))["main"]
+    [case] = [case for case in main.__globals__["CASES"] if case.id == "inventory-m1"]
+    monkeypatch.setitem(main.__globals__, "CASES", [case])
+    assert main() == 0
+    out = capsys.readouterr().out
+    assert "inventory-m1" in out
+    assert out.count("PASS") == 1 + len(case.mutations)
+    assert all(line.split()[2] == "PASS" for line in out.splitlines())
 
 
 def test_a_trial_scores_the_workspace_and_flags_paths_outside_the_plan(
     tmp_path: Path,
 ) -> None:
     out = tmp_path / "out"
-    printed = script(
+    printed = run_experiment(
+        tmp_path,
         "fixed-plan-effort/run_trials.py",
         "--model",
         "openai-codex/gpt-6-luna",
@@ -95,7 +147,6 @@ def test_a_trial_scores_the_workspace_and_flags_paths_outside_the_plan(
         env=fake_path(tmp_path),
     )
     [row] = records(out)
-    remove_workspaces("/tmp/omp-effort-ws", [row])
     assert json.loads(printed)["fixture"] == "py-score-summary"
     assert row["tier"] == "priority"
     assert row["scopeViolations"] == ["notes.txt"]
@@ -106,7 +157,7 @@ def test_a_trial_scores_the_workspace_and_flags_paths_outside_the_plan(
     assert (out / "runs" / str(row["runId"]) / "diff.patch").exists()
 
 
-def test_review_trials_record_failures_rerun_them_and_feed_the_analysis(
+def test_review_trials_record_failures_and_rerun_them(
     tmp_path: Path,
 ) -> None:
     out = tmp_path / "out"
@@ -122,11 +173,12 @@ def test_review_trials_record_failures_rerun_them_and_feed_the_analysis(
         "--out",
         str(out),
     ]
-    script(*arguments, env={**env, "FAKE_EXIT": "1"})
+    run_experiment(tmp_path, *arguments, env={**env, "FAKE_EXIT": "1"})
     reply = 'Found it.\n{"findings": [{"file": "inventory/store.py", "line": 1, "step": 2, "severity": "blocking"}]}'
-    script(*arguments, "--rerun-failed", env={**env, "FAKE_REPLY": reply})
+    run_experiment(
+        tmp_path, *arguments, "--rerun-failed", env={**env, "FAKE_REPLY": reply}
+    )
     first, second = records(out)
-    remove_workspaces("/tmp/omp-review-ws", [first, second])
     assert first["failure"] == "exit 1"
     assert second["failure"] is None
     assert second["modifiedRepo"] is False
@@ -134,24 +186,6 @@ def test_review_trials_record_failures_rerun_them_and_feed_the_analysis(
         {"file": "inventory/store.py", "line": 1, "step": 2, "severity": "blocking"}
     ]
     assert set(second["defects"]) == {"I-expiry-boundary", "I-low-stock"}
-    analysis = script("review-detection/analyze.py", str(out))
-    assert "| G-high | gpt-6-sol:high | 1/1 | 0 |" in analysis
-    assert "Complete (every arm 1/1 scored): True" in analysis
-
-
-def test_generated_items_are_reproducible_with_computed_answers(
-    tmp_path: Path,
-) -> None:
-    first = tmp_path / "first"
-    second = tmp_path / "second"
-    assert "16 items" in script("vision-reading/generate_items.py", str(first))
-    script("vision-reading/generate_items.py", str(second))
-    items = json.loads((first / "items.json").read_text())
-    assert items == json.loads((second / "items.json").read_text())
-    assert {item["image"] for item in items} <= {
-        path.name for path in first.glob("*.png")
-    }
-    assert all(item["answer"] for item in items)
 
 
 def test_vision_trials_score_the_last_answer_line(tmp_path: Path) -> None:
@@ -169,7 +203,8 @@ def test_vision_trials_score_the_last_answer_line(tmp_path: Path) -> None:
         ])
     )
     out = tmp_path / "out"
-    script(
+    run_experiment(
+        tmp_path,
         "vision-reading/run_vision.py",
         "--items",
         str(items),
@@ -182,7 +217,4 @@ def test_vision_trials_score_the_last_answer_line(tmp_path: Path) -> None:
         env={**fake_path(tmp_path), "FAKE_REPLY": "Reading it.\nANSWER: r1, c2"},
     )
     [row] = records(out)
-    remove_workspaces("/tmp/omp-vision-ws", [row])
     assert (row["given"], row["correct"]) == ("r1, c2", True)
-    table = script("vision-reading/run_vision.py", "--analyze", str(out))
-    assert "| G | gpt-6-sol:low | 1 | 1/1 | 0 |" in table

@@ -1,11 +1,12 @@
+import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import pytest
-from test_device_rollout import HOSTS, MODULE, PIN, rollout
 
 from guardrails.host.process import run_text
 
@@ -13,6 +14,24 @@ pytestmark = pytest.mark.seam
 
 
 PROCESS_TIMEOUT = 60
+MODULE = Path(__file__).resolve().parents[1] / "scripts/device_rollout.py"
+spec = importlib.util.spec_from_file_location("device_rollout", MODULE)
+assert spec is not None
+assert spec.loader is not None
+rollout = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rollout)
+
+CI_HOST = "fixture-ci"
+CI_TIMEOUT = 90
+CI_RUNNERS = {
+    "remoteBase": "~/.omp",
+    "roles": {
+        "ci-gate": {"kind": "ci-gate", "host": CI_HOST, "timeout": CI_TIMEOUT},
+        "github-actions": {"kind": "github-actions", "timeout": 60},
+    },
+}
+INFISICAL = {"project": "test-project", "environment": "test-env"}
+PIN = "1.2.3"
 
 
 class RunnerConfigTests(unittest.TestCase):
@@ -25,7 +44,7 @@ class RunnerConfigTests(unittest.TestCase):
                 base=Path(base),
             )
             deployment = rollout.Rollout(
-                {"ciRunners": HOSTS["ciRunners"], "infisical": HOSTS["infisical"]},
+                {"ciRunners": CI_RUNNERS, "infisical": INFISICAL},
                 machine,
                 check=True,
                 pin=PIN,
@@ -54,7 +73,7 @@ class RunnerConfigTests(unittest.TestCase):
             document = json.loads(written)
             assert document["schemaVersion"] == 1
             assert sorted(document["runners"]) == ["ci-gate", "github-actions"]
-            assert document["runners"]["ci-gate"]["timeout"] == 2400
+            assert document["runners"]["ci-gate"]["timeout"] == CI_TIMEOUT
             target.write_text("{}")
             deployment.runners("dev", 0)
             assert deployment.rows[-1][5] == "stale"
@@ -66,7 +85,11 @@ class RunnerConfigTests(unittest.TestCase):
             result = run_text(
                 [sys.executable, str(cli), "submit", "github-actions", "o/r", "a" * 40],
                 check=False,
-                env={"PATH": "/usr/bin:/bin", "OMP_CI_RUNNERS": str(target)},
+                env={
+                    **os.environ,
+                    "PATH": "/usr/bin:/bin",
+                    "OMP_CI_RUNNERS": str(target),
+                },
                 timeout=PROCESS_TIMEOUT,
             )
             assert result.returncode == 0
@@ -77,10 +100,10 @@ class RunnerConfigTests(unittest.TestCase):
             Path(home, ".omp").mkdir()
             document = json.dumps(
                 rollout.runner_document(
-                    HOSTS["ciRunners"],
-                    "codex-omarchy-nuc",
+                    CI_RUNNERS,
+                    CI_HOST,
                     "~/.omp",
-                    HOSTS["infisical"],
+                    INFISICAL,
                 )
             )
             result = run_text(
