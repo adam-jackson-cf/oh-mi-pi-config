@@ -23,9 +23,6 @@
 !.github/
 .github/*
 !.github/dependabot.yml
-!.github/workflows/
-.github/workflows/*
-!.github/workflows/ci-quality-gates.yml
 
 !scripts/
 scripts/*
@@ -233,11 +230,6 @@ tests/fixtures/*
 !.omp/
 .omp/*
 !.omp/lsp.json
-
-!.devcontainer/
-.devcontainer/*
-!.devcontainer/devcontainer.json
-!.devcontainer/Containerfile
 
 # Orca chat styling: injected CSS, palettes, harness and the matching theme plugin.
 !orca-plugins/

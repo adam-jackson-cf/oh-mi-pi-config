@@ -1,4 +1,0 @@
-{
-  "build": { "dockerfile": "Containerfile" },
-  "postCreateCommand": "bash scripts/install-quality-gates.sh"
-}

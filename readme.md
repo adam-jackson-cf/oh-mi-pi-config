@@ -136,8 +136,8 @@ integrity. Git runs the repo hook,
 which runs `commands.commit` once. Any finding blocks the commit. Scope exclusions come from
 the config, and checks run without baselines.
 `guardrails check --all` scans the whole repository only on the owner's request.
-Qualify the PR head before triggering its CI run. A ready GitHub Actions PR runs CI again
-on an update. For `ci-gate`, submit the qualified head if automatic polling has yet to start a run.
+Qualify the PR head before triggering its CI run. Submit the qualified head to
+`ci-gate` if automatic polling has yet to start a run.
 Integrating existing commits by merge, rebase, cherry-pick, revert or pull runs no harness check.
 Rails block hook bypass flags and settings (`--no-verify`,
 `-n`, `core.hooksPath`) on Git commands. They also block standalone executable-shell assignment,
@@ -147,8 +147,8 @@ assignments. Inherited external shell state is outside this guarantee.
 This repository's hook is `.githooks/pre-commit`, which runs exactly the config's `commands.commit`
 (`bash scripts/run-ci-quality-gates.sh --tier commit`). Set up every clone with
 `bash scripts/install-quality-gates.sh`: it installs the locked Bun and uv dependencies and sets
-`core.hooksPath` to `.githooks`. The devcontainer's `postCreateCommand` and the GitHub Actions
-workflow run it. The relative path makes every worktree that shares the clone's
+`core.hooksPath` to `.githooks`. The `ci-gate` service runs it through its
+`post_create` command. The relative path makes every worktree that shares the clone's
 `.git/config` run its own `.githooks/pre-commit`. Both gate tiers fail when `core.hooksPath` is
 not `.githooks` or the hook differs from the expected text. Run the formatters with
 `bash scripts/run-ci-quality-gates.sh --tier commit --fix`.
@@ -246,8 +246,9 @@ The fleet deploys from `main`. After a PR merges, the rollout starts the NUC's
 [`omp-config-pull.service`](scripts/systemd/omp-config-pull.service) and checks that
 `deployment.json` records the `origin/main` revision. The
 [`omp-config-pull.timer`](scripts/systemd/omp-config-pull.timer) also runs it daily.
-The service runs [`scripts/omp_config_sync.py`](scripts/omp_config_sync.py) from a
-separate source checkout. Never run Git in or copy directly into the NUC's `~/.omp`.
+The service runs [`scripts/omp_config_sync.py`](scripts/omp_config_sync.py) from
+`~/Projects/tools/oh-mi-pi-config`, a separate source checkout on `main` that tracks
+`origin/main`. Never run Git in or copy directly into the NUC's `~/.omp`.
 
 `hosts/<hostname>/` supplies each host's overlay. The sync script uses the lowercase short
 hostname and installs that overlay relative to the runtime root. An overlay file takes
@@ -256,11 +257,6 @@ precedence over a base file at the same path. For example,
 `agent/rules/projects-folder.md` on the NUC. The `hosts/` tree itself is excluded from
 deployment. Installed overlay files use the same hash checks, private backups, and retirement
 rules as base files.
-
-For the one-time cutover, pause the timer and complete any pending sync before switching the
-separate NUC source checkout to track `origin/main`. Keep the previously deployed commit
-reachable in that checkout and retain the existing sync state. Run the rollout and confirm the
-NUC reports the new revision before resuming the timer.
 
 Only the `~/.agents` checkout on mac-cf2 is a rollout target. Judge-key provisioning and the find
 canary run on devices that run omp.
@@ -290,13 +286,13 @@ ci-gate logs OWNER/REPO SHA
 After the job passes, confirm that GitHub shows `nuc-ci` as successful on that
 SHA. The daemon publishes the commit status asynchronously.
 
-The service's `repos.toml` defines the command, dependency audit, and 300-second
-`budget_seconds` for this repository. The devcontainer supplies the image and
-dependency setup. When the service restores an environment snapshot, its gate
+[adam-jackson-cf/ci-gate](https://github.com/adam-jackson-cf/ci-gate) owns the
+image spec at `containers/oh-mi-pi-config/Containerfile`. Its `repos.toml` defines
+the `post_create` setup, gate command, dependency audit, and 300-second
+`budget_seconds` for this repository. When the service restores an environment snapshot, its gate
 command configures `core.hooksPath` before running
 `bash scripts/run-ci-quality-gates.sh --tier ci`. The CI tier runs T1 and T2,
-checks coverage, and reports timing. Bun and Pytest T2 run concurrently.
-Pytest reserves three CPUs for the overlap and uses at least one worker.
+checks coverage, and reports timing.
 
 ### GitHub Actions
 
@@ -304,16 +300,6 @@ For repositories that configure `github-actions`, run `gh pr ready <number>`
 if the PR is a draft. Watch with `gh pr checks <number> --watch` and use
 `gh pr view <number> --json headRefOid,statusCheckRollup` to confirm the
 required check passed on the exact head.
-
-`.github/workflows/ci-quality-gates.yml` runs when a PR is marked ready for review,
-updated, or reopened. Jobs skip draft PRs. The workflow also supports manual dispatch
-and runs weekly on Monday at 04:23 UTC. Jobs cache uv and Bun downloads between runs.
-The required merge context remains `nuc-ci`.
-Dispatch manually from Actions → CI quality gates → Run workflow, or:
-
-```sh
-gh workflow run ci-quality-gates.yml --repo adam-jackson-cf/oh-mi-pi-config --ref main
-```
 
 ## Python checks
 
@@ -347,13 +333,13 @@ whole repository in the commit tier, with `--locked` so a stale `uv.lock` fails 
 The commit tier runs the hook check, checks for unstaged files, runs the whole-repo static
 checks and dependency audit, runs all T1 and the T2 frameworks reached by staged paths,
 and checks paths. The CI tier checks the hook, runs all T1 and T2 with coverage, and checks
-coverage and paths. T2 runs Bun and pytest sequentially so each can use the CPU allocation without
-competing with the other framework. The CI tier prints wall times for T1, T2, coverage, paths, and
+coverage and paths. T2 splits the available CPUs across Bun and pytest when both run in parallel.
+The CI tier prints wall times for T1, T2, coverage, paths, and
 the full run. Coverage floors are 82% line and 83% branch.
 `scripts/check_coverage.py` joins coverage.py's Python statements with Bun's TypeScript lines
 and the Node V8 lines of owned scripts that a Bun test runs under Node, such as the anti-slop
 oxlint plugin under the real linter, for the line floor and uses Python branches for the branch
-floor. The CI image installs uv by hash and the devcontainer setup syncs the locked environment.
+floor. The CI image installs uv by hash and the `post_create` command syncs the locked environment.
 
 ## Repository map
 
@@ -383,5 +369,4 @@ floor. The CI image installs uv by hash and the devcontainer setup syncs the loc
 - `agent/lsp.json` — LSP configuration.
 - `scripts/check_paths.py` — repo-owned source allowlist and test-layout checks retained for repo CI.
   Path arguments are relative to the working directory; no arguments checks all tracked files.
-- `.devcontainer/` — pinned gate image and dependency installation.
 - `.gitignore` — canonical-source allowlist and runtime-state boundary.
