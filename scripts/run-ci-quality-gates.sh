@@ -87,6 +87,9 @@ run_paths() (
 )
 
 if [[ "$tier" == ci ]]; then
+  # CI uses pre-synced .venv and .venv-engine offline. A fresh checkout can have
+  # newer mtimes than the restored environments and otherwise trigger a rebuild.
+  export UV_OFFLINE=1 UV_NO_SYNC=1
   coverage="$scratch/coverage"
   mkdir "$coverage"
   phase=$SECONDS

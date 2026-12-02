@@ -341,6 +341,21 @@ def test_numeric_image_users_map_both_containers_and_log_diagnostics(
         assert argv[argv.index("--userns=keep-id:uid=1001,gid=1001") + 1] == "-v"
 
 
+def test_uv_offline_no_sync_applies_only_to_the_offline_gate(
+    gate_test: Harness,
+) -> None:
+    gate_test.source(gate_test.config())
+    assert gate.execute(gate_test.job, gate_test.metadata()) == 0
+    online, offline = [
+        argv for argv in gate_test.commands if argv[:2] == ["podman", "run"]
+    ]
+    assert "--network=none" not in online
+    assert "--network=none" in offline
+    for setting in ("UV_OFFLINE=1", "UV_NO_SYNC=1"):
+        assert setting not in online
+        assert offline[offline.index(setting) - 1] == "-e"
+
+
 def test_infrastructure_failures_are_errors(gate_test: Harness) -> None:
     for attribute, value, message in (
         ("build_code", 1, "Image build failed"),

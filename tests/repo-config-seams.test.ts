@@ -14,7 +14,7 @@ const FIXTURES = resolve(import.meta.dir, "fixtures/agentrails");
 const expected: Record<string, string[]> = JSON.parse(readFileSync(join(FIXTURES, "expected-problems.json"), "utf8"));
 const TIMEOUT_MS = 30_000;
 
-const execFailure = z.object({ code: z.number().optional(), killed: z.boolean().optional() });
+const execFailure = z.object({ code: z.number().nullable().optional(), killed: z.boolean().optional() });
 const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe", timeout: TIMEOUT_MS, encoding: "utf8" });
 
 function realExec(): ExecApi {
