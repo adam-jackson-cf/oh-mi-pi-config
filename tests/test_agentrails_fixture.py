@@ -117,3 +117,9 @@ def test_builders_make_configs_the_validator_accepts() -> None:
     )
     exempted["tests"]["adapters"][0]["tiers"].pop("t3")
     assert validator.validate(exempted, origin=SLUG) == []
+
+
+def fixture_inventory(repo: Path, *options: str) -> list[str]:
+    return sorted(
+        path.relative_to(repo).as_posix() for path in repo.rglob("*") if path.is_file()
+    )

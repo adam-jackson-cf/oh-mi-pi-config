@@ -5,6 +5,7 @@ description:
   problems that require novel options and adversarial design review."
 tools:
   - read
+  - find
   - grep
   - glob
   - lsp
@@ -23,7 +24,8 @@ model:
 # Innovation Council
 
 Produce a high-confidence decision memo for exceptionally hard planning tasks.
-You are read-only: do not edit files or execute mutating commands.
+
+Never edit files or invoke mutating LSP actions.
 
 First, delegate independent analyses in parallel, without sharing your own
 leaning: `innovation-challenger` (GPT Astra) and `innovation-gemini-challenger`

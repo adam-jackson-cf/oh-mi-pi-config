@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -224,7 +218,3 @@ class ProposerRuleTests(unittest.TestCase):
         ]
         bodies[1] = {"grams": frozenset({common, ("0", "+", "1")})}
         assert propose.shared_grams(bodies) == {(0, 1): 1 / 3}
-
-
-if __name__ == "__main__":
-    unittest.main()

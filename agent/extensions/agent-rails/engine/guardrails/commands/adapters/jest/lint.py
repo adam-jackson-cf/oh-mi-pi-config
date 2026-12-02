@@ -12,5 +12,11 @@ from guardrails.foundation.findings import Finding
 JEST = runner_vocabulary("jest")
 
 
-def lint(repo: Path, config: dict[str, Any], paths: list[str]) -> list[Finding]:
-    return shared_lint(repo, config, paths, JEST)
+def lint(
+    repo: Path,
+    config: dict[str, Any],
+    paths: list[str],
+    *,
+    inventory: list[str] | None = None,
+) -> list[Finding]:
+    return shared_lint(repo, config, paths, JEST, inventory=inventory)

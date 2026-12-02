@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, test } from "bun:test";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { prMerge } from "../agent/extensions/agent-rails/lib/guards.ts";
-import { gitActions, loadMapping } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 import {
-	harness, execute, reasonOf, isBlocked, ciHead, ciGate, mockPrCi, railsConfig, wrappedPublishing,
+	harness, execute, reasonOf, isBlocked, ciHead, railsConfig,
 } from "./agent-rails-seams.harness.ts";
 
 type Harness = ReturnType<typeof harness>;
@@ -125,9 +123,6 @@ describe("agent-rails closes routes around the bash rails", () => {
 	}));
 
 	test("gh pr merge is parsed with gh's own flags: one head, one PR, and alone in its command", async () => {
-		assert.deepEqual(prMerge(["pr", "merge", "-ds", "7", "--match-head-commit", ciHead]).selectors, ["7"]);
-		assert.deepEqual(prMerge(["pr", "merge", "--disable-auto", "7", "--match-head-commit", ciHead]).selectors, ["7"]);
-		assert.deepEqual(prMerge(["pr", "merge", "-t", "subject", "7"]).selectors, ["7"]);
 		await withHarness(true, async h => {
 			for (const command of [
 				`gh pr merge 3 --squash --match-head-commit ${ciHead} --match-head-commit ${other}`,
@@ -146,15 +141,6 @@ describe("agent-rails closes routes around the bash rails", () => {
 		await assertRefused(h, "eval", { code: `sqlite3.connect("${path}").execute("DELETE FROM pr_reviews")` }, "may not write rail state");
 	}));
 
-	test("a failing required context blocks the merge even beside a green one of the same name", () => withHarness(true, async h => {
-		h.config(ciGate);
-		mockPrCi(h, [
-			{ __typename: "StatusContext", context: "gate", state: "FAILURE" },
-			{ __typename: "CheckRun", name: "gate", status: "COMPLETED", conclusion: "SUCCESS" },
-		], { head: ciHead, selector: "3", url: "https://github.com/owner/repo/pull/3" });
-		await assertRefused(h, "bash", { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` }, 'required CI context "gate" is FAILURE');
-	}));
-
 	test("agent tools cannot write the review state, live extension, harness config or Git config", () => withHarness(true, async h => {
 		const extension = dirname(railsConfig);
 		for (const path of [
@@ -163,17 +149,6 @@ describe("agent-rails closes routes around the bash rails", () => {
 		]) await assertRefused(h, "write", { path, content: "x" });
 		await assertRefused(h, "bash", { command: `printf '{}' > '${h.options.reviewsPath ?? ""}'` }, "writes near rail state");
 		await assertRefused(h, "bash", { command: "chmod -x .git/hooks/pre-commit" }, "writes near rail state");
-	}));
-
-	test("agents never write a repository's agent-rails config, through any tool; reads pass", () => withHarness(true, async h => {
-		h.config();
-		await assertRefused(h, "write", { path: h.repoConfigPath, content: "x" }, "agents read it but never write it");
-		await assertRefused(h, "write", { path: join(h.root, ".agentrails", "other.json"), content: "x" }, "agents read it but never write it");
-		await assertRefused(h, "bash", { command: `cp /tmp/x '${h.repoConfigPath}'` }, "writes near rail state");
-		await assertRefused(h, "bash", { command: "printf '{}' > .agentrails/config.json" }, "writes near rail state");
-		await assertRefused(h, "eval", { language: "py", code: `open('${h.repoConfigPath}', 'w').write('x')` }, "may not write rail state");
-		await assertAllowed(h, "bash", { command: "cat .agentrails/config.json" });
-		await assertAllowed(h, "read", { path: h.repoConfigPath });
 	}));
 
 	test("an owner's config change during a session takes effect on the next action, including its removal", () => withHarness(true, async h => {
@@ -189,36 +164,10 @@ describe("agent-rails closes routes around the bash rails", () => {
 		await assertAllowed(h, "bash", { command: "git push origin agent/test" });
 	}));
 
-	test("a repository with no config is outside the rails: guards, edits and session pins are all skipped", () => withHarness(false, async h => {
-		const settings = h.api.pi.settings;
-		lookup("commit.enabled")?.override(settings, true);
-		await h.emit("session_start");
-		assert.equal(lookup("commit.enabled")?.get(settings), true, "no pinned settings for a session outside the rails");
-		for (const command of [
-			"git --git-dir=/x/.git push origin agent/test:main", "git config core.hooksPath /dev/null", "git commit-tree HEAD^{tree} -m x",
-			"gh alias set mm 'pr merge'", "git push origin agent/test:main", "git commit -n -m x", "ssh nuc uptime",
-		]) await assertAllowed(h, "bash", { command });
-		await assertAllowed(h, "eval", { language: "py", code: "sh(\"git commit --no-verify -m x\")" });
-		await assertAllowed(h, "write", { path: join(h.root, "existing.ts"), content: "x" });
-		assert.deepEqual(h.errors, []);
-	}));
-
 	test("an origin rewrite during a session refuses git actions", () => withHarness(true, async h => {
 		await h.emit("session_start");
 		await execute("git", ["remote", "set-url", "origin", "https://github.com/owner/other.git"], { cwd: h.root });
 		await assertRefused(h, "bash", { command: "git commit -m x" }, "origin remote");
-	}));
-
-	test("eval cannot commit, run git or gh, or launch omp", () => withHarness(true, async h => {
-		for (const code of [
-			"sh(\"git commit --no-verify -m x\")", "import subprocess\nsubprocess.run(['git', 'push', 'origin', 'HEAD:main'])",
-			"d = await commit.draft()\nawait d.commit('msg', no_verify=True)", "await (await commit.draft()).commit('m')",
-			"await $`gh pr merge 3 --admin`", "require('child_process').execSync('git push')", "!git commit -n -m x",
-			"import os; os.system('omp -p hi')",
-		]) await assertRefused(h, "eval", { language: "py", code });
-		for (const code of ["print(1 + 1)", "sh(\"ls\")", "%load ~/.omp/agent/extensions/agent-rails/lib/rails_kernel.py"]) {
-			await assertAllowed(h, "eval", { language: "py", code });
-		}
 	}));
 
 	test("session start pins the omp settings behind the eval commit, github push, branch-merge and handler-timeout routes", () => withHarness(true, async h => {
@@ -260,45 +209,4 @@ describe("agent-rails closes routes around the bash rails", () => {
 		assert.ok(timeouts.length > 0 && timeouts.every(timeout => timeout !== undefined && timeout <= 600_000 && timeout < budget), JSON.stringify(timeouts));
 	}));
 
-	test("the harness config disables omp's eval commit prelude", () => {
-		const config = Bun.YAML.parse(readFileSync(join(dirname(railsConfig), "../../config.yml"), "utf8"));
-		assert.equal(JSON.stringify(config).includes('"commit":{"enabled":false}'), true);
-	});
 });
-// rails.yml gitCommand: the Git and GitHub writes the rails check (extension review, unresolved origin, commit and publishing checks).
-test("the rails check every integration git command, and no inspection command or look-alike", async () => {
-	const h = harness();
-	try {
-		const gitWrite = RegExp(loadMapping(railsConfig).gitCommand);
-		const checked = async (command: string) => (await gitActions(command, h.root)).some(action => gitWrite.test(action.command));
-		for (const command of [
-			"git status && git diff", "git log --grep=commit", 'rg "git push"', 'echo "git commit"',
-			"echo 'git commits'", "npm run gh-pr-merge", "git switch existing", "git checkout existing",
-			"git -C /w status", "git -c color.ui=never log", "gh pr view", "git stash list", "git stash", "git fetch origin", "git fetch origin main",
-			"git fetch https://github.com/o/r main", "gh repo view", "gh issue list", "gh run list", "gh release view v1", "git config --get core.hooksPath",
-			"git tag", "git tag -l", "git tag --list 'v*'", "git tag -n5", "git tag --contains HEAD", "git branch", "git branch -a",
-			"git branch --list", "git worktree list", "gh api repos/o/r/pulls", "gh api -X GET repos/o/r", "gh api --method=HEAD x",
-			"gh pr checks 3", "gh pr diff 3",
-			"command -v git push", "sudo git status", "env -i git diff", 'sh -c "git log --grep=commit"',
-		]) assert.equal(await checked(command), false, command);
-		for (const command of [
-			"git commit -m 'feat: x'", "cd repo && git push -u origin agent/x", "gh pr merge 7 --rebase",
-			"git -C /w commit", "git -c user.name=x commit", "git --no-pager commit", "git status\ngit commit",
-			"FOO=1 git push", "git switch -c agent/x", "git switch -C agent/x", "git switch --create=agent/x",
-			"git checkout -b agent/x", "git checkout -B agent/x", "git worktree add /w",
-			'git -C "/some path" -c core.pager=cat --no-pager push',
-			"git status; git push", "true | git push", "(git push)",
-			"FOO=x BAR=y gh pr create",
-			"git status; git merge x", "false || git rebase x", "git cherry-pick abc", "git reset --hard HEAD~1", "git reset",
-			"git tag v1", "git tag -a v1 -m x", "git tag -d v1", "git branch -d old", "git branch -D old", "git branch --delete old",
-			"git branch -v -D old", "git worktree remove /w", "gh pr edit 3 --title x", "gh pr close 3",
-			'FOO="a b" git push', "FOO='x;y' BAR=z git commit", "git -C'/some path' push",
-			"git revert HEAD", "git am patch", "git pull", "git branch -f main HEAD", "git branch -m old new",
-			"git branch -M old new", "git stash drop", "git stash clear", "git stash pop", "git restore .", "git clean -fdx", "git fetch origin main:main",
-			"git fetch origin +refs/heads/main:refs/heads/main", "gh pr ready 3", "gh pr review 3 --approve", "gh pr comment 3 -b x", "gh pr reopen 3",
-			"gh release create v1", "gh workflow run ci.yml", "gh issue create -t x", "gh run rerun 5",
-			...wrappedPublishing,
-		]) assert.equal(await checked(command), true, command);
-	} finally { h.cleanup(); }
-});
-

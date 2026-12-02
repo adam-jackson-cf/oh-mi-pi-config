@@ -2,7 +2,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { z, type ExtensionAPI, type ExtensionContext, type ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 import {
-	SECTION_SKILL, SETUP_SECTIONS, checkConfig, checkFile, checkSection, deleteDraft, draftGaps, draftPath, emptyDraft, engineChecked, ensureRepoExcludes,
+	SECTION_SKILL, SETUP_SECTIONS, checkFile, checkSection, deleteDraft, draftGaps, draftPath, emptyDraft, engineChecked, ensureRepoExcludes,
 	neededApprovals, readDraft, runConfigCheck, skillScope, skillVersion, writeConfig, writeDraft, type ConfigCheck, type Draft, type NeededApproval, type SetupSection,
 } from "./config-writer.ts";
 import { QUESTIONNAIRE_VERSION, runQuestionnaire, type CiContext, type QaEnv, type QaSections } from "./questionnaire.ts";
@@ -228,32 +228,6 @@ async function onboard(run: Run): Promise<void> {
 	return startOnboarding(run, state, slug, gaps);
 }
 
-const CUTOVER_PROBLEM = /^(?:(?:gates\.(?:prove|structureReview)|commands\.format|mergePolicies\[\d+\]\.proof|ci\.budgetSeconds): is not a config key; remove it or fix its spelling|gates\.localReview: is missing|onboarding\.questionnaireVersion: is \d+ but the extension's questionnaire is version \d+; ask the owner to run \/agentrails configure)$/;
-
-type CutoverConfig = Omit<AgentRailsConfig, "ci" | "gates" | "commands" | "mergePolicies"> & {
-	ci: AgentRailsConfig["ci"] & { budgetSeconds?: unknown };
-	gates: Omit<AgentRailsConfig["gates"], "localReview"> & { localReview?: boolean; prove?: unknown; structureReview?: unknown };
-	commands: Commands & { format?: unknown };
-	mergePolicies: (AgentRailsConfig["mergePolicies"][number] & { proof?: unknown })[];
-};
-
-// Only the owner's configure command upgrades retired keys. Runtime config validation stays strict.
-async function configurable(run: Run, state: Located): Promise<AgentRailsConfig | undefined> {
-	if (state.kind === "ok") return state.config;
-	if (state.kind !== "invalid" || !state.problems.length || !state.problems.every(problem => CUTOVER_PROBLEM.test(problem))) return undefined;
-	const config: CutoverConfig = JSON.parse(await readFile(state.path, "utf8"));
-	const { prove: _prove, structureReview: _structureReview, localReview = true, ...gates } = config.gates;
-	const { format: _format, ...commands } = config.commands;
-	const { budgetSeconds: _budgetSeconds, ...ci } = config.ci;
-	const mergePolicies = config.mergePolicies.map(({ proof: _proof, ...policy }) => policy);
-	const upgraded = {
-		...config, gates: { ...gates, localReview }, commands, ci, mergePolicies,
-		onboarding: { ...config.onboarding, questionnaireVersion: QUESTIONNAIRE_VERSION },
-	};
-	const verdict = await checkConfig(run.pi, run.deps.check, run.ctx.cwd, upgraded);
-	return verdict.ok ? upgraded : undefined;
-}
-
 // configure without a usable config: the first Q&A, from an onboarding draft with every section recorded.
 async function firstQa(run: Run, state: Located): Promise<void> {
 	const draft = await readDraft(run.pi, state.main);
@@ -272,8 +246,8 @@ async function configure(run: Run): Promise<void> {
 	if (!interactive(run.ctx, "configure")) return;
 	const state = await resolveConfig(run.pi, run.deps.engineDir, run.ctx.cwd);
 	if (!located(state, run.ctx)) return;
-	const config = await configurable(run, state);
-	if (config === undefined) return firstQa(run, state);
+	if (state.kind !== "ok") return firstQa(run, state);
+	const { config } = state;
 	const at = { main: state.main, slug: config.repo.slug, branch: config.repo.defaultBranch };
 	const outcome = await answeredConfig(run, state.main, config, await qaEnv(run, at, qaSections(config)));
 	if (outcome === "cancelled") return say(run.ctx, "Agent rails: configure cancelled; nothing was written.");

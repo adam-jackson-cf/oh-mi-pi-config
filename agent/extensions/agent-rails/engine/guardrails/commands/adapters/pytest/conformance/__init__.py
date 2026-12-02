@@ -77,7 +77,8 @@ def build_project(root: Path, case: dict[str, Any], binding: dict[str, Any]) -> 
     project = root / "project"
     (project / "shop").mkdir(parents=True)
     (project / "tests").mkdir()
-    run_text(["git", "init", "-q", str(project)], check=True, timeout=30)
+    if case["evidence"] in conformance.RUNTIME_EVIDENCE:
+        run_text(["git", "init", "-q", str(project)], check=True, timeout=30)
     (project / "pytest.ini").write_text(PYTEST_INI, encoding="utf-8")
     (project / "shop" / "__init__.py").write_text("", encoding="utf-8")
     (project / "shop" / "core.py").write_text(
@@ -103,7 +104,12 @@ def check_source(
 ) -> conformance.Verdict:
     from guardrails.commands.adapters.pytest.lint import lint
 
-    reported = lint(project.path, project.config, [project.placed])
+    reported = lint(
+        project.path,
+        project.config,
+        [project.placed],
+        inventory=conformance.fixture_paths(project.path),
+    )
     return conformance.source_verdict(case, reported)
 
 

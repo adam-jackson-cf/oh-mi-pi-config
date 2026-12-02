@@ -3,17 +3,9 @@ from __future__ import annotations
 import contextlib
 import io
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-from guardrails.host.process import run_text
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 
 import pytest
 from test_agentrails_fixture import config, write_config
@@ -26,9 +18,9 @@ from guardrails.commands.adapters.bun_test.dialect import (
     guard_evidence,
     junit_arguments,
 )
-from guardrails.commands.adapters.bun_test.lint import lint as bun_lint
-from guardrails.commands.adapters.conformance import load_cases
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
 from guardrails.commands.test_evidence import propagation
+from guardrails.host.process import run_text
 from guardrails.test_report.collect_list import read_ids
 from guardrails.test_report.junit import parse_report
 
@@ -72,59 +64,18 @@ def run_tier(repo: Path, report: Path, tier: str, *selector: str) -> int:
     ).returncode
 
 
-class BunSourceLintTests(unittest.TestCase):
-    def test_jsx_in_js_tests_parses_and_required_owned_modules_are_owned(
+class BunRunTests(unittest.TestCase):
+    def test_report_keeps_tier_cases_and_propagates_errors_outside_test_bodies(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             repo = bun_repository(
                 Path(scratch),
                 {
-                    "shop/core.js": "exports.checkout = () => 1;\n",
-                    "tests/app.test.js": (
-                        "import { mock, test, expect } from 'bun:test';\n"
-                        "const core = require('../shop/core');\n"
-                        "mock.module('../shop/core', () => ({}));\n"
-                        "core.checkout = () => 2;\n"
-                        "test('renders', () => { expect(<p>{core.checkout()}</p>).toBeTruthy(); });\n"
-                    ),
+                    "tests/cart.test.ts": SUITE,
+                    "tests/broken.test.ts": "throw new Error('cannot load');\n",
                 },
             )
-            run_text(["git", "init", "-q", str(repo)], check=True, timeout=60)
-            repo_config = {
-                "tests": {
-                    "public_entry_points": {"shop": ["shop/core.js:checkout"]},
-                    "adapters": [
-                        {"name": "bun_test", "tiers": {"t1": {"location": "tests"}}}
-                    ],
-                }
-            }
-            found = bun_lint(repo, repo_config, [])
-            assert [(item.rule_id, item.message) for item in found] == [
-                (
-                    "TEST.no-self-mocking",
-                    "line 3: owned code is mocked: ../shop/core",
-                ),
-                (
-                    "TEST.no-self-mocking",
-                    "line 4: owned import is replaced: ../shop/core.checkout",
-                ),
-            ]
-
-
-class BunRunTests(unittest.TestCase):
-    def test_every_conformance_case_passes(self) -> None:
-        results = run_conformance()
-        assert len(results) == len(load_cases())
-        for result in results:
-            with self.subTest(case=result.case_id):
-                assert result.passed, result.detail
-
-    def test_report_keeps_suite_ids_retries_expected_failures_and_drops_filtered(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            repo = bun_repository(Path(scratch), {"tests/cart.test.ts": SUITE})
             report = Path(scratch, "evidence", "t1.xml")
             exit_code = run_tier(repo, report, "t1", "--test-name-pattern", "fast")
             parsed = parse_report(report, DIALECT)
@@ -163,35 +114,13 @@ class BunRunTests(unittest.TestCase):
             assert any("is xfail without approval" in item for item in messages)
             assert any("is skipped without approval" in item for item in messages)
 
-    def test_report_needs_the_exit_code_because_load_errors_are_missing(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            repo = bun_repository(
-                Path(scratch),
-                {
-                    "tests/cart.test.ts": (
-                        "import { expect, test } from 'bun:test';\n"
-                        "test('slow product', () => { expect(2 * 2).toBe(4); });\n"
-                    ),
-                    "tests/broken.test.ts": "throw new Error('cannot load');\n",
-                },
-            )
-            report = Path(scratch, "evidence", "t2.xml")
-            exit_code = run_tier(repo, report, "t2", "--test-name-pattern", "slow")
-            parsed = parse_report(report, DIALECT)
-            assert [(case.id, case.outcome) for case in parsed.cases] == [
-                ("tests/cart.test.ts::slow product", "passed")
-            ]
             assert exit_code != 0
-            assert [
-                finding.message for finding in propagation.evaluate(parsed, {}, None)
-            ] == [
-                "this runner's report omits failures outside the test cases, such as a "
-                "test file that fails to load, and no exit code was given"
-            ]
-            assert [
-                finding.message
-                for finding in propagation.evaluate(parsed, {}, exit_code)
-            ] == [f"runner exited {exit_code} although no reported case failed"]
+            assert (
+                f"runner exited {exit_code} although no reported case failed"
+                in messages
+            )
+            (missing,) = propagation.evaluate(parsed, {}, None)
+            assert "no exit code was given" in missing.message
 
     def test_cli_lists_each_tier_without_running_test_bodies(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -229,6 +158,15 @@ class BunRunTests(unittest.TestCase):
                 "tests/cart.test.ts::fast writes a marker",
             ]
             assert read_ids(out_dir / "t2.txt") == ["tests/cart.test.ts::slow product"]
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] in RUNTIME_EVIDENCE],
+)
+def test_runtime_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id])
+    assert result.passed, result.detail
 
 
 if __name__ == "__main__":

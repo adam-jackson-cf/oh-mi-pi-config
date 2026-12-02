@@ -24,6 +24,6 @@ Install steps an onboarding process runs. Each is safe to rerun.
   dependencies are installed: the dependency API sets are read from the installed packages.
 - Exit 0 on success; 1 with a `DUPLICATION.code-index` finding (digest mismatch, a declared
   dependency not installed, an unreadable tree); 2 on a usage error.
-- Without it, the proposers fail. The home-folder failure is recorded in the structure review's
+- Without it, the proposers fail. The home-folder failure is recorded in the structure-naming judgment's
   errors. The duplication failure holds the PR once a duplication decision is enforced; in shadow
   mode it holds nothing, and the owner is told once per PR head.

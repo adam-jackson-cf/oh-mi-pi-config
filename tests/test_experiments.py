@@ -1,5 +1,7 @@
+import argparse
 import importlib.util
 import json
+import subprocess
 import sys
 from concurrent.futures import Future
 from pathlib import Path
@@ -181,7 +183,7 @@ class TestRunTrials:
             "F-fast", "low", "priority"
         )
         assert run_trials.parse_arm("A=medium") == run_trials.Arm("A", "medium", None)
-        with pytest.raises(Exception, match="NAME=EFFORT"):
+        with pytest.raises(argparse.ArgumentTypeError, match="NAME=EFFORT"):
             run_trials.parse_arm("=low")
 
     def test_event_summary_sums_assistant_usage_and_keeps_the_last_text(self) -> None:
@@ -389,7 +391,9 @@ class TestRunReviews:
         assert run_reviews.parse_arm(
             "G-high=openai-codex/gpt-6-sol:high"
         ) == run_reviews.Arm("G-high", "openai-codex/gpt-6-sol", "high")
-        with pytest.raises(Exception, match="NAME=provider/model:effort"):
+        with pytest.raises(
+            argparse.ArgumentTypeError, match="NAME=provider/model:effort"
+        ):
             run_reviews.parse_arm("G-high=gpt")
 
     def test_findings_come_from_the_last_parsable_block(self) -> None:
@@ -436,7 +440,9 @@ class TestRunVision:
         assert run_vision.normalise(" R1, C2. ") == "r1,c2"
         assert run_vision.normalise("Invoice #AB-123!") == "invoice#ab-123"
         assert run_vision.parse_arm("S=anthropic/claude:low").thinking == "low"
-        with pytest.raises(Exception, match="NAME=provider/model:effort"):
+        with pytest.raises(
+            argparse.ArgumentTypeError, match="NAME=provider/model:effort"
+        ):
             run_vision.parse_arm("S")
 
     def test_reply_summary_keeps_the_last_text(self) -> None:
@@ -480,3 +486,40 @@ class TestRunVision:
         assert run_vision.outcome(failed(), {"item": "i"})["harnessError"].startswith(
             "RuntimeError"
         )
+
+
+def test_generated_items_are_reproducible_with_computed_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "matplotlib"))
+
+    def no_system_fonts(argv: list[str]) -> bytes:
+        assert argv[0] in {"fc-list", "system_profiler"}
+        raise FileNotFoundError(argv[0])
+
+    # The generated data and figures are independent of system fonts.
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "check_output", no_system_fonts)
+        generator = load("vision-reading/generate_items.py")
+
+    def save(fig: Any, out: Path, name: str) -> str:
+        image = out / f"{name}.png"
+        image.touch()
+        generator.plt.close(fig)
+        return image.name
+
+    monkeypatch.setattr(generator, "save", save)
+    items_by_run = []
+    for name in ("first", "second"):
+        out = tmp_path / name
+        monkeypatch.setattr(sys, "argv", ["generate_items.py", str(out)])
+        generator.main()
+        items = json.loads((out / "items.json").read_text())
+        assert len(items) == 16
+        assert {item["image"] for item in items} == {
+            path.name for path in out.glob("*.png")
+        }
+        assert all(item["answer"] for item in items)
+        items_by_run.append(items)
+    assert items_by_run[0] == items_by_run[1]
+    assert capsys.readouterr().out.count("16 items") == 2

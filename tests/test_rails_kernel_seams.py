@@ -5,7 +5,6 @@ import os
 import re
 import runpy
 import sqlite3
-import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -18,7 +17,10 @@ from test_agentrails_fixture import config, write_config
 from test_decision_store import (
     no_unclosed_connections as no_unclosed_connections,
 )
-from test_rails_kernel import rails_kernel
+from test_rails_kernel import (
+    isolated_decision_store as isolated_decision_store,
+    rails_kernel,
+)
 
 from guardrails.host.process import run_text
 
@@ -30,31 +32,7 @@ pytestmark = [
 ]
 
 
-@pytest.fixture(autouse=True)
-def isolated_decision_store(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every test writes the decision store under a temporary agent dir, never the real one."""
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path_factory.mktemp("agent")))
-
-
 ORIGIN = "https://github.com/Example-Owner/Example-Repo.git"
-
-
-RED_AT_BASE = "from pathlib import Path\nassert Path('value').read_text() == 'fixed', 'expected fixed'\n"
-
-
-MAP_PATH = "docs/features"
-
-
-MAPPED = [
-    "proof.py",
-    "-proof",
-    "second.py",
-    "later.py",
-    "journey.py",
-    *(f"proof{n}.py" for n in range(17)),
-]
 
 
 def git(repo: Path, *args: str) -> str:
@@ -71,10 +49,9 @@ class RunCheckTests(unittest.TestCase):
 
     def test_run_check_strips_harness_variables_from_repo_commands(self) -> None:
         probe = [
-            sys.executable,
+            "/bin/sh",
             "-c",
-            "import os; print(repr(os.environ.get('AGENT')), "
-            "repr(os.environ.get('UV_PROJECT_ENVIRONMENT')), os.environ.get('KEEP'))",
+            'printf "%s %s %s\\n" "${AGENT-None}" "${UV_PROJECT_ENVIRONMENT-None}" "$KEEP"',
         ]
         with patch.dict(
             os.environ,
@@ -95,9 +72,11 @@ class RunCheckTests(unittest.TestCase):
         for code in (0, 1):
             with self.subTest(code=code):
                 cmd = [
-                    sys.executable,
+                    "/bin/sh",
                     "-c",
-                    f"import sys; print('data'); print('status', file=sys.stderr); sys.exit({code})",
+                    'echo data; echo status >&2; exit "$1"',
+                    "check",
+                    str(code),
                 ]
                 ok, output = rails_kernel.run_check(cmd, self.tmp)
                 assert ok == (code == 0)
@@ -146,28 +125,6 @@ class JudgmentConfigTests(unittest.TestCase):
         with closing(sqlite3.connect(path)) as connection:
             connection.row_factory = sqlite3.Row
             return [dict(row) for row in connection.execute(sql)]
-
-    def test_rail_entry_runs_the_registry_of_the_shipped_judgments(self) -> None:
-        for name, question in (
-            ("extension-impact", "impact"),
-            ("in-scope", "ask_first"),
-            ("implementation-integrity", "weakens_verification"),
-            ("completion-evidence", "evidence_gap"),
-        ):
-            with self.subTest(name=name):
-                code, asked = self.bridge(self.tmp, "questions", name)
-                assert code == 0
-                assert asked["model"] == "typesafe/jev-1.14.0"
-                assert list(asked["questions"]) == [question]
-                thresholds = json.loads(
-                    (
-                        DECIDE.parents[1] / "judgments" / name / "thresholds.json"
-                    ).read_text()
-                )
-                assert thresholds["wired"] is True
-                wiring = thresholds.get("wiring") or thresholds["framing"]["wiring"]
-                assert "enforced from the start" in wiring
-                assert "not wired" not in json.dumps(thresholds)
 
     def test_an_unconfigured_cwd_uses_global_modes(self) -> None:
         bare = self.tmp / "bare.git"

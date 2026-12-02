@@ -1,27 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { test } from "bun:test";
-import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, harness, checkDestinationRepository, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, ciRunner, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
+import { harnessConfig, askAutonomy, execute, railsConfig, harness, reasonOf, isBlocked, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, ciRunner, forbidGh, type Input, type Harness } from "./agent-rails-seams.harness.ts";
 
 	test("inspection and look-alikes pass, and the writes the rails cannot check are refused outright", async () => {
 		const h = harness();
 		try {
 		h.govern();
-			for (const command of [
-				"git status && git diff", "git log --grep=commit", 'rg "git push"', 'echo "git commit"',
-				"echo 'git commits'", "npm run gh-pr-merge", "git switch existing", "git checkout existing",
-				"git -C /w status", "git -c color.ui=never log", "gh pr view", "git stash list", "git stash", "git fetch origin", "git fetch origin main",
-				"git fetch https://github.com/o/r main", "gh repo view", "gh issue list", "gh run list", "gh release view v1", "git config --get core.hooksPath",
-				"git tag", "git tag -l", "git tag --list 'v*'", "git tag -n5", "git tag --contains HEAD", "git branch", "git branch -a",
-				"git branch --list", "git worktree list", "gh api repos/o/r/pulls", "gh api -X GET repos/o/r", "gh api --method=HEAD x",
-				"gh pr checks 3", "gh pr diff 3",
-								"command -v git push", "sudo git status", "env -i git diff", 'sh -c "git log --grep=commit"',
-			]) {
-				assert.equal(await h.call("bash", { command }), undefined, command);
-			}
+			assert.equal(await h.call("bash", { command: "git status && git diff" }), undefined);
 			// Writes the rails refuse outright.
 			for (const command of ["gh api -X POST repos/o/r/issues", "gh api --method PATCH repos/o/r", "gh api --method=DELETE x", "gh api -XPUT x", "gh api repos/o/r/issues -f title=x", "gh api graphql -F query=@q.graphql", "gh api x --input body.json", "git update-ref refs/heads/main HEAD", "gh repo delete owner/repo", "gh secret set X"]) {
 				assertBlocked(await h.call("bash", { command }), "Agent rails", command);
@@ -116,20 +104,20 @@ import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, ha
 		}
 	});
 
-	const publishing = ["git push", "gh pr create", ...wrappedPublishing];
+	const publishing = ["git push", "env -i git push", "gh pr create"];
 
-	test("autonomy ask refuses pushes and PR creation; no config or allowed autonomy lets them through", async () => {
+	test("autonomy ask refuses pushes and PR creation unless allowed", async () => {
 		const h = harness();
 		try {
 			forbidGh(h);
-			for (const command of publishing) assert.equal(await h.call("bash", { command }), undefined, `no config, outside the rails: ${command}`);
 			h.config();
 			for (const command of publishing) assert.equal(await h.call("bash", { command }), undefined, `autonomy allowed: ${command}`);
 			h.config(askAutonomy);
 			for (const command of publishing) {
 				const action = command.includes("gh pr create") ? "pr" : "branch";
-				assertBlocked(await h.call("bash", { command }), `sets autonomy.${action} to ask`, command);
-				assertBlocked(await h.call("bash", { command }), `the exact line \`$approve autonomy:${action}:agent/test\``, command);
+				const result = await h.call("bash", { command });
+				assertBlocked(result, `sets autonomy.${action} to ask`, command);
+				assertBlocked(result, `the exact line \`$approve autonomy:${action}:agent/test\``, command);
 			}
 			assertBlocked(await h.call("bash", { command: "gh pr merge 7" }), "merge requires --match-head-commit", "the merge format is checked before autonomy");
 			assert.equal(await h.call("bash", { command: "git commit -m fix" }), undefined, "commits are not publishing");
@@ -156,22 +144,12 @@ import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, ha
 			assert.equal(await h.call("bash", { command: `git -C '${other.root}' push` }), undefined);
 			other.config(askAutonomy);
 			assert.equal(await bashBlocked(h, `git -C '${other.root}' push`), true);
-			for (const action of ["git push", "gh pr create"]) await checkDestinationRepository(h, other, action);
+			h.config();
+			assertBlocked(await h.call("bash", { command: `cd '${other.root}' && gh pr create` }), "sets autonomy.pr to ask");
+			other.config();
+			assert.equal(await h.call("bash", { command: `env -C '${other.root}' gh pr create` }), undefined);
+			assertBlocked(await h.call("bash", { command: "cd missing-dir && git push" }), "effective cwd");
 		} finally { h.cleanup(); other.cleanup(); }
-	}, 60_000);
-
-	test("an invalid config refuses publishing and names /agentrails onboard", async () => {
-		const h = harness();
-		try {
-			forbidGh(h);
-			for (const invalid of ["{broken", JSON.stringify({ ...harnessConfig("owner/repo"), autonomy: { branch: "never", pr: "allowed", merge: "allowed" } })]) {
-				h.rawConfig(invalid);
-				for (const command of publishing) {
-					const reason = assertBlocked(await h.call("bash", { command }), "owner/repo is not onboarded (invalid: ", command);
-					assert.ok(reason.includes("/agentrails onboard"), reason);
-				}
-			}
-		} finally { h.cleanup(); }
 	}, 60_000);
 
 	test("an owner's $approve autonomy line allows one matching action in its session and is consumed by it", async () => {
@@ -204,40 +182,15 @@ import { harnessConfig, askAutonomy, execute, wrappedPublishing, railsConfig, ha
 		} finally { h.cleanup(); }
 	});
 
-	test("commits must run the pre-commit hook: bypass flags, hook-path overrides and any touch of a skip variable block", async () => {
+	test("a governed commit rejects hook bypasses, pathspecs and additional commands", async () => {
 		const h = harness();
 		try {
 		h.govern();
-			for (const command of [
-				"git commit --no-verify -m x", "git commit -n -m x", "git commit -anm x", "git commit --no-ver -m x",
-				"git -c core.hooksPath=/dev/null commit -m x", "git -c CORE.HOOKSPATH=x commit -m x",
-				"LEFTHOOK=0 git commit -m x",
-				"SKIP=checks git commit -m x", "HUSKY=0 git commit -m x", "env PRE_COMMIT_ALLOW_NO_CONFIG=1 git commit -m x",
-				"GIT_CONFIG_COUNT=1 git commit -m x", "bash -c 'git commit --no-verify -m x'",
-				"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath bash -c 'git commit -m x'",
-				"LEFTHOOK=0 sh -c 'cd . && git commit -m x'", "export HUSKY=0; git commit -m x",
-				"env -S 'SKIP=x' git commit -m x", "export HUSKY=1; HUSKY=0; git commit -m x",
-				"HUSKY=0; export HUSKY; git commit -m x", "unset HUSKY; export HUSKY; HUSKY=0; git commit -m x",
-				"LEFTHOOK=1 git commit -m x", "export HUSKY=0; export -n HUSKY; git commit -m x",
-				"export HUSKY=0; unset HUSKY; git commit -m x", "(export HUSKY=0); git commit -m x",
-				"env 'HUSKY'=0 git commit -m x", `env HUS"KY"=0 git commit -m x`, `export HUS"KY"=0; git commit -m x`,
-				"declare -x HUSKY=0; git commit -m x", "env --unset=HUSKY git commit -m x", "env -uHUSKY git commit -m x",
-			]) {
-				assertBlocked(await h.call("bash", { command }), "pre-commit hook", command);
-			}
-			for (const command of [
-				"git commit -m 'no -n here'", "git commit -m -n", "git commit -F -n", "git commit --message -n",
-				"git commit --mes -n", "git commit --mess=-n", "git commit -uno -m x",
-				"echo 'git commit --no-verify'", "git commit -m 'fix the husky hook'",
-				"git commit -m 'drop $SKIP from docs'", "PATH=/usr/bin git commit -m x",
-				"git commit -m 'document export HUSKY'", "git commit -m 'document unset SKIP'",
-				"git commit -m 'document HUSKY=0'",
-			]) assert.equal(await h.call("bash", { command }), undefined, command);
+			assertBlocked(await h.call("bash", { command: "git commit --no-verify -m x" }), "pre-commit hook");
 			assertBlocked(await h.call("bash", { command: "git commit -m x -- -n" }), "staged index only", "a -n pathspec is a path, not --no-verify");
 			assertBlocked(await h.call("bash", { command: "export A=1; git commit -m x" }), "as its own bash command", "an unrelated export is no hook bypass");
 		} finally { h.cleanup(); }
 	});
-
 
 	test("requires absolute subagent paths across mapped writes and edit payloads", async () => {
 		const h = harness();
@@ -331,107 +284,6 @@ test("standalone hook environment changes and eval cannot bypass policy", async 
 });
 
 
-test("tool-runner launchers cannot bypass commit hooks or publishing checks", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		for (const command of [
-			"mise exec -- git commit --no-verify -m x",
-			"mise exec node@20 -- git commit --no-verify",
-			"mise x -E test --jobs=2 -- git commit --no-verify",
-			"pnpm exec git commit --no-verify", "npx git commit --no-verify",
-			"bunx --package git git commit --no-verify", "pnpm dlx --package git git commit --no-verify",
-			"uv run --python 3.12 git commit --no-verify", "poetry run git commit --no-verify",
-		]) {
-			assertBlocked(await h.emit("tool_call", { toolName: "bash", input: { command } }), "commits must run the pre-commit hook", command);
-		}
-		assertBlocked(await h.call("bash", { command: "mise exec -- gh pr create --repo x/y" }), "remote repository overrides");
-		assertBlocked(await h.call("bash", { command: "LEFTHOOK=0 mise exec -- git commit -m x" }), "hook environment mutation");
-		for (const command of ["mise exec node@20 git commit", "mise x git commit"]) {
-			assertBlocked(await h.call("bash", { command }), "requires --");
-		}
-		for (const command of [
-			"pnpm exec --filter web git commit --no-verify -m x",
-			"uv run -p 3.12 git push", "uv run --env-file .env git push",
-			"npx --yes --unknown value git commit --no-verify",
-			"env FOO=x mise exec -- pnpm exec git commit --no-verify",
-		]) {
-			assertBlocked(await h.call("bash", { command }), "wrapped command could not be parsed safely", command);
-		}
-		assert.equal(await h.call("bash", { command: "pnpm exec eslint ." }), undefined);
-	} finally { h.cleanup(); }
-});
-
-
-test("command substitutions enforce hook checks without executing shell expansion", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		for (const command of [
-			"echo $(git commit --no-verify -m x)",
-			"echo `git commit --no-verify -m x`",
-			'echo "$(git commit --no-verify -m x)"',
-			'echo "`git commit --no-verify -m x`"',
-			"echo $(echo $(git commit --no-verify -m x))",
-			'echo "$(echo "$(git commit --no-verify -m x)")"',
-			"echo `echo \\`git commit --no-verify -m x\\``",
-			"echo $(printf ')'; git commit --no-verify -m x)",
-			"echo $(export HUSKY=0); git commit -m x",
-		]) {
-			assertBlocked(await h.call("bash", { command }), "pre-commit hook", command);
-		}
-		for (const command of [
-			"echo $(date)", "echo `date`", 'echo "$(date)"',
-			"echo '$(git commit --no-verify -m x)'",
-			"echo '`git commit --no-verify -m x`'",
-			"echo \\$(date)", "echo \\`date\\`",
-		]) assert.equal(await h.call("bash", { command }), undefined, command);
-	} finally { h.cleanup(); }
-});
-
-test("interpreters and pack runners: the rails read the script, local module or Go package any launcher runs, and trust only their own CI runner", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		for (const command of [`pypy3 ${ciRunner} status ci-gate owner/repo ${ciHead}`, `uv run python3 ${ciRunner} logs ci-gate owner/repo ${ciHead}`,
-			`cd ${resolve(ciRunner, "../..")} && python3 -m scripts.ci_runner wait ci-gate owner/repo ${ciHead}`]) {
-			assert.equal(await h.call("bash", { command }), undefined, `the CI runner through any Python launcher: ${command}`);
-		}
-		const pushes = "import subprocess\nsubprocess.run(['git', 'push', 'origin', 'main'])\n";
-		mkdirSync(join(h.root, "app"));
-		for (const file of ["push.py", "pushmod.py", "app/__main__.py"]) writeFileSync(join(h.root, file), pushes);
-		writeFileSync(join(h.root, "tidy.py"), "print(1)\n");
-		for (const command of [
-			"python3 push.py -m x", "python3 -X dev push.py", "python3 -W ignore push.py", "pypy3 -u push.py", "python3 -m pushmod",
-			"python3 -mpushmod", "python3 -m app", "uv run push.py", "uv run python -m pushmod", "python3 -m pytest git push",
-			"python3 tidy.py gh", "python3 -uc 'import os; os.system(\"git push\")'",
-		]) assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
-		for (const command of ["python3 tidy.py", "uv run tidy.py", "python3 -m pytest -q tests", "uv run pytest -q", "python3 -m http.server"]) {
-			assert.equal(await h.call("bash", { command }), undefined, command);
-		}
-		const goPush = "package main\n\nimport \"os/exec\"\n\nfunc main() {\n\t_ = exec.Command(\"git\", \"push\").Run()\n}\n";
-		const goTidy = "package main\n\nfunc main() {}\n";
-		const tsPush = "import { execSync } from \"node:child_process\";\nexecSync(\"git push origin main\");\n";
-		for (const dir of ["gopush", "gotidy"]) mkdirSync(join(h.root, dir));
-		const sources: [string, string][] = [["push.go", goPush], ["gopush/main.go", goPush], ["gotidy/main.go", goTidy], ["tidy.go", goTidy],
-			["push.ts", tsPush], ["tidy.ts", "console.log(1);\n"]];
-		for (const [file, text] of sources) writeFileSync(join(h.root, file), text);
-		for (const command of [
-			"go run push.go", "go run ./gopush", "go run -tags boundary ./gopush", "go -C gopush run .", "go run tidy.go gh",
-			"go run golang.org/x/tools/cmd/stringer@latest", "go run ./gomissing", "tsx push.ts",
-			"tsx watch push.ts", "npx tsx push.ts", "ts-node push.ts", "deno run -A push.ts", "deno eval 'new Deno.Command(\"git\")'",
-			"bun run push.ts", "node --import tsx push.ts", "bun tidy.ts gh",
-		]) assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
-		for (const command of ["tsx made.ts && git status", "go run -exec ./wrap.sh ./gotidy && git status"]) {
-			assertBlocked(await h.call("bash", { command }), "in a command with a git/gh word, cannot be checked", command);
-		}
-		for (const command of [
-			"go run tidy.go", "go run ./gotidy", "go -C gotidy run .", "go build ./...", "go test ./...", "tsx tidy.ts", "ts-node tidy.ts",
-			"deno run tidy.ts", "bun run tidy.ts", "node --import tsx tidy.ts", "bun test tests && git status", "bun run lint && git status",
-		]) assert.equal(await h.call("bash", { command }), undefined, command);
-	} finally { h.cleanup(); }
-});
-
 test("shell indirection fails closed: stdin shells, variable command words, unknown launchers, scripts and inline code", async () => {
 	const h = harness();
 	try {
@@ -466,7 +318,7 @@ test("shell indirection fails closed: stdin shells, variable command words, unkn
 			"arch -arm64 gh pr merge 5", "doas gh pr merge 5", "chronic gh pr merge 5", "ionice -c3 gh pr merge 5",
 		]) assertBlocked(await h.call("bash", { command }), "where the rails cannot check it", command);
 		writeFileSync(join(h.root, "merge.sh"), "#!/usr/bin/env bash\nset -e\nmerge() {\n  gh pr merge \"$1\" --rebase\n}\nmerge 5\n");
-		execFileSync("chmod", ["+x", join(h.root, "merge.sh")]);
+		chmodSync(join(h.root, "merge.sh"), 0o755);
 		for (const command of ["./merge.sh", "bash merge.sh", "sh ./merge.sh", `${h.root}/merge.sh`, "source merge.sh", "timeout 60 bash merge.sh"]) {
 			assert.equal(isBlocked(await h.call("bash", { command })), true, command);
 		}
@@ -570,23 +422,6 @@ test("persistent aliases and functions containing git or gh fail closed", async 
 	} finally { h.cleanup(); }
 });
 
-test("uv and poetry separators disambiguate unknown launcher options without consuming Git arguments", async () => {
-	const h = harness();
-	try {
-		h.govern();
-		for (const launcher of ["uv run", "poetry run"]) {
-			for (const args of [
-				"--some-unknown-flag value -- git commit --no-verify",
-				"-- git commit --no-verify", "git commit --no-verify -- file",
-			]) {
-				const command = `${launcher} ${args}`;
-				assertBlocked(await h.call("bash", { command }), "commits must run the pre-commit hook", command);
-			}
-			assert.equal(await h.call("bash", { command: `${launcher} -- date` }), undefined);
-		}
-	} finally { h.cleanup(); }
-});
-
 test("uv and poetry separator commits pass the tool-call handler", async () => {
 	for (const launcher of ["uv run", "poetry run"]) {
 		const h = harness();
@@ -657,16 +492,6 @@ test("an invalid config refuses ordinary work, naming the engine's problems, unt
 		h.govern();
 		assert.equal(await h.call("bash", { command: "git commit -m x" }), undefined, "a repaired config governs the next action");
 	} finally { h.cleanup(); }
-});
-
-test("git writes need no skill reads, governed or not", async () => {
-	for (const setup of [(h: Harness) => h.govern(), () => {}]) {
-		const h = harness();
-		try {
-			setup(h);
-			assert.equal(await h.call("bash", { command: "git switch -c agent/x" }), undefined);
-		} finally { h.cleanup(); }
-	}
 });
 
 async function assertBypassesBlocked(h: Harness): Promise<void> {

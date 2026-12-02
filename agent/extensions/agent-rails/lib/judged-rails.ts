@@ -493,12 +493,12 @@ export function judgedRails(pi: ExecApi & Pick<ExtensionAPI, "on">, deps: Judged
 		return hold ? `Agent rails: ${hold} Push the change, then merge.` : undefined;
 	}
 
-	const structureReview = structureNaming(pi, {
+	const runStructureNaming = structureNaming(pi, {
 		decide: deps.decide, configOf: deps.configOf, storePath: deps.storePath,
 		structureCommand: deps.structureCommand, indexCommand: deps.indexCommand, judgmentsDir: deps.judgmentsDir,
 	});
 	function structureMergeReason(root: string, view: PrView, ctx: ExtensionContext) {
-		return structureReview(root, ctx, { repo: repositoryOf(view), base: view.baseRefOid, head: view.headRefOid, pr: view.number });
+		return runStructureNaming(root, ctx, { repo: repositoryOf(view), base: view.baseRefOid, head: view.headRefOid, pr: view.number });
 	}
 
 	async function impactDecided(ctx: ExtensionContext, input: ImpactInput): Promise<Verdict | Failure> {

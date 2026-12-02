@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
 
 import pytest
 
+from guardrails.commands.adapters.bats.conformance import run_conformance
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
 from guardrails.context.config.adapter_declarations import installed
 from guardrails.context.config.section_schema import CHECKER_SECTIONS
 
@@ -69,6 +64,15 @@ class BatsAdapterTests(unittest.TestCase):
         assert selected(frozenset({"shop"}), [["!boundary"]])
         assert not selected(frozenset({"boundary"}), [["!boundary"]])
         assert selected(frozenset(), [])
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] not in RUNTIME_EVIDENCE],
+)
+def test_source_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id], config={})
+    assert result.passed, result.detail
 
 
 if __name__ == "__main__":

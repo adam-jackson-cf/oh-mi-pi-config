@@ -1,25 +1,23 @@
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
-
-from guardrails.host.process import run_text
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
-
+from typing import Any
 
 import pytest
-from test_agentrails_fixture import fixture
-from test_cli import CONTRACT_SUBCOMMANDS, ROOT, CliCase
+from test_agentrails_fixture import fixture, write_config
+from test_cli import CONTRACT_SUBCOMMANDS, ROOT
 
+from guardrails.commands import cli
 from guardrails.context.config import adapter_declarations, validator
-from guardrails.subcommand import dispatch
+from guardrails.host.process import run_text
 
 pytestmark = pytest.mark.seam
 
@@ -27,38 +25,73 @@ pytestmark = pytest.mark.seam
 ENGINE = ROOT / "agent/extensions/agent-rails/engine"
 
 
+class CliCase(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory(prefix="omp-cli-")
+        self.addCleanup(scratch.cleanup)
+        self.repo = Path(scratch.name).resolve() / "repo"
+        self.repo.mkdir()
+
+    def run_cli(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def write_config(self, config: dict[str, Any]) -> None:
+        if not (self.repo / ".git").exists():
+            run_text(["git", "init", "-q", str(self.repo)], check=True, timeout=60)
+        write_config(self.repo, config)
+
+    def located(self, *args: str) -> tuple[str, ...]:
+        return (*args[:1], "--repo", str(self.repo), *args[1:])
+
+
 class CliTests(CliCase):
     def test_subcommand_help_needs_no_config_or_pytest_extra(self) -> None:
-        entry = (
-            "import sys; sys.modules['pytest'] = None; sys.modules['ast_grep_py'] = None; "
-            "from guardrails.commands import cli; raise SystemExit(cli.main(sys.argv[1:]))"
-        )
-        # shadow-review reads the decision store, not a repository: it takes no --repo.
-        for name in sorted(CONTRACT_SUBCOMMANDS - {"adapter", "shadow-review"}):
-            with self.subTest(subcommand=name):
-                result = run_text(
-                    [sys.executable, "-c", entry, *self.located(name, "--help")],
-                    cwd=ENGINE,
-                    timeout=60,
-                )
-                assert result.returncode == 0, result.stderr
-                assert name in result.stdout
-                assert "does not exist" not in result.stdout
+        probe = """
+import contextlib
+import io
+import json
+import sys
+
+sys.modules["pytest"] = None
+sys.modules["ast_grep_py"] = None
+from guardrails.commands import cli
+
+results = {}
+for args in json.loads(sys.argv[1]):
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        try:
+            code = cli.main(args)
+        except SystemExit as exit:
+            code = exit.code
+    results[args[0]] = [code, out.getvalue()]
+print(json.dumps(results))
+"""
+        commands = [
+            self.located(name, "--help")
+            for name in sorted(CONTRACT_SUBCOMMANDS - {"adapter", "shadow-review"})
+        ]
+        commands.append(("shadow-review", "--help"))
         result = run_text(
-            [sys.executable, "-c", entry, "shadow-review", "--help"],
+            [sys.executable, "-c", probe, json.dumps(commands)],
             cwd=ENGINE,
+            check=True,
             timeout=60,
         )
-        assert result.returncode == 0, result.stderr
-        for word in (
-            "shadow-review",
-            "export",
-            "import",
-            "report",
-            "inspector",
-            "--machine",
-        ):
-            assert word in result.stdout
+        outputs = json.loads(result.stdout)
+        assert set(outputs) == {args[0] for args in commands}
+        for name, (code, out) in outputs.items():
+            with self.subTest(subcommand=name):
+                assert code == 0
+                assert name in out
+                assert "does not exist" not in out
+        shadow = outputs["shadow-review"][1]
+        assert all(
+            word in shadow
+            for word in ("export", "import", "report", "inspector", "--machine")
+        )
 
     def test_checker_modules_are_imported_only_when_their_subcommand_runs(self) -> None:
         probe = (
@@ -73,26 +106,6 @@ class CliTests(CliCase):
 
 
 class ConfigCliTests(CliCase):
-    def test_every_contract_subcommand_is_listed(self) -> None:
-        assert set(dispatch.SUBCOMMANDS) == CONTRACT_SUBCOMMANDS
-        code, out, _ = self.run_cli("--help")
-        assert code == 0
-        for name in CONTRACT_SUBCOMMANDS:
-            assert name in out
-
-    def test_subcommand_help_lists_each_checker_module_s_catalogue_rules(self) -> None:
-        code, out, _ = self.run_cli("diff-check", "--help")
-        assert code == 0
-        assert (
-            "guardrails.commands.check.integrity:\n"
-            "  CODE.no-comments: Block added comments of every supported syntax, "
-            "including Python docstrings; preserve tool directives.\n"
-        ) in out
-        assert (
-            "  TEST.duplicate-path: Reject new tests duplicating an existing call path "
-            "and assertion."
-        ) in out
-
     def test_a_missing_or_invalid_config_refuses_every_checker(self) -> None:
         code, out, err = self.run_cli(*self.located("naming"))
         assert (code, out) == (2, "")

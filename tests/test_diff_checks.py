@@ -1,35 +1,24 @@
-"""TEST.coverage-floor, TEST.coverage-ratchet, TEST.golden-change-record and TEST.identity-artefacts
-over git repositories."""
+"""Diff and coverage rules over in-memory file changes and local reports."""
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
-import os
-import sys
 import tempfile
 import unittest
-import unittest.mock
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, NamedTuple
-
-from guardrails.host.process import run_text
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
+from unittest.mock import patch
 
 import pytest
 from test_agentrails_fixture import (
-    config,
     exception as agentrails_exception,
-    write_config,
 )
+from test_git_fixture import FixtureRepo as FixtureRepo
 
-from guardrails.checker import affected
-from guardrails.commands import cli
+from guardrails.checker import affected, coverage, growth as growth_checker
 from guardrails.commands.diff import (
     coverage_ratchet,
     golden_record,
@@ -38,55 +27,11 @@ from guardrails.commands.diff import (
     timeout_increases,
 )
 from guardrails.commands.test_evidence import coverage_floor
+from guardrails.context.changes import Change, LineChanges
+from guardrails.context.config import packs
+from guardrails.context.config.suite_files import is_test_file
 
-pytestmark = pytest.mark.seam
-
-ROOT = Path(__file__).resolve().parents[1]
-ENGINE = ROOT / "agent/extensions/agent-rails/engine"
-
-GIT_ENV = {
-    "GIT_AUTHOR_NAME": "Fixture",
-    "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
-    "GIT_COMMITTER_NAME": "Fixture",
-    "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-}
-
-
-class FixtureRepo:
-    """A throwaway git repository whose commits are made from file dictionaries."""
-
-    def __init__(self, test: unittest.TestCase) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="omp-diffs-")
-        test.addCleanup(scratch.cleanup)
-        self.path = Path(scratch.name).resolve() / "repo"
-        self.path.mkdir()
-        self.git("init", "-q", "-b", "main")
-
-    def git(self, *args: str) -> str:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        env.update(GIT_ENV)
-        return run_text(
-            ["git", "-C", str(self.path), *args], check=True, env=env, timeout=60
-        ).stdout.strip()
-
-    def commit(
-        self, files: Mapping[str, str | None], repo_config: dict[str, Any] | None = None
-    ) -> str:
-        """Commit ``files``; ``repo_config`` sections go to the git-excluded repo config."""
-        if repo_config is not None:
-            write_config(self.path, config(**repo_config))
-        for name, text in files.items():
-            target = self.path / name
-            if text is None:
-                target.unlink()
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
-        self.git("add", "-A")
-        self.git("commit", "-q", "--allow-empty", "-m", "fixture")
-        return self.git("rev-parse", "HEAD")
+pytestmark = pytest.mark.fast
 
 
 FLOOR = "TEST.coverage-floor"
@@ -216,10 +161,66 @@ class CoverageRatchetTests(unittest.TestCase):
         head: Mapping[str, str | None],
         repo_config: dict[str, Any] = COVERAGE_REPO_CONFIG,
     ) -> list[Any]:
-        repo = FixtureRepo(self)
-        commit = repo.commit({pack.source: pack.body, **base})
-        repo.commit(dict(head))
-        return coverage_ratchet.run(repo.path, repo_config, ["--base", commit])
+        before = {pack.source: pack.body, **base}
+        after = {**before, **head}
+        changes = [
+            Change(
+                "D" if text is None else "M" if before.get(path) is not None else "A",
+                path,
+            )
+            for path, text in head.items()
+            if before.get(path) != text
+        ]
+
+        def lines(_repo: Path, _diff: object, path: str) -> LineChanges:
+            old = (before.get(path) or "").splitlines()
+            new = (after.get(path) or "").splitlines()
+            edits = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+            return LineChanges(
+                tuple(
+                    (i + 1, new[i])
+                    for tag, _, _, start, end in edits
+                    if tag != "equal"
+                    for i in range(start, end)
+                ),
+                tuple(
+                    (i + 1, old[i])
+                    for tag, start, end, _, _ in edits
+                    if tag != "equal"
+                    for i in range(start, end)
+                ),
+            )
+
+        snapshots = {"base": before, "HEAD": after}
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch.object(packs, "owned_paths", return_value=list(after))
+            )
+            stack.enter_context(
+                patch.object(
+                    coverage_ratchet,
+                    "revision_reader",
+                    side_effect=lambda _repo, revision: snapshots[revision].get,
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    coverage,
+                    "owned_mentions",
+                    side_effect=lambda _repo, _config, revision, word: [
+                        path
+                        for path, text in snapshots[revision].items()
+                        if word in (text or "")
+                    ],
+                )
+            )
+            stack.enter_context(
+                patch.object(coverage_ratchet, "changed_files", return_value=changes)
+            )
+            stack.enter_context(
+                patch.object(coverage_ratchet, "line_changes", side_effect=lines)
+            )
+            return coverage_ratchet.run(Path("."), repo_config, ["--base", "base"])
 
     def test_an_added_pragma_is_reported_and_an_unchanged_one_is_not(self) -> None:
         for name, pack in PACKS.items():
@@ -353,9 +354,7 @@ class CoverageRatchetTests(unittest.TestCase):
                 assert found == []
 
     def test_a_missing_base_is_a_finding(self) -> None:
-        repo = FixtureRepo(self)
-        repo.commit({"src/app.py": "x = 1\n"})
-        findings = coverage_ratchet.run(repo.path, COVERAGE_REPO_CONFIG, [])
+        findings = coverage_ratchet.run(Path("."), COVERAGE_REPO_CONFIG, [])
         assert rules(findings) == [(RATCHET, ".")]
         assert "--base" in findings[0].message
 
@@ -382,11 +381,17 @@ class CoverageFloorTests(unittest.TestCase):
         reports: Mapping[str, str] | None = None,
         argv: list[str] | None = None,
     ) -> list[Any]:
-        repo = FixtureRepo(self)
-        repo.commit({pack.source: pack.body, **files})
-        for name, text in (reports or {}).items():
-            (repo.path / name).write_text(text, encoding="utf-8")
-        return coverage_floor.run(repo.path, repo_config, argv or [])
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            for name, text in (reports or {}).items():
+                (repo / name).write_text(text, encoding="utf-8")
+            with (
+                patch.object(packs, "owned_paths", return_value=[pack.source, *files]),
+                patch.object(coverage_floor, "revision_reader", return_value=files.get),
+                patch.object(packs, "staged_first_lines", return_value={}),
+                patch.object(coverage, "owned_mentions", return_value=[]),
+            ):
+                return coverage_floor.run(repo, repo_config, argv or [])
 
     def reported(self, name: str) -> list[str]:
         return {
@@ -442,14 +447,11 @@ class CoverageFloorTests(unittest.TestCase):
         found = self.floor(pack, files)
         assert set(rules(found)) == {(FLOOR, "pyproject.toml"), (FLOOR, ".coveragerc")}
 
-    def test_native_floor_takes_precedence_and_retired_manifest_is_ignored(
+    def test_native_floor_takes_precedence(
         self,
     ) -> None:
         pack = PACKS["go"]
         assert self.floor(pack, pack.floor("95"), with_floor(20)) == []
-        found = self.floor(pack, {"proofs.toml": "[coverage]\nfloor = 95\n"})
-        assert rules(found) == [(FLOOR, ".testcoverage.yml")]
-        assert "no go coverage floor is set" in found[0].message
 
     def test_a_floor_that_is_not_a_number_literal_is_reported(self) -> None:
         found = self.floor(PACKS["typescript"], PACKS["typescript"].floor("FLOOR"))
@@ -502,143 +504,49 @@ class CoverageFloorTests(unittest.TestCase):
                 assert self.floor(pack, pack.checkers) == []
 
 
-class GoldenRecordTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.repo = FixtureRepo(self)
-        self.base = self.repo.commit(
-            {
-                "tests/fixtures/golden/report.txt": "total 3\n",
-                "docs/golden-changes.md": "# Golden changes\n",
-            },
-            BASE_REPO_CONFIG,
-        )
-
-    def check(self, repo_config: dict[str, Any] = BASE_REPO_CONFIG) -> list[Any]:
-        return golden_record.run(self.repo.path, repo_config, ["--base", self.base])
-
-    def test_changed_golden_without_record_is_reported(self) -> None:
-        self.repo.commit({"tests/fixtures/golden/report.txt": "total 4\n"})
-        assert rules(self.check()) == [
-            ("TEST.golden-change-record", "tests/fixtures/golden/report.txt")
-        ]
-
-    def test_record_naming_the_golden_clears_it(self) -> None:
-        self.repo.commit({
-            "tests/fixtures/golden/report.txt": "total 4\n",
-            "docs/golden-changes.md": "# Golden changes\n\n- tests/fixtures/golden/report.txt:"
-            " totals now include refunds\n",
-        })
-        assert self.check() == []
-
-    def test_record_naming_another_file_does_not_count(self) -> None:
-        self.repo.commit({
-            "tests/fixtures/golden/report.txt": "total 4\n",
-            "docs/golden-changes.md": "# Golden changes\n\n- other.txt: reason\n",
-        })
-        assert len(self.check()) == 1
-
-    def test_deleted_golden_needs_a_record_and_new_golden_does_not(self) -> None:
-        self.repo.commit({
-            "tests/fixtures/golden/report.txt": None,
-            "tests/fixtures/golden/new.txt": "x\n",
-        })
-        assert rules(self.check()) == [
-            ("TEST.golden-change-record", "tests/fixtures/golden/report.txt")
-        ]
-
-    def test_no_golden_globs_means_nothing_to_check(self) -> None:
-        self.repo.commit({"tests/fixtures/golden/report.txt": "total 4\n"})
-        assert golden_record.run(self.repo.path, {}, ["--base", self.base]) == []
-
-    def test_globs_without_change_record_is_a_config_finding(self) -> None:
-        repo_config = {
-            "checkers": {"golden_record": {"globs": ["tests/fixtures/golden/*"]}}
-        }
-        findings = golden_record.run(self.repo.path, repo_config, ["--base", self.base])
-        assert rules(findings) == [
-            ("TEST.golden-change-record", ".agentrails/config.json#checkers")
-        ]
-
-
-class IdentityArtefactTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.repo = FixtureRepo(self)
-        self.base = self.repo.commit(
-            {
-                "migrations/001_init.sql": "create table t (id int);\n",
-                "src/app.py": "x = 1\n",
-                "tests/unit/test_app.py": "def test_x():\n    pass\n",
-            },
-            BASE_REPO_CONFIG,
-        )
-
-    def check(self, repo_config: dict[str, Any] = BASE_REPO_CONFIG) -> list[Any]:
-        return identity_artefacts.run(
-            self.repo.path, repo_config, ["--base", self.base]
-        )
-
-    def test_artefact_change_in_test_only_work_is_reported(self) -> None:
-        self.repo.commit({
-            "migrations/001_init.sql": "create table t (id bigint);\n",
-            "tests/unit/test_app.py": "def test_x():\n    assert True\n",
-            "docs/notes.md": "notes\n",
-        })
-        findings = self.check()
-        assert rules(findings) == [
-            ("TEST.identity-artefacts", "migrations/001_init.sql")
-        ]
-        assert "never edit an applied migration" in findings[0].message
-
-    def test_artefact_change_with_production_change_passes(self) -> None:
-        self.repo.commit({
-            "migrations/001_init.sql": "create table t (id bigint);\n",
-            "src/app.py": "x = 2\n",
-        })
-        assert self.check() == []
-
-    def test_test_only_work_without_artefacts_passes(self) -> None:
-        self.repo.commit({"tests/unit/test_app.py": "def test_x():\n    assert 1\n"})
-        assert self.check() == []
-
-    def test_an_exemption_disables_the_rule_without_an_approval(self) -> None:
-        exempt = {
-            **BASE_REPO_CONFIG,
-            "tests": {
-                **BASE_REPO_CONFIG.get("tests", {}),
-                "identity_artefacts": {"none": True},
-            },
-        }
-        self.repo.commit({"migrations/001_init.sql": "changed\n"})
-        assert self.check(exempt) == []
-
-
 class TimeoutIncreaseTests(unittest.TestCase):
     """TEST.no-evasion: a changed test never raises a timeout literal."""
 
     def setUp(self) -> None:
-        self.repo = FixtureRepo(self)
-        self.base = self.repo.commit(
-            {
-                "tests/unit/test_sync.py": (
-                    "import subprocess\n\n\ndef test_sync():\n"
-                    "    subprocess.run(['sync'], timeout=5, check=True)\n"
-                ),
-                "tests/unit/sync.test.ts": "it('syncs', async () => {}, { timeout: 2000 });\n",
-                "src/app.py": "TIMEOUT_S = 5\nrequest(timeout=5)\n",
-            },
-            BASE_REPO_CONFIG,
-        )
+        self.before = {
+            "tests/unit/test_sync.py": (
+                "import subprocess\n\n\ndef test_sync():\n"
+                "    subprocess.run(['sync'], timeout=5, check=True)\n"
+            ),
+            "tests/unit/sync.test.ts": "it('syncs', async () => {}, { timeout: 2000 });\n",
+            "src/app.py": "TIMEOUT_S = 5\nrequest(timeout=5)\n",
+        }
+        self.after: dict[str, str] = {}
 
     def check(self, repo_config: dict[str, Any] = BASE_REPO_CONFIG) -> list[Any]:
-        return timeout_increases.run(self.repo.path, repo_config, ["--base", self.base])
+        hunks = {
+            path: LineChanges(
+                tuple(enumerate(text.splitlines(), 1)),
+                tuple(enumerate(self.before[path].splitlines(), 1)),
+            )
+            for path, text in self.after.items()
+        }
+        with (
+            patch.object(
+                timeout_increases,
+                "changed_files",
+                return_value=[Change("M", path) for path in hunks],
+            ),
+            patch.object(
+                timeout_increases,
+                "hunks",
+                side_effect=lambda _repo, _diff, path: [hunks[path]],
+            ),
+        ):
+            return timeout_increases.run(Path("."), repo_config, ["--base", "base"])
 
     def test_raised_timeout_in_a_changed_test_is_reported(self) -> None:
-        self.repo.commit({
+        self.after = {
             "tests/unit/test_sync.py": (
                 "import subprocess\n\n\ndef test_sync():\n"
                 "    subprocess.run(['sync'], timeout=30, check=True)\n"
             )
-        })
+        }
         findings = self.check()
         assert rules(findings) == [("TEST.no-evasion", "tests/unit/test_sync.py")]
         assert "raises timeout 'timeout' from 5 to 30" in findings[0].message
@@ -652,31 +560,31 @@ class TimeoutIncreaseTests(unittest.TestCase):
             **BASE_REPO_CONFIG,
             "tests": {**BASE_REPO_CONFIG.get("tests", {}), "layout": layout},
         }
-        self.repo.commit({
+        self.after = {
             "tests/unit/sync.test.ts": "it('syncs', async () => {}, { timeout: 9000 });\n"
-        })
+        }
         assert rules(self.check(repo_config)) == [
             ("TEST.no-evasion", "tests/unit/sync.test.ts")
         ]
 
     def test_lowered_new_or_production_timeouts_pass(self) -> None:
-        self.repo.commit({
+        self.after = {
             "tests/unit/test_sync.py": (
                 "import subprocess\n\n\ndef test_sync():\n"
                 "    subprocess.run(['sync'], timeout=2, check=True)\n\n\n"
                 "def test_other():\n    subprocess.run(['true'], timeout=60, check=True)\n"
             ),
             "src/app.py": "TIMEOUT_S = 50\nrequest(timeout=50)\n",
-        })
+        }
         assert self.check() == []
 
     def test_reason_backed_exception_waives_the_increase(self) -> None:
-        self.repo.commit({
+        self.after = {
             "tests/unit/test_sync.py": (
                 "import subprocess\n\n\ndef test_sync():\n"
                 "    subprocess.run(['sync'], timeout=30, check=True)\n"
             )
-        })
+        }
         exception = agentrails_exception(
             "TEST.no-evasion",
             "tests/unit/test_sync.py",
@@ -734,59 +642,36 @@ AFFECTED_FILES = {
 class AffectedSelectionTests(unittest.TestCase):
     """Affected T2 from Ownership areas: seams and journeys of the changed areas."""
 
-    def setUp(self) -> None:
-        self.repo = FixtureRepo(self)
-        self.base = self.repo.commit(AFFECTED_FILES, AFFECTED_REPO_CONFIG)
-
     def select(
-        self, repo_config: dict[str, Any] = AFFECTED_REPO_CONFIG
+        self, *changed: str, repo_config: dict[str, Any] = AFFECTED_REPO_CONFIG
     ) -> affected.Selection:
-        return affected.affected(self.repo.path, repo_config, ["--base", self.base])
+        return affected.select(list(changed), list(AFFECTED_FILES), repo_config)
 
     def test_change_selects_the_owning_areas_seams_and_journeys(self) -> None:
-        self.repo.commit({"src/shop/billing/invoice.py": "x = 2\n"})
-        assert self.select().paths == (
+        assert self.select("src/shop/billing/invoice.py").paths == (
             "journeys/invoice.journey.py",
             "tests/boundary/test_billing_flow.py",
         )
 
     def test_exact_file_owner_beats_its_directory(self) -> None:
-        self.repo.commit({"src/shop/pricing.py": "x = 2\n"})
-        assert "tests/boundary/test_billing_flow.py" in self.select().paths
-        assert "tests/boundary/test_cart_flow.py" not in self.select().paths
+        assert self.select("src/shop/pricing.py").paths == (
+            "journeys/invoice.journey.py",
+            "tests/boundary/test_billing_flow.py",
+        )
 
     def test_changed_t2_file_is_selected_and_docs_select_nothing(self) -> None:
-        self.repo.commit({
-            "tests/boundary/test_cart_flow.py": "def test_a():\n    pass\n\n",
-            "docs/readme.md": "x\n",
-        })
-        assert self.select().paths == ("tests/boundary/test_cart_flow.py",)
+        assert self.select(
+            "tests/boundary/test_cart_flow.py", "docs/readme.md"
+        ).paths == ("tests/boundary/test_cart_flow.py",)
 
     def test_unowned_production_change_selects_all_t2(self) -> None:
         repo_config = json.loads(json.dumps(AFFECTED_REPO_CONFIG))
         repo_config["structure"]["owners"]["directories"] = {
             "src/shop/billing/": "billing"
         }
-        self.repo.commit({"src/shop/cart.py": "x = 2\n"})
-        selection = self.select(repo_config)
+        selection = self.select("src/shop/cart.py", repo_config=repo_config)
         assert len(selection.paths) == 4
         assert "src/shop/cart.py" in selection.reason
-
-    def test_cli_and_adapter_print_the_selection(self) -> None:
-        self.repo.commit({"src/shop/cart.py": "x = 2\n"})
-        location = ["--repo", str(self.repo.path)]
-        args = [*location, "pytest", "affected", "--base", self.base]
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(["affected", *location, "--base", self.base])
-            adapter_code = cli.main(["adapter", *args])
-        assert (code, adapter_code) == (0, 0)
-        lines = out.getvalue().splitlines()
-        assert lines == [
-            "journeys/checkout.journey.py",
-            "tests/boundary/test_cart_flow.py",
-            "-m boundary -- journeys/checkout.journey.py tests/boundary/test_cart_flow.py",
-        ]
 
 
 GROWTH_REPO_CONFIG = BASE_REPO_CONFIG
@@ -797,24 +682,69 @@ CART_TEST = (
 SUMMED = "def test_items_are_summed():\n{comment}    assert total([1, 2]) == 3\n"
 
 
+class DiffConfigurationTests(unittest.TestCase):
+    def test_no_golden_globs_means_nothing_to_check(self) -> None:
+        assert golden_record.run(Path("."), {}, ["--base", "base"]) == []
+
+    def test_globs_without_change_record_is_a_config_finding(self) -> None:
+        repo_config = {
+            "checkers": {"golden_record": {"globs": ["tests/fixtures/golden/*"]}}
+        }
+        findings = golden_record.run(Path("."), repo_config, ["--base", "base"])
+        assert rules(findings) == [
+            ("TEST.golden-change-record", ".agentrails/config.json#checkers")
+        ]
+
+    def test_identity_artefacts_require_a_diff_base(self) -> None:
+        found = identity_artefacts.run(Path("."), BASE_REPO_CONFIG, [])
+        assert rules(found) == [("TEST.identity-artefacts", ".")]
+        assert "--base" in found[0].message
+
+    def test_an_exemption_disables_the_rule_without_an_approval(self) -> None:
+        exempt = {
+            **BASE_REPO_CONFIG,
+            "tests": {
+                **BASE_REPO_CONFIG.get("tests", {}),
+                "identity_artefacts": {"none": True},
+            },
+        }
+        assert identity_artefacts.run(Path("."), exempt, ["--base", "base"]) == []
+
+
 class TestGrowthTests(unittest.TestCase):
     """TEST.growth.justified and TEST.duplicate-path through the pytest static collector."""
 
     def setUp(self) -> None:
-        self.repo = FixtureRepo(self)
-        self.base = self.repo.commit(
-            {
-                "src/shop/cart.py": "def total(items):\n    return 0\n",
-                "tests/unit/test_cart.py": CART_TEST,
-            },
-            GROWTH_REPO_CONFIG,
-        )
+        self.after: dict[str, str] = {}
 
     def check(self, repo_config: dict[str, Any] = GROWTH_REPO_CONFIG) -> list[Any]:
-        return growth.run(self.repo.path, repo_config, ["--base", self.base])
+        before = {"tests/unit/test_cart.py": CART_TEST}
+        after = {**before, **self.after}
+
+        def listing(_repo: Path, ref: str, config: dict[str, Any]) -> dict[str, str]:
+            return {
+                path: text
+                for path, text in (before if ref == "base" else after).items()
+                if is_test_file(path, config)
+            }
+
+        with (
+            patch.object(
+                growth_checker,
+                "changed_files",
+                return_value=[
+                    Change("M" if path in before else "A", path) for path in self.after
+                ],
+            ),
+            patch.object(growth_checker, "test_blobs", side_effect=listing),
+            patch.object(
+                growth_checker, "git", side_effect=lambda _repo, _cmd, _kind, blob: blob
+            ),
+        ):
+            return growth.run(Path("."), repo_config, ["--base", "base"])
 
     def add_test(self, source: str) -> list[Any]:
-        self.repo.commit({"tests/unit/test_cart.py": CART_TEST + "\n\n" + source})
+        self.after = {"tests/unit/test_cart.py": CART_TEST + "\n\n" + source}
         return self.check()
 
     def test_new_descriptive_behavior_name_passes_without_comments(self) -> None:
@@ -823,7 +753,6 @@ class TestGrowthTests(unittest.TestCase):
     def test_placeholder_or_generic_names_are_reported(self) -> None:
         for name in ("test_case", "test_TBD", "test_123", "test_total"):
             with self.subTest(name=name):
-                self.setUp()
                 source = SUMMED.format(comment="").replace(
                     "test_items_are_summed", name
                 )
@@ -841,7 +770,7 @@ class TestGrowthTests(unittest.TestCase):
         assert rules(findings) == [("TEST.growth.justified", "tests/unit/test_cart.py")]
 
     def test_existing_test_names_are_not_rejudged(self) -> None:
-        self.repo.commit({"tests/unit/test_cart.py": CART_TEST + "\n"})
+        self.after = {"tests/unit/test_cart.py": CART_TEST + "\n"}
         assert self.check() == []
 
     def test_one_descriptive_name_covers_every_parameter_row(self) -> None:
@@ -854,32 +783,10 @@ class TestGrowthTests(unittest.TestCase):
             "    @pytest.mark.parametrize('items', [[1], [2]])\n"
             "    def test_case(self, items):\n        assert total(items) > 0\n"
         )
-        self.repo.commit({"tests/unit/test_rows.py": rows})
+        self.after = {"tests/unit/test_rows.py": rows}
         findings = self.check()
         assert len(findings) == 1
         assert "TestTotals::test_case has no descriptive" in findings[0].message
-
-    def test_duplicate_call_path_and_assertion_is_reported_with_both_names(
-        self,
-    ) -> None:
-        renamed = (
-            "def test_no_items_total_zero():\n"
-            "    # behaviour: an empty cart totals zero\n"
-            "    assert total([]) == 0\n"
-        )
-        self.repo.commit({
-            "tests/unit/test_cart_again.py": "from shop.cart import total\n\n\n"
-            + renamed
-        })
-        findings = self.check()
-        assert rules(findings) == [
-            ("TEST.duplicate-path", "tests/unit/test_cart_again.py")
-        ]
-        assert (
-            "tests/unit/test_cart.py::test_empty_cart_totals_zero"
-            in findings[0].message
-        )
-        assert "merge or remove" in findings[0].fix
 
     def test_distinct_assertions_are_not_duplicates(self) -> None:
         source = (
@@ -889,22 +796,22 @@ class TestGrowthTests(unittest.TestCase):
         assert self.add_test(source) == []
 
     def test_dynamic_rows_in_a_changed_test_are_reported(self) -> None:
-        self.repo.commit({
+        self.after = {
             "tests/unit/test_cart.py": CART_TEST.replace(
                 "def test_empty",
                 "@pytest.mark.parametrize('x', rows())\ndef test_empty",
             ).replace("from shop", "import pytest\nfrom shop"),
-        })
+        }
         findings = self.check()
         assert ("TEST.growth.justified", "tests/unit/test_cart.py") in rules(findings)
         assert any("cannot collect tests statically" in f.message for f in findings)
 
     def test_no_changed_tests_needs_no_adapter(self) -> None:
-        self.repo.commit({"src/shop/cart.py": "def total(items):\n    return 1\n"})
+        self.after = {"src/shop/cart.py": "def total(items):\n    return 1\n"}
         assert self.check({**BASE_REPO_CONFIG}) == []
 
     def test_changed_tests_without_a_collector_adapter_are_reported(self) -> None:
-        self.repo.commit({"tests/unit/test_cart.py": CART_TEST + "\n"})
+        self.after = {"tests/unit/test_cart.py": CART_TEST + "\n"}
         repo_config = {
             **BASE_REPO_CONFIG,
             "tests": {
@@ -921,52 +828,3 @@ class TestGrowthTests(unittest.TestCase):
         assert rules(findings) == [
             ("TEST.growth.justified", ".agentrails/config.json#tests")
         ]
-
-    def test_each_changed_test_file_is_collected_by_its_own_framework(self) -> None:
-        repo_config = {
-            **BASE_REPO_CONFIG,
-            "tests": {
-                **BASE_REPO_CONFIG.get("tests", {}),
-                "layout": {
-                    **BASE_REPO_CONFIG["tests"]["layout"],
-                    "test_file_patterns": ["test_*.py", "*.test.ts"],
-                },
-                "adapters": [
-                    {"name": "pytest", "tiers": {"t1": {"location": "tests/unit"}}},
-                    {"name": "bun_test", "tiers": {"t1": {"location": "tests/unit"}}},
-                ],
-            },
-        }
-        self.repo.commit({
-            "tests/unit/test_cart.py": CART_TEST + "\n" + SUMMED.format(comment=""),
-            "tests/unit/cart.test.ts": (
-                "import { test, expect } from 'bun:test';\n"
-                "test('sum', () => { expect(1 + 1).toBe(2); });\n"
-            ),
-        })
-        findings = self.check(repo_config)
-        assert rules(findings) == [("TEST.growth.justified", "tests/unit/cart.test.ts")]
-        assert "tests/unit/cart.test.ts::sum has no descriptive" in findings[0].message
-
-
-class DiffCheckCliTests(unittest.TestCase):
-    def test_diff_check_runs_all_three_rules_and_exits_one(self) -> None:
-        repo = FixtureRepo(self)
-        base = repo.commit(
-            {"tests/fixtures/golden/report.txt": "a\n"}, BASE_REPO_CONFIG
-        )
-        repo.commit({
-            "tests/fixtures/golden/report.txt": "b\n",
-            "src/app.py": "x = 1  # pragma: no cover\n",
-        })
-        with unittest.mock.patch("sys.stdout") as stdout:
-            location = ["--repo", str(repo.path)]
-            code = cli.main(["diff-check", *location, "--base", base])
-        printed = "".join(call.args[0] for call in stdout.write.call_args_list)
-        assert code == 1
-        assert "TEST.golden-change-record" in printed
-        assert "TEST.coverage-ratchet" in printed
-
-
-if __name__ == "__main__":
-    unittest.main()

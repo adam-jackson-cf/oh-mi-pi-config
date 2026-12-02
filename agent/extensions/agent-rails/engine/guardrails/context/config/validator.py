@@ -396,7 +396,7 @@ def _questionnaire(value: object) -> str | None:
     if value != QUESTIONNAIRE_VERSION:
         return (
             f"is {value} but the extension's questionnaire is version "
-            f"{QUESTIONNAIRE_VERSION}; ask the owner to run /agentrails configure"
+            f"{QUESTIONNAIRE_VERSION}; ask the owner to run /agentrails onboard"
         )
     return None
 

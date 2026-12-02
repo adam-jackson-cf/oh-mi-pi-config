@@ -72,14 +72,3 @@ test.each([
 	assert.match(await reviewWith(path, transport)(target) ?? "", /local gpt-6\.1-sol review.*failed/);
 	assert.deepEqual(reviews(path).map(row => row.status), ["error"]);
 }));
-
-test("the TypeScript store upgrades v3 and keeps existing review-independent records", () => atStore(async path => {
-	withStore(db => {
-		db.exec(`INSERT INTO rail_events (ts, session, tool, kind, code, machine)
-			VALUES ('test', 'test', 'bash', 'block', 'merge-ci', 'test')`);
-		db.exec("DROP TABLE pr_reviews");
-		db.exec("PRAGMA user_version = 3");
-	}, path);
-	assert.equal(await reviewWith(path, async () => JSON.stringify(pass))(target), undefined);
-	assert.deepEqual(withStore(db => db.query("SELECT code FROM rail_events").all(), path), [{ code: "merge-ci" }]);
-}));

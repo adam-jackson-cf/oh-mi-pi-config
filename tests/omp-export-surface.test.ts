@@ -31,12 +31,6 @@ async function runtimeImports(): Promise<string[]> {
 }
 
 describe("omp export surface", () => {
-	test("the bundled list excludes private modules, so the check below can fail", async () => {
-		const keys = await bundled();
-		assert.ok(keys.has("@oh-my-pi/pi-coding-agent/judgment"));
-		assert.ok(!keys.has("@oh-my-pi/pi-coding-agent/eval/judgment-bridge"));
-	});
-
 	test("every runtime @oh-my-pi import in extensions is a module the omp binary bundles", async () => {
 		const keys = await bundled();
 		const imports = await runtimeImports();

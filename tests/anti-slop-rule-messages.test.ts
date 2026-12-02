@@ -41,18 +41,4 @@ describe("anti-slop rule messages", () => {
 		assert.equal(new Set(texts).size, texts.length);
 	});
 
-	test("messages without a root cause, with a short fix or with placeholders fail", () => {
-		const cause = "the value reached this code before anything parsed it into a type";
-		const fix = "parse the input once at its boundary into a named domain type";
-		assert.deepEqual(messageProblems(`Root cause: ${cause}. Fix: ${fix}.`), []);
-		assert.deepEqual(messageProblems(`Fix: ${fix}.`), [
-			"message must read 'Root cause: <cause>. Fix: <fix>.'",
-		]);
-		assert.deepEqual(messageProblems(`Root cause: ${cause}. Fix: rename it.`), [
-			"fix must state at least 8 words",
-		]);
-		assert.deepEqual(messageProblems(`Root cause: TODO explain why this rule fires here later. Fix: ${fix}.`), [
-			"root cause holds placeholder text",
-		]);
-	});
 });

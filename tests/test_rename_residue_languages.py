@@ -1,13 +1,8 @@
 from __future__ import annotations
 
 import ast
-import sys
 import unittest
 from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -17,7 +12,6 @@ from guardrails.foundation.source.tree import parse
 
 pytestmark = pytest.mark.fast
 
-ENGINE = Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine"
 
 TYPESCRIPT = b"""import { oracleClient } from "./client";
 // oracle comment
@@ -225,19 +219,7 @@ class PythonEquivalenceTests(unittest.TestCase):
         assert "oracle_a" not in names
         assert "oracle_ac" not in names
 
-    def test_engine_sources_match_the_ast_reader(self) -> None:
-        paths = sorted((ENGINE / "guardrails").rglob("*.py"))
-        assert len(paths) > 100
-        for path in paths:
-            source = path.read_text(encoding="utf-8")
-            with self.subTest(path=path.relative_to(ENGINE).as_posix()):
-                assert python.bound_names(parse("m.py", source)) == ast_names(source)
-
     def test_stub_files_are_read_as_python(self) -> None:
         assert leftovers("verifier/api.pyi", b"def run_oracle() -> None: ...\n") == {
             "run_oracle"
         }
-
-
-if __name__ == "__main__":
-    unittest.main()

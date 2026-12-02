@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 
@@ -224,7 +218,3 @@ class RenameResidueTests(unittest.TestCase):
         )
         assert len(findings) == 1
         assert "cannot parse" in findings[0].message
-
-
-if __name__ == "__main__":
-    unittest.main()

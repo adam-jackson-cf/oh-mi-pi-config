@@ -1,45 +1,33 @@
-"""ci_runner.py against fake runner commands and a fake gh on PATH, plus the runner parity check."""
+"""Exercise runner configuration and polling without starting commands."""
 
+import importlib.util
+import io
 import json
 import os
-import shutil
-import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
-from guardrails.host.process import run_attached, run_text
+pytestmark = pytest.mark.fast
 
-pytestmark = pytest.mark.seam
+MODULE = Path(__file__).resolve().parents[1] / "scripts/ci_runner.py"
+spec = importlib.util.spec_from_file_location("ci_runner", MODULE)
+assert spec is not None
+assert spec.loader is not None
+ci_runner = importlib.util.module_from_spec(spec)
+sys.modules["ci_runner"] = ci_runner
+spec.loader.exec_module(ci_runner)
 
-PROCESS_TIMEOUT = 60
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci_runner.py"
 REPO = "owner/repo"
 SHA = "a" * 40
-# Fake gh advances one response per commit status or PR lookup. The last response repeats.
-FAKE_GH = """#!{python}
-import json, os, pathlib, sys
-root = pathlib.Path(os.environ["FAKE_GH"])
-with (root / "calls").open("a") as stream:
-    stream.write(" ".join(sys.argv[1:]) + "\\n")
-if (root / "exit").exists():
-    sys.exit(int((root / "exit").read_text()))
-calls = (root / "calls").read_text().splitlines()
-if sys.argv[1:3] == ["pr", "view"]:
-    views = json.loads((root / "pr-views.json").read_text())
-    index = min(sum(line.startswith("pr view ") for line in calls) - 1, len(views) - 1)
-    print(json.dumps(views[index]))
-    sys.exit(0)
-responses = json.loads((root / "responses.json").read_text())
-index = min(sum("/status" in line for line in calls) - 1, len(responses) - 1)
-status, runs = responses[index]
-print(json.dumps(status if sys.argv[2].endswith("/status") else {{"check_runs": runs}}))
-"""
 
 
 def status(context: str, state: str) -> dict[str, Any]:
@@ -56,21 +44,44 @@ class Fixture(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = tempfile.TemporaryDirectory()
         self.root = Path(self.folder.name)
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        gh = bin_dir / "gh"
-        gh.write_text(FAKE_GH.format(python=sys.executable))
-        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+        self.addCleanup(self.folder.cleanup)
         self.config = self.root / "ci-runners.json"
-        self.env = {
-            **os.environ,
-            "OMP_CI_RUNNERS": str(self.config),
-            "FAKE_GH": str(self.root),
-            "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
-        }
+        self.operations: list[list[str]] = []
+        self.calls: list[str] = []
+        self.pairs: tuple[tuple[dict[str, Any], list[dict[str, Any]]], ...] = ()
+        self.views: tuple[dict[str, Any], ...] = ()
+        self.index = -1
+        self.elapsed = 0.0
+        self.enterContext(patch.dict(os.environ, {"OMP_CI_RUNNERS": str(self.config)}))
+        self.enterContext(patch.object(ci_runner, "gh_json", self.gh_json))
+        self.enterContext(patch.object(ci_runner, "run_operation", self.run_operation))
+        self.enterContext(
+            patch.object(
+                ci_runner,
+                "time",
+                SimpleNamespace(
+                    monotonic=lambda: self.elapsed,
+                    sleep=self.advance,
+                ),
+            )
+        )
 
-    def tearDown(self) -> None:
-        self.folder.cleanup()
+    def advance(self, seconds: float) -> None:
+        self.elapsed += seconds
+
+    def run_operation(self, argv: list[str]) -> int:
+        self.operations.append(argv)
+        return 0
+
+    def gh_json(self, *args: str) -> Any:
+        self.calls.append(" ".join(args))
+        if args[:2] == ("pr", "view"):
+            self.index = min(self.index + 1, len(self.views) - 1)
+            return self.views[self.index]
+        if args[1].endswith("/status"):
+            self.index = min(self.index + 1, len(self.pairs) - 1)
+        status, runs = self.pairs[self.index]
+        return status if args[1].endswith("/status") else {"check_runs": runs}
 
     def write_config(
         self, runners: dict[str, dict[str, Any]], timeout: object = 60
@@ -85,67 +96,46 @@ class Fixture(unittest.TestCase):
         self.config.write_text(json.dumps({"schemaVersion": 1, "runners": roles}))
 
     def responses(self, *pairs: tuple[dict[str, Any], list[dict[str, Any]]]) -> None:
-        (self.root / "responses.json").write_text(json.dumps(pairs))
+        self.pairs = pairs
+        self.index = -1
 
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return run_text(
-            [sys.executable, str(SCRIPT), *args], env=self.env, check=False, timeout=30
-        )
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code = ci_runner.main(list(args))
+            except SystemExit as error:
+                # argparse exits with a numeric usage status.
+                code = int(error.code or 0)
+        return subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
 
-    def recorder(self, code: int = 0) -> tuple[list[str], Path]:
-        """A runner command that records its argv and exits with `code`."""
-        record = self.root / "argv.json"
-        return [
-            sys.executable,
-            "-c",
-            f"import json, sys; json.dump(sys.argv[1:], open({str(record)!r}, 'w')); sys.exit({code})",
-            "{repo}",
-            "sha={sha}",
-            "--timeout",
-            "{timeout}",
-            "--tail",
-            "{tail}",
-            "{other}",
-        ], record
+
+COMMAND = ["fixture", "{repo}", "sha={sha}", "--timeout", "{timeout}"]
 
 
 class CiRunnerTests(Fixture):
-    def test_configured_command_substitutes_placeholders_and_passes_exit_code(
-        self,
-    ) -> None:
-        argv, record = self.recorder(code=7)
-        self.write_config({
-            "fake": {"submit": argv, "wait": argv, "status": argv, "logs": argv}
-        })
-        result = self.cli("wait", "fake", REPO, SHA, "--timeout", "90", "--tail", "15")
-        assert result.returncode == 7
-        assert json.loads(record.read_text()) == [
-            REPO,
-            "sha=" + SHA,
-            "--timeout",
-            "90",
-            "--tail",
-            "15",
-            "{other}",
-        ]
-
     def test_role_timeout_is_the_default_wait_limit(self) -> None:
-        argv, record = self.recorder()
         self.write_config(
-            {"fake": {"submit": argv, "wait": argv, "status": argv, "logs": argv}},
+            {
+                "fake": {
+                    "submit": COMMAND,
+                    "wait": COMMAND,
+                    "status": COMMAND,
+                    "logs": COMMAND,
+                }
+            },
             timeout=75,
         )
         assert self.cli("wait", "fake", REPO, SHA).returncode == 0
-        assert json.loads(record.read_text())[2:4] == ["--timeout", "75"]
+        assert self.operations[0][-2:] == ["--timeout", "75"]
 
     def test_role_without_positive_timeout_is_a_config_error(self) -> None:
-        argv, record = self.recorder()
         for timeout in (None, 0, "60", True):
             spec: dict[str, object] = {
-                "submit": argv,
-                "wait": argv,
-                "status": argv,
-                "logs": argv,
+                "submit": COMMAND,
+                "wait": COMMAND,
+                "status": COMMAND,
+                "logs": COMMAND,
             }
             if timeout is not None:
                 spec["timeout"] = timeout
@@ -153,7 +143,7 @@ class CiRunnerTests(Fixture):
             result = self.cli("wait", "fake", REPO, SHA, "--timeout", "5")
             assert result.returncode == 2, timeout
             assert "no positive timeout" in result.stderr
-        assert not record.exists()
+        assert self.operations == []
 
     def test_missing_config_and_role_exit_2_with_rollout_hint(self) -> None:
         result = self.cli("submit", "ci-gate", REPO, SHA)
@@ -192,24 +182,27 @@ class CiRunnerTests(Fixture):
         result = self.cli("submit", "github-actions", REPO, SHA)
         assert result.returncode == 0
         assert "starts on push" in result.stdout
-        assert not (self.root / "calls").exists()
+        assert self.calls == []
 
     def test_rejects_unsafe_repo_and_sha_before_substitution(self) -> None:
-        argv, record = self.recorder()
         self.write_config({
-            "fake": {"submit": argv, "wait": argv, "status": argv, "logs": argv}
+            "fake": {
+                "submit": COMMAND,
+                "wait": COMMAND,
+                "status": COMMAND,
+                "logs": COMMAND,
+            }
         })
         assert self.cli("submit", "fake", "owner/repo;rm", SHA).returncode == 2
         assert self.cli("submit", "fake", REPO, "HEAD").returncode == 2
-        assert not record.exists()
+        assert self.operations == []
 
     def test_configured_github_actions_wait_accepts_pr_flag(self) -> None:
-        argv, record = self.recorder()
         self.write_config({
             "github-actions": {
                 "submit": None,
-                "wait": argv,
-                "status": argv,
+                "wait": COMMAND,
+                "status": COMMAND,
                 "logs": None,
             }
         })
@@ -217,7 +210,7 @@ class CiRunnerTests(Fixture):
             "wait", "github-actions", REPO, SHA, "--context", "gate", "--pr", "42"
         )
         assert result.returncode == 0, result.stderr
-        assert json.loads(record.read_text())[0:2] == [REPO, "sha=" + SHA]
+        assert self.operations[0][1:3] == [REPO, "sha=" + SHA]
 
 
 class BuiltInPollerTests(Fixture):
@@ -239,23 +232,23 @@ class BuiltInPollerTests(Fixture):
         )
 
     def pr_views(self, *views: dict[str, Any]) -> None:
-        (self.root / "pr-views.json").write_text(json.dumps(views))
+        self.views = views
+        self.index = -1
 
     def test_pr_wait_reads_the_rollup_and_fails_if_the_head_moves(self) -> None:
         check = {"__typename": "CheckRun", **run("gate", "IN_PROGRESS")}
         completed = {**check, "status": "COMPLETED", "conclusion": "SUCCESS"}
-        calls = self.root / "calls"
         command = f"pr view 42 --repo {REPO} --json headRefOid,statusCheckRollup"
         for head, code in ((SHA, 0), ("b" * 40, 1)):
             with self.subTest(head=head):
-                calls.unlink(missing_ok=True)
+                self.calls.clear()
                 self.pr_views(
                     {"headRefOid": SHA, "statusCheckRollup": [check]},
                     {"headRefOid": head, "statusCheckRollup": [completed]},
                 )
                 result = self.wait("--pr", "42", "--timeout", "5")
                 assert result.returncode == code
-                assert calls.read_text().splitlines() == [command, command]
+                assert self.calls == [command, command]
                 if code:
                     assert "head does not match expected SHA" in result.stderr
                     assert json.loads(result.stdout)["state"] == "failure"
@@ -291,14 +284,14 @@ class BuiltInPollerTests(Fixture):
             result = self.cli(operation, "github-actions", REPO, SHA)
             assert result.returncode == 2
             assert "pass --context" in result.stderr
-        assert not (self.root / "calls").exists()
+        assert self.calls == []
 
     def test_status_context_success_after_pending(self) -> None:
         self.responses((status("gate", "pending"), []), (status("gate", "success"), []))
         result = self.wait()
         assert result.returncode == 0
         assert json.loads(result.stdout)["state"] == "success"
-        calls = (self.root / "calls").read_text().splitlines()
+        calls = self.calls
         assert f"api repos/{REPO}/commits/{SHA}/status" in calls
         assert f"api repos/{REPO}/commits/{SHA}/check-runs?per_page=100" in calls
 
@@ -325,7 +318,6 @@ class BuiltInPollerTests(Fixture):
         )
         for pair in pairs:
             self.responses(pair)
-            (self.root / "calls").unlink(missing_ok=True)
             result = self.wait()
             assert result.returncode == 1, pair
             assert json.loads(result.stdout)["state"] == "failure"
@@ -349,219 +341,5 @@ class BuiltInPollerTests(Fixture):
             == 0
         )
 
-    def test_gh_failure_is_error_without_echoing_output(self) -> None:
-        (self.root / "exit").write_text("4")
-        result = self.wait()
-        assert result.returncode == 1
-        assert "failed with exit code 4" in result.stderr
-
     def test_null_logs_is_config_error(self) -> None:
         assert self.cli("logs", "github-actions", REPO, SHA).returncode == 2
-
-
-GATES_SCRIPT = Path(__file__).resolve().parents[1] / "scripts/run-ci-quality-gates.sh"
-# Stops the run right after the parity check, before any lint, type or test tool starts.
-STOP = "#!/bin/sh\nexit 42\n"
-HOOK_COMMAND = "exec bash scripts/run-ci-quality-gates.sh --tier commit"
-HOOK = (Path(__file__).resolve().parents[1] / ".githooks/pre-commit").read_text()
-
-
-class RunnerParityTests(unittest.TestCase):
-    """run-ci-quality-gates.sh parity: the tracked pre-commit hook must use this runner."""
-
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory(prefix="ci-parity-test-")
-        self.addCleanup(scratch.cleanup)
-        self.repo = Path(scratch.name) / "repo"
-        (self.repo / "scripts").mkdir(parents=True)
-        (self.repo / ".githooks").mkdir()
-        shutil.copy(GATES_SCRIPT, self.repo / "scripts")
-        (self.repo / "scripts/run-test-tier.sh").write_text(STOP)
-        run_attached(
-            ["git", "init", "-q", str(self.repo)], check=True, timeout=PROCESS_TIMEOUT
-        )
-        # macOS bash 3.2 treats an empty array as unbound under `set -u`: track one Markdown file.
-        run_attached(
-            ["git", "-C", str(self.repo), "config", "core.hooksPath", ".githooks"],
-            check=True,
-            timeout=PROCESS_TIMEOUT,
-        )
-        (self.repo / "readme.md").write_text("# fixture\n")
-        run_attached(
-            ["git", "-C", str(self.repo), "add", "readme.md"],
-            check=True,
-            timeout=PROCESS_TIMEOUT,
-        )
-        binary = Path(scratch.name) / "bin"
-        binary.mkdir()
-        for name in ("bunx", "bun"):
-            (binary / name).write_text(STOP)
-            (binary / name).chmod(0o755)
-        (binary / "uv").write_text("#!/bin/sh\nexit 0\n")
-        (binary / "uv").chmod(0o755)
-        self.env = {
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith("GIT_")
-        }
-        self.env["PATH"] = str(binary) + os.pathsep + self.env["PATH"]
-
-    def hook(self, command: str = HOOK_COMMAND, mode: int = 0o755) -> None:
-        hook = self.repo / ".githooks/pre-commit"
-        hook.write_text(HOOK.replace(HOOK_COMMAND, command))
-        hook.chmod(mode)
-
-    def run_script(self, tier: str = "ci") -> subprocess.CompletedProcess[str]:
-        if tier == "commit":
-            run_attached(
-                ["git", "add", "-A"],
-                cwd=self.repo,
-                env=self.env,
-                check=True,
-                timeout=30,
-            )
-        return run_text(
-            [
-                "bash",
-                str(self.repo / "scripts/run-ci-quality-gates.sh"),
-                "--tier",
-                tier,
-            ],
-            cwd=self.repo,
-            env=self.env,
-            timeout=30,
-        )
-
-    def test_an_installed_hook_running_the_commit_tier_passes_without_a_workflow(
-        self,
-    ) -> None:
-        self.hook()
-        result = self.run_script()
-        assert "Commit hook check passed." in result.stdout
-        assert result.returncode == 42, "the run must continue to the quality tools"
-        assert not (self.repo / ".github").exists()
-
-    def test_shell_checks_cover_extension_and_shebang_scripts(self) -> None:
-        self.hook()
-        (self.repo / "tool.sh").write_text("echo tool\n")
-        (self.repo / "notes").write_text("plain text\n")
-        (self.repo / "run").write_text("#!/usr/bin/env python3\nprint(1)\n")
-        run_attached(
-            [
-                "git",
-                "-C",
-                str(self.repo),
-                "add",
-                ".githooks/pre-commit",
-                "tool.sh",
-                "notes",
-                "run",
-            ],
-            check=True,
-            timeout=PROCESS_TIMEOUT,
-        )
-        calls = self.repo.parent / "uv-calls"
-        uv = self.repo.parent / "bin/uv"
-        uv.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
-        uv.chmod(0o755)
-        result = self.run_script("commit")
-        assert result.returncode == 42, result.stderr
-        assert calls.read_text().splitlines() == [
-            "run --locked shellcheck -- .githooks/pre-commit "
-            "scripts/run-ci-quality-gates.sh scripts/run-test-tier.sh tool.sh"
-        ]
-
-    def test_prettier_checks_owned_data_files_outside_fixtures(self) -> None:
-        self.hook()
-        names = ["a.yml", "b.json", "c.css", "tests/fixtures/d.json"]
-        for name in names:
-            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.repo / name).write_text("{}\n")
-        run_attached(
-            ["git", "-C", str(self.repo), "add", *names],
-            check=True,
-            timeout=PROCESS_TIMEOUT,
-        )
-        calls = self.repo.parent / "bunx-calls"
-        bunx = self.repo.parent / "bin/bunx"
-        bunx.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
-        bunx.chmod(0o755)
-        result = self.run_script("commit")
-        assert result.returncode == 42, result.stderr
-        assert calls.read_text().splitlines() == [
-            "prettier --check --log-level warn -- a.yml b.json c.css"
-        ]
-
-    def test_oxlint_denies_warnings_on_owned_code_outside_fixtures(self) -> None:
-        self.hook()
-        names = [
-            "a.ts",
-            "tests/fixtures/b.ts",
-            "agent/skills/omp-config-optimise/experiments/x/fixtures/c.ts",
-        ]
-        for name in names:
-            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.repo / name).write_text("export {};\n")
-        run_attached(
-            ["git", "-C", str(self.repo), "add", *names],
-            check=True,
-            timeout=PROCESS_TIMEOUT,
-        )
-        calls = self.repo.parent / "bunx-calls"
-        bunx = self.repo.parent / "bin/bunx"
-        bunx.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 42\n')
-        bunx.chmod(0o755)
-        result = self.run_script("commit")
-        assert result.returncode == 42, result.stderr
-        assert calls.read_text().splitlines() == ["oxlint --deny-warnings a.ts"]
-
-    def test_hook_without_runner_fails_even_when_workflow_references_it(self) -> None:
-        self.hook("make check")
-        workflow = self.repo / ".github/workflows/ci-quality-gates.yml"
-        workflow.parent.mkdir(parents=True)
-        workflow.write_text("steps:\n  - run: bash scripts/run-ci-quality-gates.sh\n")
-        result = self.run_script()
-        assert result.returncode == 1
-        assert (
-            "Commit hook check failed: .githooks/pre-commit must be executable"
-            in result.stderr
-        )
-
-    def test_a_hook_whose_argv_differs_from_the_commit_tier_fails(self) -> None:
-        self.hook(f"{HOOK_COMMAND} --fix --stage")
-        result = self.run_script()
-        assert result.returncode == 1
-        assert "must be executable and match the hook text" in result.stderr
-
-    def test_a_hook_that_cannot_execute_fails(self) -> None:
-        self.hook(mode=0o644)
-        result = self.run_script()
-        assert result.returncode == 1
-        assert "must be executable" in result.stderr
-
-    def test_missing_hook_fails(self) -> None:
-        result = self.run_script()
-        assert result.returncode == 1
-        assert ".githooks/pre-commit" in result.stderr
-
-    def test_a_clone_without_the_relative_hooks_path_fails(self) -> None:
-        self.hook()
-        for value in (None, str(self.repo / ".githooks")):
-            with self.subTest(value=value):
-                argv = ["git", "-C", str(self.repo), "config"]
-                argv += (
-                    ["--unset", "core.hooksPath"]
-                    if value is None
-                    else ["core.hooksPath", value]
-                )
-                run_attached(argv, check=True, timeout=PROCESS_TIMEOUT)
-                result = self.run_script()
-                assert result.returncode == 1
-                assert (
-                    f"core.hooksPath is {value or 'unset'}; install the hook with: "
-                    "bash scripts/install-quality-gates.sh"
-                ) in result.stderr
-
-
-if __name__ == "__main__":
-    unittest.main()

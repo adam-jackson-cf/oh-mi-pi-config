@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Settings, z, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import agentRailsExtension from "../agent/extensions/agent-rails/index";
 import { parseOrigin } from "../agent/extensions/agent-rails/lib/git-paths.ts";
@@ -65,25 +65,16 @@ const execFailureSchema = z.object({
 	stdout: z.string().optional(),
 	stderr: z.string().optional(),
 });
-type ExecuteOptions = { cwd?: string; timeout?: number };
+const subprocessTimeout = 30_000;
+type ExecuteOptions = { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv };
 function execute(command: string, args: string[], options: ExecuteOptions = {}): Promise<{ stdout: string; stderr: string }> {
 	return new Promise((done, fail) => {
-		execFile(command, args, { ...options, encoding: "utf8" }, (error, stdout, stderr) => {
+		execFile(command, args, { ...options, timeout: options.timeout || subprocessTimeout, encoding: "utf8" }, (error, stdout, stderr) => {
 			if (error) fail(Object.assign(error, { stdout, stderr }));
 			else done({ stdout, stderr });
 		});
 	});
 }
-
-const wrappedPublishing = [
-	"sudo git push", "sudo -u root git push", "env git push", "env -i git push", "env FOO=x git push",
-	"time git push", "command git push", "nohup git push", "nice -n 5 git push", "exec git push",
-	"timeout 5 git push", "/usr/bin/git push",
-	"if x; then git push; fi", "{ git push; }", "true; do git push; done", "false; else git push",
-	"! git push", "bash -c 'git push'", 'sh -c "git push"', "zsh -lc 'git push'",
-	"sudo env -i sh -c 'git push'",
-	"env -S 'git push'", "env --split-string='git push'", "env -S git push",
-];
 
 const railsConfig = join(import.meta.dir, "../agent/extensions/agent-rails/rails.yml");
 const defaultOrigin = "git@github.com:owner/repo.git";
@@ -118,32 +109,14 @@ function repoCommand(command: string, args: string[]): [string, string[]] {
 type ExtensionOptions = NonNullable<Parameters<typeof agentRailsExtension>[1]>;
 type CommandChoices = { configPath: string | undefined; ompCommand: string[] | undefined; guardrailsCommand: string[] | "default"; registry: Registry };
 
-// Judged rails run the real judgment registry under the root uv project; only the judge transport is stubbed.
+const python = resolve(import.meta.dir, "../.venv/bin/python");
 const decideScript = resolve(import.meta.dir, "../agent/extensions/agent-rails/lib/decide.py");
-const decideCommand = ["uv", "run", "--locked", "--project", resolve(import.meta.dir, ".."), "python", decideScript];
+const decideCommand = [python, decideScript];
+const kernelScript = resolve(import.meta.dir, "../agent/extensions/agent-rails/lib/rails_kernel.py");
 const judgeModel = "typesafe/jev-1.14.0";
 type JudgeStub = { choices: Record<string, string>; scores: Record<string, number>; calls: { question: string; state: unknown }[]; model: string; failure?: string | undefined };
 function judgeStub(): JudgeStub { return { scores: {}, choices: {}, calls: [], model: judgeModel }; }
 
-// The rails' escalate branches need a band, which no shipped judgment has: this registry
-// double runs the same bridge with every bool decision widened to 0.3-0.7, as a band with a fallback judge would be.
-const bandedBridge = [
-	"import dataclasses, importlib.util, os, sys",
-	"spec = importlib.util.spec_from_file_location('agent_rails_kernel', sys.argv[1])",
-	"kernel = importlib.util.module_from_spec(spec)",
-	"sys.modules[spec.name] = kernel",
-	"spec.loader.exec_module(kernel)",
-	"shipped = kernel.load_judgment",
-	"band = {'no_at_most': 0.3, 'yes_at_least': 0.7, 'fallback': 'seam-fallback'}",
-	"def banded(name):",
-	"    judgment = shipped(name)",
-	"    widen = lambda ident, d: {**{k: v for k, v in d.items() if k != 'threshold'}, **band} if judgment.questions[ident]['type'] == 'bool' else d",
-	"    return dataclasses.replace(judgment, decisions={ident: widen(ident, d) for ident, d in judgment.decisions.items()})",
-	"kernel.load_judgment = banded",
-	"sys.exit(kernel.rail_bridge(sys.argv[2:], os.getcwd()))",
-].join("\n");
-const kernelScript = resolve(import.meta.dir, "../agent/extensions/agent-rails/lib/rails_kernel.py");
-const bandedDecideCommand = ["uv", "run", "--locked", "--project", resolve(import.meta.dir, ".."), "python", "-c", bandedBridge, kernelScript];
 // No shipped judgment runs in shadow mode yet: this registry double runs the same bridge with every
 // bool decision in shadow mode, as thresholds.json declares it for a judgment whose precision is unmeasured.
 const shadowBridge = [
@@ -160,7 +133,7 @@ const shadowBridge = [
 	"kernel.load_judgment = shadowed",
 	"sys.exit(kernel.rail_bridge(sys.argv[2:], os.getcwd()))",
 ].join("\n");
-const shadowDecideCommand = ["uv", "run", "--locked", "--project", resolve(import.meta.dir, ".."), "python", "-c", shadowBridge, kernelScript];
+const shadowDecideCommand = [python, "-c", shadowBridge, kernelScript];
 // A shadow judgment ships enforced once labels measure it: this registry double runs the same bridge
 // with every decision enforced, as thresholds.json declares it after tuning.
 const enforcedBridge = [
@@ -177,17 +150,17 @@ const enforcedBridge = [
 	"kernel.load_judgment = enforced",
 	"sys.exit(kernel.rail_bridge(sys.argv[2:], os.getcwd()))",
 ].join("\n");
-const enforcedDecideCommand = ["uv", "run", "--locked", "--project", resolve(import.meta.dir, ".."), "python", "-c", enforcedBridge, kernelScript];
-type Registry = "shipped" | "banded" | "shadow" | "enforced";
+const enforcedDecideCommand = [python, "-c", enforcedBridge, kernelScript];
+type Registry = "shipped" | "shadow" | "enforced";
 const registryCommands = {
-	shipped: decideCommand, banded: bandedDecideCommand, shadow: shadowDecideCommand, enforced: enforcedDecideCommand,
+	shipped: decideCommand, shadow: shadowDecideCommand, enforced: enforcedDecideCommand,
 } satisfies Record<Registry, string[]>;
 
 function extensionOptions(machine: string, configDir: string, choices: CommandChoices, judged: JudgeStub): ExtensionOptions {
 	const options: ExtensionOptions = {
 		configRoot: configDir,
 		// The registry's decision store rows go to this harness's machine dir, never ~/.omp/agent.
-		decideCommand: ["sh", "-c", 'PI_CODING_AGENT_DIR="$0" exec "$@"', machine, ...registryCommands[choices.registry]],
+		decideCommand: registryCommands[choices.registry],
 		judge: () => async (state, questions) => {
 			if (judged.failure) throw new Error(judged.failure);
 			const answers = Object.fromEntries(Object.entries(questions).map(([question, definition]) => {
@@ -204,16 +177,117 @@ function extensionOptions(machine: string, configDir: string, choices: CommandCh
 		},
 		reviewsPath: join(machine, "reviews.json"), extensionDir: join(machine, "extension"), guardrailsConfigCheckCommand: ["true"],
 		// The duplication proposer, stubbed to propose nothing unless a test replaces it.
-		guardrailsStructureCommand: ["sh", "-c", `printf '{"pairs": [], "candidates": []}'`, "structure"],
+		guardrailsStructureCommand: ["stub-structure"],
 		reviewTransport: async () => JSON.stringify({ status: "pass", summary: "The changed journey is covered", findings: [] }),
-		guardrailsIndexCommand: ["sh", "-c", 'printf \'{"pairs": [], "library_pairs": [], "candidates": []}\'', "index"],
+		guardrailsIndexCommand: ["stub-index"],
 		// The rails ledger goes to this harness's machine dir (its decision store), never ~/.omp/agent.
 		storePath: join(machine, "agent-rails", "agent-rails.db"),
-		ompCommand: choices.ompCommand ?? ["sh", "-c", 'cat "$1"', "omp", join(machine, "worktree-base")],
+		ompCommand: choices.ompCommand ?? ["stub-omp"],
 	};
 	if (choices.configPath !== undefined) options.configPath = choices.configPath;
 	if (choices.guardrailsCommand !== "default") options.guardrailsCommand = choices.guardrailsCommand;
 	return options;
+}
+
+let template: string | undefined;
+function templateRepo(): string {
+	if (template) return template;
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-template-")));
+	process.once("exit", () => rmSync(root, { recursive: true, force: true }));
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: root, timeout: subprocessTimeout });
+	git("init", "-q", "--template=", "-b", "agent/test");
+	mkdirSync(join(root, ".git", "hooks"));
+	mkdirSync(join(root, ".git", "info"));
+	git("remote", "add", "origin", defaultOrigin);
+	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+	writeFileSync(join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	appendFileSync(join(root, ".git", "info", "exclude"), "/.agentrails/\n");
+	writeFileSync(join(root, "existing.ts"), "export const answer = 42;\n");
+	template = root;
+	return root;
+}
+
+const engine = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
+const engineEnvironment = resolve(import.meta.dir, "../.venv-engine");
+const guardrails = join(engineEnvironment, "bin/guardrails");
+const engineArgs = [`UV_PROJECT_ENVIRONMENT=${engineEnvironment}`, "uv", "run", "--project", engine, "guardrails"];
+function directEngineCommand(command: string, args: string[]): [string, string[]] {
+	if (command === "env" && engineArgs.every((arg, index) => arg === args[index]) && existsSync(guardrails)) {
+		return [guardrails, args.slice(engineArgs.length)];
+	}
+	return [command, args];
+}
+
+function directRepoEngineCommand(command: string, args: string[]): [string, string[]] {
+	if (command === "env" && args[0] === "-u") {
+		const [inner, ...rest] = args.slice(5);
+		if (inner) return directEngineCommand(inner, rest);
+	}
+	return directEngineCommand(command, args);
+}
+
+const success = (stdout = "") => ({ code: 0, killed: false, stdout, stderr: "" });
+
+function fixtureReply(command: string, worktreeBase: string) {
+	switch (command) {
+		case "stub-omp": return success(`${worktreeBase}\n`);
+		case "stub-structure": return success('{"pairs": [], "candidates": []}');
+		case "stub-index": return success('{"pairs": [], "library_pairs": [], "candidates": []}');
+		case "true": return success();
+		case "false": return { ...success(), code: 1 };
+		default: return undefined;
+	}
+}
+
+async function executeResult(command: string, args: string[], options: ExecuteOptions) {
+	try {
+		const { stdout, stderr } = await execute(command, args, options);
+		return { ...success(stdout), stderr };
+	} catch (error) {
+		const failure = execFailureSchema.parse(error);
+		return { code: failure.code ?? 1, killed: failure.killed ?? false,
+			stdout: failure.stdout ?? "", stderr: failure.stderr ?? String(error) };
+	}
+}
+
+// Cache only the two scope reads in a fixture's own main checkout. The tests edit Git
+// config on disk and sometimes replace git on PATH, so both changes invalidate this cache.
+// Linked worktrees and other repositories always go through Git.
+const gitPath = process.env["PATH"];
+function fixtureScopeExec(root: string) {
+	const config = join(root, ".git/config");
+	const replies = new Map<string, ReturnType<typeof executeResult>>();
+	let lastConfig: string | undefined;
+	return (command: string, args: string[], options: ExecuteOptions) => {
+		if (command !== "git" || options.cwd !== root || process.env["PATH"] !== gitPath) return undefined;
+		const query = args.join(" ");
+		if (query !== "rev-parse --path-format=absolute --git-common-dir" && query !== "remote get-url origin") return undefined;
+		if (!existsSync(config)) return undefined;
+		const current = readFileSync(config, "utf8");
+		if (current !== lastConfig) {
+			replies.clear();
+			lastConfig = current;
+		}
+		const saved = replies.get(query);
+		if (saved) return saved;
+		const result = executeResult(command, args, options);
+		replies.set(query, result);
+		return result;
+	};
+}
+
+// The generated fixtures have empty checkers and share the same schema validation.
+// Raw configs, linked worktrees and owner edits keep the real --repo check.
+const validatedFixtures = new Map<string, Promise<boolean>>();
+const registryPlans = new Map<string, ReturnType<typeof executeResult>>();
+async function fixtureVerdict(path: string, text: string, slug: string, options: ExecuteOptions) {
+	let valid = validatedFixtures.get(text);
+	if (!valid) {
+		valid = executeResult(guardrails, ["config-check", "--file", path, "--slug", slug], options)
+			.then(result => result.code === 0 && !result.killed);
+		validatedFixtures.set(text, valid);
+	}
+	return await valid ? success(JSON.stringify({ ok: true, kind: "ok", path, problems: [] })) : undefined;
 }
 
 function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCommand = ["true"], ompCommand, registry = "shipped", extra = {} }: {
@@ -224,13 +298,10 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 	const machine = mkdtempSync(join(tmpdir(), "agent-rails-guards-machine-"));
 	const ownedConfigDir = configRoot === undefined;
 	const configDir = configRoot ?? realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-guards-config-")));
-	execFileSync("git", ["init", "-b", "agent/test", root]);
-	writeFileSync(join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-	execFileSync("git", ["remote", "add", "origin", remote], { cwd: root });
-	execFileSync("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], { cwd: root });
-	// Onboarding keeps the config directory out of Git through the shared info/exclude.
-	appendFileSync(join(root, ".git", "info", "exclude"), "/.agentrails/\n");
-	writeFileSync(join(root, "existing.ts"), "export const answer = 42;\n");
+	cpSync(templateRepo(), root, { recursive: true });
+	if (remote !== defaultOrigin) {
+		execFileSync("git", ["remote", "set-url", "origin", remote], { cwd: root, timeout: subprocessTimeout });
+	}
 	const handlers = new Map<string, Handler[]>();
 	const tools = new Map<string, Tool>();
 	const commands = new Map<string, Command>();
@@ -239,6 +310,7 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 	const branch: object[] = [];
 	let sessionId = "first";
 	let pathFailure: string | undefined;
+	let worktreeBase = "(not set)";
 	let activeTools: string[] = [];
 	const identity: ExtensionContext["agent"] = { kind: "main", id: root, name: "main", depth: 0 };
 	const context: FixtureContext = {
@@ -247,6 +319,42 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 		ui: { notify(message: string, level?: string) { notes.push(message); if (level === "error") errors.push(message); } },
 		sessionManager: { getSessionId: () => sessionId, getBranch: () => branch },
 	};
+	const scopeExec = fixtureScopeExec(root);
+	const repoConfigPath = join(root, ".agentrails", "config.json");
+	let slug = parseOrigin(remote);
+	let generatedConfig: string | undefined;
+	function fixtureText(cwd: string | undefined) {
+		return cwd === root && generatedConfig && existsSync(repoConfigPath)
+			&& readFileSync(repoConfigPath, "utf8") === generatedConfig ? generatedConfig : undefined;
+	}
+	async function checkEngine(argv: string[], options: ExecuteOptions) {
+		const text = fixtureText(options.cwd);
+		if (text && slug && argv.join(" ") === `config-check --repo ${root}`) {
+			const origin = await scopeExec("git", ["remote", "get-url", "origin"], options);
+			if (origin?.code === 0 && parseOrigin(origin.stdout) === slug) {
+				const verdict = await fixtureVerdict(repoConfigPath, text, slug, options);
+				if (verdict) return verdict;
+			}
+		}
+		return executeResult(guardrails, argv, options);
+	}
+	function runRegistry(argv: string[], options: ExecuteOptions) {
+		const env = { ...process.env, PI_CODING_AGENT_DIR: machine };
+		const plan = argv.at(-2) === "questions" || argv.at(-1) === "structure-plan";
+		const text = plan ? fixtureText(options.cwd) : undefined;
+		if (!text) return executeResult(python, argv, { ...options, env });
+		// Plans depend only on the shipped registry and this validated fixture. Every judgment
+		// response and error still reaches Python with the individual harness's decision store.
+		const key = JSON.stringify([argv, text]);
+		const saved = registryPlans.get(key);
+		if (saved) return saved;
+		const pending = executeResult(python, argv, { ...options, env }).then(result => {
+			if (result.code !== 0 || result.killed) registryPlans.delete(key);
+			return result;
+		});
+		registryPlans.set(key, pending);
+		return pending;
+	}
 	const api = {
 		pi: { settings: Settings.isolated() },
 		on(name: string, handler: Handler) {
@@ -270,32 +378,32 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 				return { code: pathFailure ? 1 : 0, killed: false, stdout: "",
 					stderr: pathFailure ? `${paths.join("\n")}: ${pathFailure}` : "" };
 			}
-			try {
-				const { stdout, stderr } = await execute(command, args, options);
-				return { code: 0, killed: false, stdout, stderr };
-			} catch (error) {
-				const failure = execFailureSchema.parse(error);
-				return { code: failure.code ?? 1, killed: failure.killed ?? false,
-					stdout: failure.stdout ?? "", stderr: failure.stderr ?? String(error) };
+			const stub = fixtureReply(name, worktreeBase);
+			if (stub) return stub;
+			if (name === python) {
+				return runRegistry(paths, options);
 			}
+			// Real uv invocations are covered by the repo-config and cold omp seams.
+			const [binary, argv] = directRepoEngineCommand(command, args);
+			if (binary === guardrails) return checkEngine(argv, options);
+			return scopeExec(command, args, options) ?? executeResult(command, args, options);
 		},
 	};
+
 	const judged = judgeStub();
 	const options = { ...extensionOptions(machine, configDir, { configPath, ompCommand, guardrailsCommand, registry }, judged), ...extra };
-	writeFileSync(join(machine, "worktree-base"), "(not set)\n");
 	mkdirSync(join(machine, "extension"));
 	writeFileSync(join(machine, "extension", "index.ts"), "export {};\n");
 	agentRailsExtension(api, options);
 	let patch: ConfigPatch = {};
-	let slug = parseOrigin(remote);
-	const repoConfigPath = join(root, ".agentrails", "config.json");
 	const writeConfigText = (text: string) => {
 		mkdirSync(dirname(repoConfigPath), { recursive: true });
 		writeFileSync(repoConfigPath, text);
 	};
 	const writeConfig = () => {
 		assert.ok(slug, "the harness origin names the config's repo.slug");
-		writeConfigText(`${JSON.stringify(harnessConfig(slug, patch), null, 2)}\n`);
+		generatedConfig = `${JSON.stringify(harnessConfig(slug, patch), null, 2)}\n`;
+		writeConfigText(generatedConfig);
 	};
 	let id = 0;
 	async function emit(name: string, event: Omit<Event, "type"> = {}) {
@@ -321,7 +429,7 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 		},
 		/** Writes the repo's .agentrails/config.json: the minimal fixture with this patch (see harnessConfig). */
 		config(value: ConfigPatch = {}) { patch = value; writeConfig(); },
-		worktreeBase(value: string) { writeFileSync(join(machine, "worktree-base"), `${value}\n`); },
+		worktreeBase(value: string) { worktreeBase = value; },
 		/** Governs the repository: writes its config with the current patch. */
 		govern() { writeConfig(); },
 		/** The tools the extension switched on for the agent (setActiveTools). */
@@ -334,7 +442,7 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 			assert.ok(command, "the extension registers /agentrails");
 			await command.handler("onboard", { ...context, hasUI: true, ui: { ...context.ui, select: async () => undefined, confirm: async () => false, input: async () => undefined } });
 		},
-		rawConfig(text: string) { writeConfigText(text); },
+		rawConfig(text: string) { generatedConfig = undefined; writeConfigText(text); },
 		configText() { return readFileSync(repoConfigPath, "utf8"); },
 		// A new origin renames the repository: an existing harness config follows it.
 		async origin(url: string) {
@@ -357,27 +465,6 @@ function harness({ configPath, configRoot, remote = defaultOrigin, guardrailsCom
 }
 
 type Harness = ReturnType<typeof harness>;
-
-
-async function checkDestinationRepository(h: Harness, other: Harness, action: string): Promise<void> {
-	h.config();
-	for (const prefix of [`cd '${other.root}'`, `pushd '${other.root}'`, `cd '${relative(h.root, other.root)}' && cd .`]) {
-		assert.equal(await bashBlocked(h, `${prefix} && ${action}`), true, prefix);
-	}
-	for (const launcher of ["env -C", "sudo -D"]) {
-		assert.equal(await bashBlocked(h, `${launcher} '${other.root}' ${action}`), true, launcher);
-	}
-	h.config(askAutonomy);
-	other.config();
-	assert.equal(await h.call("bash", { command: `cd '${other.root}' && ${action}` }), undefined);
-	for (const launcher of ["env -C", "sudo -D"]) {
-		assert.equal(await h.call("bash", { command: `${launcher} '${other.root}' ${action}` }), undefined, launcher);
-	}
-	other.config(askAutonomy);
-	for (const prefix of ["cd", "cd -", "cd missing-dir", 'cd "$TARGET"']) {
-		assertBlocked(await h.call("bash", { command: `${prefix} && ${action}` }), "effective cwd", prefix);
-	}
-}
 
 function reasonOf(result: Result | undefined): string {
 	return result?.reason ?? "";
@@ -434,7 +521,8 @@ type PrCiHarness = {
 
 type PrView = {
 	head?: string; baseHead?: string; selector?: string; failure?: string; url?: string; base?: string; headRef?: string; state?: string; body?: string; files?: object[]; reviewDecision?: string; reviewFailure?: boolean;
-	reviewPages?: object[][]; reviewPagesNow?: () => object[][];
+	reviewPages?: object[][];
+	reviewPagesNow?: () => object[][];
 };
 // The base branch's tip a PR view reports.
 const ciBase = "b".repeat(40);
@@ -500,5 +588,5 @@ async function originRemote(h: { origin(url: string): Promise<void> }, remote = 
 	await h.origin(remote);
 }
 
-export { commitForm, configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, wrappedPublishing, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, bandedBridge, kernelScript, bandedDecideCommand, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, checkDestinationRepository, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, ciRunner, originRemote };
+export { commitForm, configFixture, harnessConfig, askAutonomy, toolResultSchema, execFailureSchema, execute, directEngineCommand, guardrails, railsConfig, defaultOrigin, repoCommand, decideScript, decideCommand, judgeModel, judgeStub, kernelScript, shadowBridge, shadowDecideCommand, enforcedBridge, enforcedDecideCommand, registryCommands, extensionOptions, harness, reasonOf, isBlocked, mergeResults, assertBlocked, bashReason, bashBlocked, restoreEnvironment, ciHead, greenCi, ciBase, prBody, prFiles, mockPrCi, forbidGh, ciGate, ciRunner, originRemote };
 export type { ConfigPatch, Input, Details, Event, Result, Handler, FixtureContext, Tool, ToolParams, Command, ExecuteOptions, ExtensionOptions, CommandChoices, JudgeStub, Registry, Harness, PrCiHarness, PrView };

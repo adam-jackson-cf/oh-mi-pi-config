@@ -2,22 +2,19 @@ from __future__ import annotations
 
 import contextlib
 import io
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "agent/extensions/agent-rails/engine")
-)
 
 import pytest
 from test_agentrails_fixture import approval, fixture
 
 from guardrails.commands.adapters import bun_test
 from guardrails.commands.adapters.bun_test import tiers
+from guardrails.commands.adapters.bun_test.conformance import run_conformance
 from guardrails.commands.adapters.bun_test.dialect import DIALECT
+from guardrails.commands.adapters.conformance import RUNTIME_EVIDENCE, load_cases
 from guardrails.context.config.section_schema import CHECKER_SECTIONS
 from guardrails.test_report.junit import ReportError, parse_report
 
@@ -46,12 +43,13 @@ REPO_CONFIG: dict[str, Any] = {
 class BunAdapterWiringTests(unittest.TestCase):
     def test_registered_checker_section_and_all_actions(self) -> None:
         assert "adapter_bun_test" in CHECKER_SECTIONS
-        parser = bun_test.parser()
-        choices = next(
-            action.choices for action in parser._actions if action.dest == "action"
-        )
-        assert choices is not None
-        assert set(choices) == {
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            pytest.raises(SystemExit) as caught,
+        ):
+            bun_test.run(Path.cwd(), {}, ["--help"])
+        assert caught.value.code == 0
+        actions = {
             "lint",
             "tiers",
             "junit-args",
@@ -61,6 +59,13 @@ class BunAdapterWiringTests(unittest.TestCase):
             "mutation-report",
             "conformance",
         }
+        listed = next(
+            line for line in out.getvalue().splitlines() if line.strip().startswith("{")
+        )
+        assert (
+            set(listed.strip().removeprefix("{").partition("}")[0].split(","))
+            == actions
+        )
 
     def test_mutation_tool_names_strykers_command_runner(self) -> None:
         out = io.StringIO()
@@ -92,6 +97,15 @@ class BunAdapterWiringTests(unittest.TestCase):
             report.write_text('<testsuites tests="0"></testsuites>', encoding="utf-8")
             with pytest.raises(ReportError, match="journal"):
                 parse_report(report, DIALECT)
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [case["id"] for case in load_cases() if case["evidence"] not in RUNTIME_EVIDENCE],
+)
+def test_source_conformance(case_id: str) -> None:
+    (result,) = run_conformance([case_id])
+    assert result.passed, result.detail
 
 
 if __name__ == "__main__":

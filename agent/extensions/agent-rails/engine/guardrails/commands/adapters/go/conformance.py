@@ -7,6 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from guardrails.commands.adapters import conformance
+from guardrails.commands.adapters.go.run import (
+    KEPT_GO_ENV,
+    Invocation,
+    fixture_go_environment,
+    run_fixture_tier,
+)
 from guardrails.foundation.findings import Finding
 from guardrails.host.process import run_text
 
@@ -51,15 +57,16 @@ def build_project(root: Path, case: dict[str, Any]) -> conformance.Project:
     project = root / "project"
     (project / "shop").mkdir(parents=True)
     (project / "tests").mkdir()
-    initialised = run_text(
-        ["git", "init", "-q", str(project)],
-        cwd=root,
-        env=os.environ,
-        timeout=30,
-        check=False,
-    )
-    if initialised.returncode:
-        raise OSError(f"git init failed: {initialised.stderr.strip()}")
+    if case["evidence"] in conformance.RUNTIME_EVIDENCE:
+        initialised = run_text(
+            ["git", "init", "-q", str(project)],
+            cwd=root,
+            env=os.environ,
+            timeout=30,
+            check=False,
+        )
+        if initialised.returncode:
+            raise OSError(f"git init failed: {initialised.stderr.strip()}")
     (project / "go.mod").write_text(GO_MOD, encoding="utf-8")
     (project / "shop/core.go").write_text(
         fixture_source("owned-package"), encoding="utf-8"
@@ -80,7 +87,12 @@ def check_source(
 ) -> conformance.Verdict:
     from guardrails.commands.adapters.go.lint import lint
 
-    reported = lint(project.path, project.config, [project.placed])
+    reported = lint(
+        project.path,
+        project.config,
+        [project.placed],
+        inventory=conformance.fixture_paths(project.path),
+    )
     return conformance.source_verdict(case, reported)
 
 
@@ -111,7 +123,6 @@ def check_run(
     project: conformance.Project, case: dict[str, Any], kept: dict[str, str]
 ) -> conformance.Verdict:
     from guardrails.commands.adapters.go.evidence import guard_evidence, load_report
-    from guardrails.commands.adapters.go.run import run_tier
     from guardrails.test_report.junit import ReportError
 
     tier = RUN_TIERS.get(case["id"], "t1")
@@ -120,8 +131,12 @@ def check_run(
         tier: {"selector": RUN_SELECTOR, "location": "tests"}
     }
     report = project.root / "evidence" / "report.xml"
-    environment = run_environment(project.root, kept)
-    code = run_tier(project.path, config, tier, report, environment)
+    environment = run_environment(
+        project.root, {key: kept[key] for key in KEPT_GO_ENV if kept.get(key)}
+    )
+    code = run_fixture_tier(
+        Invocation(project.path, tier, environment, kept), config, report
+    )
     try:
         parsed = load_report(report)
     except ReportError as error:
@@ -157,16 +172,15 @@ def check_collection(
     return conformance.collection_verdict(case, reported, ids, expected)
 
 
-def harness(config: dict[str, Any]) -> conformance.Harness:
-    from guardrails.commands.adapters.go.run import kept_go_environment
-
+def harness(config: dict[str, Any], *, runtime: bool = True) -> conformance.Harness:
     configured = config.get("checkers", {}).get("adapter_go", {})
     try:
-        kept = kept_go_environment({"checkers": {"adapter_go": configured}})
-        toolchain = {
-            **configured,
-            "command": [str(Path(kept.pop("GOROOT")) / "bin" / "go")],
-        }
+        kept = fixture_go_environment(config) if runtime else {}
+        toolchain = (
+            {**configured, "command": [str(Path(kept["GOROOT"]) / "bin" / "go")]}
+            if runtime
+            else configured
+        )
         missing = None
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         kept, toolchain = {}, configured
@@ -195,7 +209,15 @@ def run_conformance(
     case_ids: list[str] | None = None, *, config: dict[str, Any] | None = None
 ) -> list[conformance.CaseResult]:
     selected = conformance.select_cases(case_ids or [])
-    return conformance.run_cases(harness(config or {}), selected)
+    return conformance.run_cases(
+        harness(
+            config or {},
+            runtime=any(
+                case["evidence"] in conformance.RUNTIME_EVIDENCE for case in selected
+            ),
+        ),
+        selected,
+    )
 
 
 def run_cases(

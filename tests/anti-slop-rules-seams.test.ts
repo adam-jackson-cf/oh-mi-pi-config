@@ -22,6 +22,7 @@ type LintOverride = {
 };
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+const oxlint = join(repoRoot, "node_modules/.bin/oxlint");
 const pluginPath = join(repoRoot, "tools/oxlint/anti-slop/index.ts");
 const ruleNames = [
 	"no-chained-type-assertions",
@@ -567,9 +568,8 @@ describe("anti-slop oxlint plugin under the real linter", () => {
 		writeFileSync(join(fixtureDir, ".oxlintrc.json"), lintConfig());
 		for (const fixture of fixtures) writeFileSync(join(fixtureDir, fixture.file), fixture.source);
 		const run = spawnSync(
-			"bunx",
+			oxlint,
 			[
-				"oxlint",
 				"-c",
 				join(fixtureDir, ".oxlintrc.json"),
 				"--format",
@@ -578,6 +578,7 @@ describe("anti-slop oxlint plugin under the real linter", () => {
 			],
 			{ cwd: repoRoot, encoding: "utf8", timeout: 60000 },
 		);
+		if (run.error) throw run.error;
 		for (const diagnostic of lintReport.parse(JSON.parse(run.stdout)).diagnostics) {
 			const code = diagnostic.code ?? "parse-error";
 			if (code.startsWith("eslint(")) continue;
@@ -603,4 +604,38 @@ describe("anti-slop oxlint plugin under the real linter", () => {
 			assert.deepEqual(found, expected);
 		});
 	}
+});
+
+function lintWithRepoConfig(source: string): string[] {
+	const dir = mkdtempSync(join(tmpdir(), "oxlint-config-"));
+	try {
+		const target = join(dir, "assertions.ts");
+		writeFileSync(target, source);
+		const run = spawnSync(
+			oxlint,
+			["-c", join(repoRoot, ".oxlintrc.json"), "--format", "json", target],
+			{ cwd: repoRoot, encoding: "utf8", timeout: 60000 },
+		);
+		if (run.error) throw run.error;
+		return lintReport
+			.parse(JSON.parse(run.stdout))
+			.diagnostics.map((diagnostic) => `${diagnostic.code ?? "parse-error"}:${diagnostic.labels[0]?.span.line}`);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+describe("repository oxlint configuration", () => {
+	test("bans as and angle-bracket type assertions while allowing const assertions", () => {
+		const findings = lintWithRepoConfig(`declare const value: string | number;
+export const text = value as string;
+export const other = <number>value;
+export const fixed = ["a", "b"] as const;
+export const checked: string | number = value;
+`);
+		assert.deepEqual(findings, [
+			"typescript(consistent-type-assertions):2",
+			"typescript(consistent-type-assertions):3",
+		]);
+	});
 });

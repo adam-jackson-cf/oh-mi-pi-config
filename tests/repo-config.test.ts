@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "bun:test";
+import { engineEnvironment, engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
 import { RailError } from "../agent/extensions/agent-rails/lib/rails-ledger.ts";
 import { commonDir, configRoot, mainCheckout, originSlug, OutsideRepository, parseOrigin, type ExecApi } from "../agent/extensions/agent-rails/lib/git-paths.ts";
 import { CONFIG_DIR, CONFIG_EXCLUDE, configPathFor, resolveConfig } from "../agent/extensions/agent-rails/lib/repo-config.ts";
@@ -25,6 +28,7 @@ function execDouble(replies: Record<string, Reply>): ExecApi & { calls: Call[] }
 const COMMON = "git rev-parse --path-format=absolute --git-common-dir";
 const ORIGIN = "git remote get-url origin";
 const root = resolve(import.meta.dir, "..");
+const ENGINE = join(root, "agent/extensions/agent-rails/engine");
 const outside = { code: 128, stderr: "fatal: not a git repository (or any of the parent directories): .git\n" };
 
 describe("git paths", () => {
@@ -105,4 +109,98 @@ describe("repo config paths", () => {
 			assert.ok(pi.calls.every(call => call.command === "git"), JSON.stringify(pi.calls));
 		}
 	});
+});
+
+test("a linked engine, as in a test home, uses the checkout's .venv-engine, not one beside the link", () => {
+	const home = realpathSync(mkdtempSync(join(tmpdir(), "agent-rails-linked-engine-")));
+	try {
+		const linked = join(home, ".omp/agent/extensions/agent-rails/engine");
+		mkdirSync(resolve(linked, ".."), { recursive: true });
+		symlinkSync(ENGINE, linked);
+		assert.equal(engineEnvironment(linked), engineEnvironment(ENGINE));
+		assert.equal(engineEnvironment(ENGINE), resolve(realpathSync(ENGINE), "../../../../.venv-engine"));
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("the config verdict cache shares a main checkout, invalidates on edit, and drops missing files", async () => {
+	const main = realpathSync(mkdtempSync(join(tmpdir(), "repo-config-cache-")));
+	try {
+		const path = configPathFor(main);
+		mkdirSync(join(main, CONFIG_DIR));
+		mkdirSync(join(main, ".git"));
+		const text = readFileSync(join(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8");
+		const engine = engineRun(ENGINE, ["guardrails", "config-check", "--repo", main]).join(" ");
+		const pi = execDouble({
+			[COMMON]: { code: 0, stdout: join(main, ".git") },
+			[ORIGIN]: { code: 0, stdout: "https://github.com/example-owner/ledger.git" },
+			[engine]: { code: 0, stdout: JSON.stringify({ kind: "ok", ok: true, path, problems: [] }) },
+		});
+		const runs = () => pi.calls.filter(call => call.command === "env").length;
+		const verdict = (cwd = main) => resolveConfig(pi, ENGINE, cwd);
+		const worktree = join(main, "linked-worktree");
+		writeFileSync(path, text);
+		assert.equal((await verdict()).kind, "ok");
+		assert.equal((await verdict(worktree)).kind, "ok");
+		assert.equal(runs(), 1);
+		writeFileSync(path, `${text}\n`);
+		assert.equal((await verdict()).kind, "ok");
+		assert.equal(runs(), 2);
+		unlinkSync(path);
+		assert.deepEqual(await verdict(worktree), { kind: "missing", main, path });
+		assert.equal(runs(), 2);
+		writeFileSync(path, `${text}\n`);
+		assert.equal((await verdict()).kind, "ok");
+		assert.equal(runs(), 3);
+	} finally { rmSync(main, { recursive: true, force: true }); }
+});
+
+test("a config changed during validation retries instead of caching the old verdict", async () => {
+	const main = realpathSync(mkdtempSync(join(tmpdir(), "repo-config-race-")));
+	try {
+		const path = configPathFor(main);
+		mkdirSync(join(main, CONFIG_DIR));
+		mkdirSync(join(main, ".git"));
+		const text = readFileSync(join(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8");
+		const engine = engineRun(ENGINE, ["guardrails", "config-check", "--repo", main]).join(" ");
+		const reply = { code: 0, stdout: JSON.stringify({ kind: "ok", ok: true, path, problems: [] }) };
+		const pi = execDouble({
+			[COMMON]: { code: 0, stdout: join(main, ".git") },
+			[ORIGIN]: { code: 0, stdout: "https://github.com/example-owner/ledger.git" },
+			[engine]: reply,
+		});
+		writeFileSync(path, text);
+		const exec = pi.exec;
+		pi.exec = async (command, args, options) => {
+			if (command === "env") writeFileSync(path, `${text}\n`);
+			return exec(command, args, options);
+		};
+		const interrupted = await resolveConfig(pi, ENGINE, main);
+		assert.equal(interrupted.kind, "unresolved");
+		assert.match("reason" in interrupted ? interrupted.reason : "", /changed while it was checked; retry/);
+		pi.exec = exec;
+		assert.equal((await resolveConfig(pi, ENGINE, main)).kind, "ok");
+		assert.equal(pi.calls.filter(call => call.command === "env").length, 2);
+	} finally { rmSync(main, { recursive: true, force: true }); }
+});
+
+test("an unreadable engine reply is unresolved and can be retried", async () => {
+	const main = realpathSync(mkdtempSync(join(tmpdir(), "repo-config-engine-")));
+	try {
+		const path = configPathFor(main);
+		mkdirSync(join(main, CONFIG_DIR));
+		mkdirSync(join(main, ".git"));
+		writeFileSync(path, readFileSync(join(import.meta.dir, "fixtures/agentrails/valid/minimal.json")));
+		const engine = engineRun(ENGINE, ["guardrails", "config-check", "--repo", main]).join(" ");
+		const replies = {
+			[COMMON]: { code: 0, stdout: join(main, ".git") },
+			[ORIGIN]: { code: 0, stdout: "https://github.com/example-owner/ledger.git" },
+			[engine]: { code: 2, stdout: "not JSON", stderr: "engine unavailable" },
+		};
+		const pi = execDouble(replies);
+		const unresolved = await resolveConfig(pi, ENGINE, main);
+		assert.equal(unresolved.kind, "unresolved");
+		assert.match("reason" in unresolved ? unresolved.reason : "", /exited 2: engine unavailable/);
+		replies[engine] = { code: 0, stdout: JSON.stringify({ kind: "ok", ok: true, path, problems: [] }), stderr: "" };
+		assert.equal((await resolveConfig(pi, ENGINE, main)).kind, "ok");
+	} finally { rmSync(main, { recursive: true, force: true }); }
 });

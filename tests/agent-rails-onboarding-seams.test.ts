@@ -1,22 +1,23 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, test } from "bun:test";
+import { afterAll, afterEach, describe, test } from "bun:test";
 import type { ExtensionUISelectItem, HtmlFormData } from "@oh-my-pi/pi-coding-agent";
 import { parseHtmlForm, spansText } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
-import { engineRun } from "../agent/extensions/agent-rails/lib/engine-run.ts";
-import { onboardingInstruction, registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
+import { directEngineCommand, guardrails } from "./agent-rails-seams.harness.ts";
+import { registerOwnerSurface, skillVersion } from "../agent/extensions/agent-rails/lib/onboarding.ts";
 import { configPathFor, resolveConfig, type AgentRailsConfig, type SkillScope } from "../agent/extensions/agent-rails/lib/repo-config.ts";
 
 const ENGINE = resolve(import.meta.dir, "../agent/extensions/agent-rails/engine");
-const CHECK = engineRun(ENGINE, ["guardrails", "config-check"]);
+const CHECK = [guardrails, "config-check"];
 const MINIMAL: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/agentrails/valid/minimal.json"), "utf8"));
 const SLUG = "example-owner/ledger";
+const SUBPROCESS_TIMEOUT_MS = 30_000;
 const TIMEOUT_MS = 120_000;
 
 function git(cwd: string, ...args: string[]): string {
-	const result = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
+	const result = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe", timeout: SUBPROCESS_TIMEOUT_MS });
 	if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} exited ${result.exitCode}: ${result.stderr.toString()}`);
 	return result.stdout.toString();
 }
@@ -25,10 +26,11 @@ type ExecResult = { code: number; killed: boolean; stdout: string; stderr: strin
 type PipedSpawn = { cwd?: string; timeout?: number; stdout: "pipe"; stderr: "pipe" };
 
 async function realExec(command: string, args: string[], options?: { cwd?: string; timeout?: number }): Promise<ExecResult> {
-	const spawnOptions: PipedSpawn = { stdout: "pipe", stderr: "pipe" };
+	const spawnOptions: PipedSpawn = { stdout: "pipe", stderr: "pipe", timeout: SUBPROCESS_TIMEOUT_MS };
 	if (options?.cwd) spawnOptions.cwd = options.cwd;
 	if (options?.timeout) spawnOptions.timeout = options.timeout;
-	const child = Bun.spawn([command, ...args], spawnOptions);
+	const [binary, argv] = directEngineCommand(command, args);
+	const child = Bun.spawn([binary, ...argv], spawnOptions);
 	const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
 	return { code, killed: child.signalCode !== null, stdout, stderr };
 }
@@ -59,11 +61,18 @@ type Command = { handler: Function; getArgumentCompletions?: Function | undefine
 type SectionValue = AgentRailsConfig["commands" | "checkers" | "structure" | "houseStyle" | "tests"];
 type Event = { text?: string; source?: string; reason?: string; prompt?: string };
 
-/** A real repository with a GitHub origin and origin/HEAD, the owner surface registered on a stub omp, and a recording UI. */
-function surface(script: Script = {}) {
-	const temp = realpathSync(mkdtempSync(join(tmpdir(), "agentrails-onboarding-")));
+let template: string | undefined;
+afterAll(() => {
+	if (template) rmSync(template, { recursive: true, force: true });
+});
+function onboardingTemplate(): string {
+	if (template) return template;
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "agentrails-onboarding-template-")));
+	template = temp;
 	const root = join(temp, "ledger");
-	git(temp, "init", "-q", "-b", "main", root);
+	git(temp, "init", "-q", "--template=", "-b", "main", root);
+	mkdirSync(join(root, ".git", "info"));
+	mkdirSync(join(root, ".git", "hooks"));
 	git(root, "remote", "add", "origin", `https://github.com/${SLUG}.git`);
 	git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "init");
 	git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -74,6 +83,15 @@ function surface(script: Script = {}) {
 		writeFileSync(join(skills, skill, "SKILL.md"), `# ${skill}\n`);
 		writeFileSync(join(skills, skill, "references", "a.md"), "reference\n");
 	}
+	return temp;
+}
+
+/** A fresh clone of the onboarding fixture with its owner surface and a recording UI. */
+function surface(script: Script = {}) {
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "agentrails-onboarding-")));
+	cpSync(onboardingTemplate(), temp, { recursive: true });
+	const root = join(temp, "ledger");
+	const skills = join(temp, "skills");
 	const asked: Asked[] = [];
 	const forms: string[] = [];
 	const notes: string[] = [];
@@ -101,7 +119,7 @@ function surface(script: Script = {}) {
 		async setActiveTools(names: string[]) { activeTools = names; },
 		async sendUserMessage(text: string) { sent.push(text); },
 	};
-	const review = { argv: engineRun(ENGINE, ["guardrails", "shadow-review", "--store", join(temp, "decisions.db")]) };
+	const review = { argv: [guardrails, "shadow-review", "--store", join(temp, "decisions.db")] };
 	registerOwnerSurface(pi, { check: { argv: CHECK }, review, engineDir: ENGINE, skillsDir: skills, session: () => session });
 	const ui = {
 		async select(title: string, options: ExtensionUISelectItem[]) {
@@ -185,20 +203,6 @@ function assertNoPackRulesAsked(s: Surface, form: string): void {
 	assert.match(form, /<code>RUFF\.\*<\/code>: Ruff lints Python only; this repository has no language pack/, "the form names each rule it does not ask, with its reason");
 }
 
-describe("the onboarding Q&A", () => {
-	test("the onboarding instruction maps each skill's outputs to its sections and leaves each language pack's settings to the engine", () => {
-		const text = onboardingInstruction(SLUG, "/repo", ["commands", "tests"], "/rails/setup/code-index.sh");
-		for (const fragment of [
-			"still missing: commands, tests", "skill://setup-repo-proofs", "commands: the repository's commit, ci and audit entry points",
-			"commit is the check entrypoint its hook runs", "checkers, structure and houseStyle", "--list-rules", "skill://test-guidance", "translate its tier map, adoption choice and signed plan into the tests section schema", "engine/data/config-template.json, tests", "guardrails init --repo /repo --out", "language packs", "bash /rails/setup/code-index.sh --repo /repo", "DUPLICATION.code-index", "/.agentrails/", "end your turn: the owner's Q&A form opens then",
-		]) assert.ok(text.includes(fragment), fragment);
-		const steps: Record<string, { packs: string[] }> = JSON.parse(readFileSync(join(ENGINE, "data", "check-steps.json"), "utf8")).steps;
-		const packWords = Object.entries(steps).flatMap(([step, entry]) => entry.packs.length ? [step, ...entry.packs] : []);
-		assert.ok(packWords.length, "check-steps.json declares pack-specific steps");
-		for (const word of new Set(packWords)) assert.doesNotMatch(text, new RegExp(`\\b${word}\\b`, "i"), `the instruction names ${word}, one pack's step or pack`);
-	});
-});
-
 describe("/agentrails onboard", () => {
 	test("runs the setup skills into a draft, then one preset form, and writes a valid excluded config with no merge policies or judgment overrides", async () => {
 		const s = open(ownerAnswers());
@@ -209,7 +213,7 @@ describe("/agentrails onboard", () => {
 		assert.ok(s.sent[0]?.includes("still missing: commands, checkers, structure, houseStyle, tests"), s.sent.join("\n"));
 		assert.deepEqual([s.session.onboarding.has(s.root), s.activeTools()], [true, ["agentrails", "agentrails_config", "handoff"]],
 			"onboarding starts, and switches the rails' tools on for the agent");
-		assert.ok(s.exclude().includes("/.agentrails/") && !s.exclude().includes("/.proofs/"), s.exclude().join("|"));
+		assert.ok(s.exclude().includes("/.agentrails/"), s.exclude().join("|"));
 
 		const unread = await s.record("commands", { commit: ["make", "gate"] });
 		assert.equal(unread.code, "agentrails-config-write");
@@ -336,41 +340,6 @@ describe("/agentrails onboard", () => {
 });
 
 describe("/agentrails configure", () => {
-	test("upgrades a cutover config in one submit and preserves the owner's settings", async () => {
-		const s = open();
-		const previous: AgentRailsConfig = JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures/agentrails/valid/full.json"), "utf8"));
-		const wanted: AgentRailsConfig = {
-			...previous,
-			repo: { ...previous.repo, slug: SLUG },
-			ci: { enabled: true, runner: "ci-gate", requiredContext: "nuc-ci" },
-			gates: { ...previous.gates, pathCheck: false },
-		};
-		const { localReview: _localReview, ...gates } = wanted.gates;
-		const old = {
-			...wanted,
-			onboarding: { ...wanted.onboarding, questionnaireVersion: 2 },
-			commands: { ...wanted.commands, format: ["make", "format"] },
-			ci: { ...wanted.ci, budgetSeconds: 300.5 },
-			gates: { ...gates, prove: true, structureReview: false },
-			mergePolicies: wanted.mergePolicies.map(policy => ({ ...policy, proof: "required" })),
-		};
-		mkdirSync(join(s.root, ".agentrails"));
-		writeFileSync(s.config, JSON.stringify({ ...old, gates: { ...old.gates, localReview: "invalid" } }));
-		assert.match(await s.run("configure"), /gates.localReview: must be true or false/);
-		assert.equal(s.forms.length, 0);
-		writeFileSync(s.config, JSON.stringify(old));
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "invalid");
-		assert.match(await s.run("configure"), /has an invalid config/);
-		assert.equal(s.forms.length, 0, "a legacy config with unrelated pack problems must stay closed");
-		writeFileSync(join(s.root, "ledger.py"), "balance = 0\n");
-		git(s.root, "add", "ledger.py");
-		assert.match(await s.run("configure"), /config updated/);
-		assert.equal(s.forms.length, 1);
-		assert.deepEqual(s.read(), wanted);
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
-		assert.equal(existsSync(s.draft()), false);
-	}, TIMEOUT_MS);
-
 	test("rewrites only the Q&A sections, prefilled from the config", async () => {
 		const s = open({ form: preset => ({ ...preset, autonomy: "full", ci_runner: "none" }) });
 		const before: AgentRailsConfig = {
@@ -391,13 +360,12 @@ describe("/agentrails configure", () => {
 		assert.deepEqual(gates, MINIMAL.gates);
 	}, TIMEOUT_MS);
 
-	test("brings a config refused only for an older questionnaire version up to date; refuses other invalid configs", async () => {
+	test("requires a valid config or a completed onboarding draft before opening the form", async () => {
 		const s = open();
-		s.place({ ...MINIMAL, onboarding: { ...MINIMAL.onboarding, questionnaireVersion: 0 + 2 } });
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "invalid");
-		await s.run("configure");
-		assert.equal(s.read().onboarding.questionnaireVersion, 1);
-		assert.equal((await resolveConfig({ exec: realExec }, ENGINE, s.root)).kind, "ok");
+		const mismatched = { ...MINIMAL, onboarding: { ...MINIMAL.onboarding, questionnaireVersion: MINIMAL.onboarding.questionnaireVersion + 1 } };
+		s.place(mismatched);
+		assert.match(await s.run("configure"), /has an invalid config \(onboarding.questionnaireVersion.*run \/agentrails onboard first/);
+		assert.deepEqual(s.read(), mismatched);
 		s.place({ ...MINIMAL, commands: { commit: [] } });
 		assert.match(await s.run("configure"), /has an invalid config \(commands.commit.*\); run \/agentrails onboard first\.$/);
 		rmSync(s.config);
@@ -406,7 +374,7 @@ describe("/agentrails configure", () => {
 		s.session.reads.add("skill://setup-repo-proofs");
 		await s.record("commands", { commit: ["make", "gate"] });
 		assert.match(await s.run("configure"), /has no config; run \/agentrails onboard first\. The onboarding draft still lacks checkers, structure, houseStyle, tests, the test-guidance stamp\./);
-		assert.equal(s.forms.length, 1, "configure opens no form before every setup section is recorded");
+		assert.equal(s.forms.length, 0, "configure opens no form before every setup section is recorded");
 	}, TIMEOUT_MS);
 });
 

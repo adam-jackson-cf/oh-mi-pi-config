@@ -14,7 +14,6 @@ import {
 	CONFIG_EXCLUDE, configPathFor, type AgentRailsConfig, type Approval, type ConfigException, type EngineSection, type JsonValue, type SkillName, type SkillRun,
 } from "./repo-config.ts";
 
-/** The info/exclude line for the setup-repo-proofs run state, which the proof workflow keeps in the repository. */
 /** The sections the setup skills record, each with the one skill whose run writes it. */
 export const SETUP_SECTIONS = ["commands", "checkers", "structure", "houseStyle", "tests"] as const;
 export type SetupSection = typeof SETUP_SECTIONS[number];
@@ -93,11 +92,6 @@ async function withTempValue<T>(name: string, value: JsonValue, use: (path: stri
 		await writeFile(path, JSON.stringify(value));
 		return await use(path);
 	} finally { await rm(dir, { recursive: true, force: true }); }
-}
-
-/** Checks a proposed whole config against the origin and packs of the repository it governs. */
-export function checkConfig(pi: ExecApi, check: ConfigCheck, cwd: string, value: AgentRailsConfig): Promise<CheckOutcome> {
-	return withTempValue("config", value, path => checked(pi, check, cwd, ["--file", path, "--checkout", cwd]));
 }
 
 /** An owner approval a tests section needs, as the engine lists it: what is approved and its detail. */

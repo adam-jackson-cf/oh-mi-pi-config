@@ -47,15 +47,12 @@ The boundaries are intentional:
 - **Configuration** selects models and runtime defaults (`agent/config.yml`).
 - **Agents** provide isolated execution or judgment roles (`agent/agents/`).
 - **Skills** package reusable workflows (`agent/skills/`).
-- **Extensions** implement runtime mechanics (`agent/extensions/`);
-  `extension-health.ts` reports registration health, not runtime correctness.
+- **Extensions** implement runtime mechanics (`agent/extensions/`).
 
-The always-loaded agent-rails extension has one governed state. Its
-rails scope comes from the repository's config:
-a repository with no GitHub origin gets the fixed guards only, and one with a missing or invalid
-config refuses edits, commits, pushes, PRs, merges and `askFirst` commands until the owner runs
-`/agentrails onboard`. The fixed guards
-check the Git and GitHub writes `rails.yml` `gitCommand` lists (commit,
+Agent rails activates for repositories with `.agentrails/config.json` or an owner-started
+onboarding session. A repository with a config and no GitHub origin gets the fixed guards.
+An invalid config blocks edits and publishing until the owner starts `/agentrails onboard`.
+The fixed guards check the Git and GitHub writes `rails.yml` `gitCommand` lists (commit,
 push, merge, rebase, reset, cherry-pick, revert, am, pull, update-ref, clean, restore, tag creation,
 branch delete/force/move, stash drop, fetch into a local ref, worktree add/remove, `gh` PR, release,
 repo, workflow and issue writes, `gh api` writes), including commands with Git global options, shell
@@ -82,13 +79,16 @@ untracked, not every repository file.
 Deleted, ignored, unchanged/restored and Git-directory paths are dropped; a failed
 `git status` query fails the check. Handoff runs no suite.
 
-A governed merge qualifies the open PR's exact head. Active GitHub review threads and changes
-requested block it. Local GPT-6.1 Sol review runs by default through Codex CLI, then enforced
-Jev PR judgments must clear. The decision store retains local review passes and structure/naming
-results across omp restarts. Set `gates.localReview: false` to disable local review and use
-`/agentrails judgments` to manage each Jev question. When CI is enabled, the declared
-`ci.requiredContext` must be `SUCCESS` on that head. The merge method comes from `mergePolicies`
-or the default rebase policy. Rails refuse `--admin` and apply `autonomy.merge` last.
+Rails qualify the open PR's exact head. Unresolved GitHub review threads block qualification
+while they are current, and a `CHANGES_REQUESTED` decision also blocks it. Local GPT-6.1 Sol
+review runs automatically through Codex CLI when `gates.localReview` is enabled, as it is by
+default. Rails then run PR judgments automatically, including `structure-naming`, which
+evaluates proposed naming and placement findings. Enforced findings must clear.
+The decision store retains local review passes and structure-naming results across OMP
+restarts. Use `/agentrails configure` for local review and `/agentrails judgments` for
+individual Jev questions. When CI is enabled, the declared `ci.requiredContext` must be
+`SUCCESS` on that head. A matching `mergePolicies` entry selects the merge method.
+The default is rebase. Rails apply `autonomy.merge` last.
 
 Session rails:
 
@@ -109,15 +109,17 @@ result and rail refusal lands in one SQLite decision store, `~/.omp/agent/agent-
 Repository checks follow the test tiers. The repo config declares
 `commands.commit` (static checks, all T1 tests and T2 seams only for affected code) and
 `commands.ci` (the full T1 and T2 suite), each naming the repo's own command. In a
-governed repository, each agent commit runs harness `guardrails path-check --repo <worktree>`,
-then `guardrails check --repo <worktree>` over every file the staged diff adds, modifies or
-renames, judged whole. The rails then run implementation integrity. Git runs the repo hook,
+governed repository, each agent commit runs the enabled harness checks.
+`guardrails path-check --repo <worktree>` runs first, then `guardrails check --repo <worktree>`
+judges every file the staged diff adds, modifies or renames. The rails then run implementation
+integrity. Git runs the repo hook,
 which runs `commands.commit` once. Any finding blocks the commit. Scope exclusions come from
 the config, and checks run without baselines.
 `guardrails check --all` scans the whole repository only on the owner's request.
-The runner named by `ci.runner` runs `commands.ci` for every push and merge. CI checks the result
-when a branch pulls in existing commits by merge, rebase, cherry-pick, revert or pull. Those
-operations run no harness check. Rails block hook bypass flags and settings (`--no-verify`,
+Qualify the PR head before triggering its CI run. A ready GitHub Actions PR runs CI again
+on an update. For `ci-gate`, submit the newly qualified head once. Integrating existing commits
+by merge, rebase, cherry-pick, revert or pull runs no harness check.
+Rails block hook bypass flags and settings (`--no-verify`,
 `-n`, `core.hooksPath`) on Git commands. They also block standalone executable-shell assignment,
 `export`/`declare`, `unset` and `env -u` of hook-skip variables. Quoted messages are not
 assignments. Inherited external shell state is outside this guarantee.
@@ -163,9 +165,10 @@ in `.agentrails/config.json` in its main checkout, kept out of git through
 a repository with no config gets no rail, no rails message and none of the rails' tools
 (`agentrails`, `agentrails_config`, `handoff`), which switch on only once a session reaches a
 repository with a config or the owner starts onboarding one. A repository whose config is invalid
-is refused with the onboarding text, naming the slug and the engine's problems; `rails_kernel.py`
-refuses the same way, and says a repository without a config does not use agent rails. Rails and
-`rails_kernel.py` strip the harness's `AGENT` variable from every repo command they run.
+is refused with the onboarding text, naming the slug and the engine's problems.
+The Python eval-kernel API in `rails_kernel.py` runs judgments and triages dependency
+advisories. The extension and kernel strip the harness's `AGENT` variable from repo commands
+they run.
 
 The owner manages the config with `/agentrails`, an owner slash command that agents cannot run.
 Subcommands that prompt need an interactive omp session.
@@ -195,8 +198,7 @@ Subcommands that prompt need an interactive omp session.
    established workflow.
 3. Gather evidence, make the smallest canonical change, and complete the cutover
    instead of preserving legacy behavior.
-4. Verify the observable behavior at a scope proportionate to the change;
-   registration checks alone are not behavioral proof.
+4. Verify observable behavior at a scope proportionate to the change.
 5. Keep the durable source concise and leave generated runtime state untracked.
 
 ## NUC branch (`nuc-config`)
@@ -316,8 +318,8 @@ Local rows use the registry's `local` mapping for the lowercase short hostname
 The NUC OMP runtime is managed only by `~/Projects/tools/omp-nuc-config` on
 `nuc-config` and `omp-config-pull.service`; this command never runs Git in its
 `~/.omp`. The only file it writes there is the untracked `ci-runners.json`. If `nuc-config`
-lacks `main`, sync it with a PR from `agent/nuc-sync-<date>`, merged with `--merge` and no proof
-(this repository's `mergePolicies`, added with `/agentrails merging`), then rerun the command.
+lacks `main`, sync it with a PR from `agent/nuc-sync-<date>`. The matching policy in
+`/agentrails merging` selects a merge commit. Rerun the command after the PR merges.
 The script never merges or pushes. Oh-mi-pi-config is not deployed to mac-cf2;
 only its `~/.agents` checkout is a rollout target, so judge-key provisioning and
 the find canary run only on devices that run omp.
@@ -348,15 +350,20 @@ missing from `scripts/ci-gate-repos.json` needs a setup PR, never a CI waiver.
 ### ci-gate service
 
 The `ci-gate` role is `scripts/ci_gate.py` on the owner's Linux NUC, running
-exact-SHA gates in rootless Podman with gVisor on its KVM platform. Only repositories in
-`scripts/ci-gate-repos.json` can run. A repository needs nothing else on the NUC and no
-agent-rails onboarding: it declares its gate in the checked-out commit's
-`.devcontainer/devcontainer.json`, beside the image and `postCreateCommand`:
+Option A clean-room CI in rootless Podman with gVisor on its KVM platform. Each job
+uses a fresh checkout of the submitted SHA and isolated writable state. This repository
+budgets 300 seconds for the offline CI tier, which runs full T1 and T2 and checks coverage.
+Repositories in `scripts/ci-gate-repos.json` declare the gate in the checked-out commit's
+`.devcontainer/devcontainer.json`, beside the image and `postCreateCommand`.
 
 ```json
 "customizations": {
   "ci-gate": {
-    "command": ["bash", "scripts/run-ci-quality-gates.sh"],
+    "command": [
+      "bash",
+      "-c",
+      "git config core.hooksPath .githooks && exec bash scripts/run-ci-quality-gates.sh"
+    ],
     "context": "nuc-ci",
     "audit": ["bash", "scripts/audit-dependencies.sh"],
     "budgetSeconds": 300
@@ -387,11 +394,13 @@ them. A phase marker outside the checkout distinguishes them from a nonzero audi
 When the image's `USER` is a numeric non-root user, both containers map the checkout owner
 to it with `--userns=keep-id`; a named non-root user is an infrastructure `error`.
 
-The online container mounts private persistent package caches for uv, Bun, and Go under
-`${XDG_CACHE_HOME:-~/.cache}/ci-gate/`. Environment snapshots live in `envs/` under the same
-root, keyed by repository, image tag, setup command, environment paths, and all tracked
-`*.lock`, `package-lock.json`, `pnpm-lock.yaml`, and `go.sum` files. On a cache hit the
-runner copies the snapshot with `cp --reflink=auto -a` and skips `postCreateCommand`.
+The online container mounts isolated, per-repository package caches for uv, Bun and Go
+under `${XDG_CACHE_HOME:-~/.cache}/ci-gate/packages/`. Environment snapshots live in
+`envs/` under the same cache root, keyed by repository, image tag, setup command and its
+tracked inputs, environment paths, and tracked dependency files. On a cache hit the runner
+uses `cp --reflink=auto -a` to restore the snapshot into the fresh checkout. Btrfs reflinks
+make this a copy-on-write clone when the cache and checkout support reflinks.
+The restored environment lets the runner skip `postCreateCommand`.
 The audit runs on hits and misses. With tracked lockfiles, the runner automatically caches
 newly created `.venv`, `.venv-engine`, and `node_modules` directories. Set the optional
 `envCacheDirs` array to name other checkout-relative directories or pass an empty array to
@@ -403,8 +412,8 @@ Logs and atomic `result.json` files remain under
 `${XDG_STATE_HOME:-~/.local/state}/ci-gate/jobs/<owner>/<repo>/<sha>/`;
 checkouts are removed after completion. Results include bootstrap, audit, and offline gate
 wall times, also summarized in the final commit status. Bare mirrors live under
-`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. One slot uses all NUC CPUs by default.
-Set `CI_GATE_SLOTS` to divide the CPUs evenly among concurrent jobs. gVisor reports
+`${XDG_DATA_HOME:-~/.local/share}/ci-gate/mirrors/`. The default `CI_GATE_SLOTS=1` gives
+one job all the NUC CPUs. Higher values divide the CPUs evenly among jobs. gVisor reports
 that share as the container's CPU count, so `-n auto` style parallelism fits the slot.
 A job waits up to 1,800 seconds for a slot (`CI_GATE_QUEUE_TIMEOUT`, error `queue timeout`)
 and then runs up to 600 seconds (`CI_GATE_TIMEOUT`, error `timeout`), so queueing never
@@ -516,11 +525,11 @@ floor. The CI image installs uv by hash and the devcontainer setup syncs the loc
 - `agent/extensions/agent-rails/README.md` and `AGENTS.md` — the extension's install and use, and
   the rules for changing it.
 - `agent/extensions/agent-rails/lib/` — the guards, rails runtime, Git paths, the repo
-  config resolver and the eval-kernel API for proofs and judgments (`rails_kernel.py`).
+  config resolver, including the Python eval-kernel API for judgments and dependency-advisory
+  triage (`rails_kernel.py`).
 - `agent/extensions/agent-rails/rails.yml` — the tool and command mappings the rails read: edit tools,
   path fields and the Git-write and `askFirst` command patterns.
-- `agent/extensions/` — tracked runtime extensions, including extension-health
-  reporting.
+- `agent/extensions/` — tracked runtime extensions.
 - `agent/lsp.json` — LSP configuration.
 - `scripts/check_paths.py` — repo-owned source allowlist and test-layout checks retained for repo CI.
   Path arguments are relative to the working directory; no arguments checks all tracked files.

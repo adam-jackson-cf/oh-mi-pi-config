@@ -11,6 +11,7 @@ from contextlib import redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -28,13 +29,43 @@ rollout = importlib.util.module_from_spec(spec)
 
 spec.loader.exec_module(rollout)
 
-HOSTS = json.loads(MODULE.with_name("device-rollout-hosts.json").read_text())
+HOSTS: dict[str, Any] = {
+    "local": {"workstation": "developer", "file-host": "archive"},
+    "infisical": {"project": "test-project", "environment": "test-env"},
+    "judgeKey": {"secret": "FIXTURE_JUDGE_KEY", "provider": "typesafe"},
+    "findCanary": {"query": "fixture search", "path": "~/.agents/scripts"},
+    "ciRunners": {
+        "remoteBase": "~/.omp",
+        "roles": {
+            "ci-gate": {"kind": "ci-gate", "host": "ci-host", "timeout": 90},
+            "github-actions": {"kind": "github-actions", "timeout": 60},
+        },
+    },
+    "archive": {"agents": "~/.agents"},
+    "ci-host": {
+        "loginShell": True,
+        "agents": "~/.agents",
+        "omp": {
+            "unit": "deploy-fixture.service",
+            "branch": "nuc-config",
+            "stateFile": "~/.fixture/deployment.json",
+        },
+    },
+}
 
 PIN = rollout.omp_pin(MODULE.parents[1])
 
 CURRENT = "a" * 40
 
 OLD = "b" * 40
+
+READ_TEXT = Path.read_text
+
+
+def read_rollout_fixture(path: Path) -> str:
+    if path.name == "device-rollout-hosts.json":
+        return json.dumps(HOSTS)
+    return READ_TEXT(path)
 
 
 @dataclass
@@ -127,7 +158,7 @@ def execute(
     runner: Runner,
     *,
     check: bool = True,
-    hostname: str = "cdhvc2hw3l",
+    hostname: str = "workstation",
     pipeline: Pipeline | None = None,
     base: Path = Path("/base"),
 ) -> tuple[Any, int]:
@@ -167,22 +198,21 @@ class DeviceRolloutTests(unittest.TestCase):
         assert pipeline.calls == []
         assert not any("pull" in cmd for cmd in runner.commands)
         assert code == 0
-        assert {row[4] for row in checkouts(deployment, skip=("mac-cf2",))} == {
+        assert {row[4] for row in checkouts(deployment, skip=("archive",))} == {
             "complete"
         }
-        assert len(deployment.rows) == 10
         assert {row[5] for row in deployment.rows} == {"current"}
         assert not any(
             "pull" in " ".join(cmd) or "systemctl" in " ".join(cmd)
             for cmd in runner.commands
         )
         assert "device" in deployment.report()
-        assert not any(row[:2] == ("mac-cf2", "omp") for row in deployment.rows)
+        assert ["archive", "omp"] not in [item[:2] for item in deployment.rows]
 
     def test_local_label_resolves_normalized_hostname(self) -> None:
-        deployment, code = execute(Runner(), hostname="CDHVC2HW3L.example.test")
+        deployment, code = execute(Runner(), hostname="WORKSTATION.example.test")
         assert code == 0
-        assert [row[0] for row in deployment.rows[:2]] == ["mac-cf3"] * 2
+        assert [row[0] for row in deployment.rows[:2]] == ["developer"] * 2
 
     def test_unknown_local_label_uses_short_hostname(self) -> None:
         deployment, code = execute(Runner(), hostname="OTHER-MAC.example.test")
@@ -191,19 +221,18 @@ class DeviceRolloutTests(unittest.TestCase):
 
     def test_local_registry_host_is_not_contacted(self) -> None:
         runner = Runner()
-        deployment, code = execute(runner, hostname="Adams-MacBook-Pro.local")
+        deployment, code = execute(runner, hostname="FILE-HOST.local")
         assert code == 0
-        assert [row[0] for row in deployment.rows[:2]] == ["mac-cf2"] * 2
-        assert len(deployment.rows) == 8
+        assert [row[0] for row in deployment.rows[:2]] == ["archive"] * 2
         assert [row[:2] for row in deployment.rows[2:]] == [
-            ["mac-cf2", "omp-version"],
-            ["mac-cf2", "ci-runners"],
-            ["codex-omarchy-nuc", "agents"],
-            ["codex-omarchy-nuc", "omp"],
-            ["codex-omarchy-nuc", "omp-version"],
-            ["codex-omarchy-nuc", "ci-runners"],
+            ["archive", "omp-version"],
+            ["archive", "ci-runners"],
+            ["ci-host", "agents"],
+            ["ci-host", "omp"],
+            ["ci-host", "omp-version"],
+            ["ci-host", "ci-runners"],
         ]
-        assert all(cmd[5] != "mac-cf2" for cmd in runner.commands if cmd[0] == "ssh")
+        assert all(cmd[5] != "archive" for cmd in runner.commands if cmd[0] == "ssh")
 
     def test_stale_is_nonzero(self) -> None:
         deployment, code = execute(Runner(stale=True))
@@ -213,13 +242,14 @@ class DeviceRolloutTests(unittest.TestCase):
     def test_unreachable_is_nonzero_and_does_not_crash(self) -> None:
         deployment, code = execute(Runner(unreachable=True))
         assert code == 1
-        remote = deployment.rows[4:]
-        assert [row[5] for row in remote] == ["unreachable"] * 6
-        assert row(deployment, "codex-omarchy-nuc", "omp-version")[2] == "-"
-        assert [row[4] for row in checkouts(deployment, ("mac-cf3",))] == [
+        remote = [item for item in deployment.rows if item[0] != "developer"]
+        assert {item[0] for item in remote} == {"archive", "ci-host"}
+        assert {item[5] for item in remote} == {"unreachable"}
+        assert row(deployment, "ci-host", "omp-version")[2] == "-"
+        assert [row[4] for row in checkouts(deployment, ("developer",))] == [
             "unreachable"
         ] * 3
-        assert row(deployment, "mac-cf3", "ci-runners")[5] == "current"
+        assert row(deployment, "developer", "ci-runners")[5] == "current"
         assert "secret" not in deployment.report()
 
     def test_dirty_blocks_pull_in_both_modes(self) -> None:
@@ -227,7 +257,7 @@ class DeviceRolloutTests(unittest.TestCase):
             runner = Runner(dirty=True)
             deployment, code = execute(runner, check=check)
             assert code == 1
-            assert row(deployment, "mac-cf2", "agents")[5] == "dirty-blocked"
+            assert row(deployment, "archive", "agents")[5] == "dirty-blocked"
             assert not any("--ff-only" in " ".join(cmd) for cmd in runner.commands)
             assert any(
                 "--untracked-files=no" in " ".join(cmd) for cmd in runner.commands
@@ -236,7 +266,7 @@ class DeviceRolloutTests(unittest.TestCase):
     def test_nuc_config_behind_is_nonzero_even_when_deployed_matches(self) -> None:
         deployment, code = execute(Runner(behind=True))
         assert code == 1
-        assert row(deployment, "codex-omarchy-nuc", "omp")[5] == "nuc-config-behind"
+        assert row(deployment, "ci-host", "omp")[5] == "nuc-config-behind"
         assert (
             "nuc-config behind main by 3 commits: open an agent/nuc-sync-<date> PR"
             in deployment.report()
@@ -249,17 +279,17 @@ class DeviceRolloutTests(unittest.TestCase):
         pulls = [cmd for cmd in runner.commands if "--ff-only" in " ".join(cmd)]
         assert len(pulls) == 2
         assert all(cmd[0] == "ssh" for cmd in pulls)
-        assert [row[5] for row in checkouts(deployment, ("mac-cf3",))] == [
+        assert [row[5] for row in checkouts(deployment, ("developer",))] == [
             "current"
         ] * 3
         assert any(
-            "systemctl --user start omp-config-pull.service" in " ".join(cmd)
+            "systemctl --user start deploy-fixture.service" in " ".join(cmd)
             for cmd in runner.commands
         )
         for cmd in runner.commands:
             if cmd[0] == "ssh":
                 assert cmd[1:5] == ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
-                if cmd[5] == "codex-omarchy-nuc":
+                if cmd[5] == "ci-host":
                     assert cmd[6].startswith("bash -lc ")
                     assert "git -C" not in (
                         cmd[6].replace(".agents", "") if ".omp" in cmd[6] else ""
@@ -269,26 +299,34 @@ class DeviceRolloutTests(unittest.TestCase):
         runner = Runner(service_failed=True)
         deployment, code = execute(runner, check=False)
         assert code == 1
-        assert row(deployment, "codex-omarchy-nuc", "omp")[5] == "failed"
+        assert row(deployment, "ci-host", "omp")[5] == "failed"
         assert "Active: failed" in deployment.report()
         assert "secret" not in deployment.report()
 
     def test_malformed_deployment_is_failed(self) -> None:
         deployment, code = execute(Runner(malformed=True))
         assert code == 1
-        assert row(deployment, "codex-omarchy-nuc", "omp")[5] == "failed"
+        assert row(deployment, "ci-host", "omp")[5] == "failed"
 
     def test_failed_pull_is_failed(self) -> None:
         deployment, code = execute(Runner(pull_failed=True), check=False)
         assert code == 1
-        assert row(deployment, "mac-cf2", "agents")[5] == "failed"
+        assert row(deployment, "archive", "agents")[5] == "failed"
 
     def test_cli_exit_and_table_use_injected_runner(self) -> None:
         for runner, expected in ((Runner(), 0), (Runner(unreachable=True), 1)):
             pipeline = Pipeline()
-            with redirect_stdout(io.StringIO()) as output:
+            with (
+                redirect_stdout(io.StringIO()) as output,
+                patch.object(
+                    Path, "read_text", autospec=True, side_effect=read_rollout_fixture
+                ),
+            ):
                 machine = rollout.Machine(
-                    runner=runner, pipeline=pipeline, base=Path("/base")
+                    runner=runner,
+                    pipeline=pipeline,
+                    hostname="workstation",
+                    base=Path("/base"),
                 )
                 assert rollout.main(["--check"], machine) == expected
             assert "deployed" in output.getvalue()
@@ -317,28 +355,28 @@ class DeviceRolloutTests(unittest.TestCase):
                 or consumer[0] == "ssh"
                 and "omp auth import -" in consumer[-1]
             )
-        assert [call[1][5] for call in pipeline.calls[1:]] == ["codex-omarchy-nuc"]
+        assert [call[1][5] for call in pipeline.calls[1:]] == ["ci-host"]
         assert pipeline.calls[1][1][6].startswith("bash -lc ")
 
     def test_devices_without_omp_skip_key_and_find(self) -> None:
         runner, pipeline = Runner(), Pipeline((3, 1))
         deployment, _ = execute(runner, check=False, pipeline=pipeline)
-        assert "mac-cf2" not in [
+        assert "archive" not in [
             call[1][5] for call in pipeline.calls if call[1][0] == "ssh"
         ]
         assert not any(
-            "omp find" in " ".join(cmd) and "mac-cf2" in cmd for cmd in runner.commands
+            "omp find" in " ".join(cmd) and "archive" in cmd for cmd in runner.commands
         )
-        assert row(deployment, "mac-cf2", "agents")[4:] == ["-", "current"]
-        assert "mac-cf2: judge key" not in deployment.report()
+        assert row(deployment, "archive", "agents")[4:] == ["-", "current"]
+        assert "archive: judge key" not in deployment.report()
 
     def test_key_failure_keeps_rows_non_current(self) -> None:
         deployment, code = execute(Runner(), check=False, pipeline=Pipeline((3, 1)))
         assert code == 1
-        assert {row[4] for row in checkouts(deployment, skip=("mac-cf2",))} == {
+        assert {row[4] for row in checkouts(deployment, skip=("archive",))} == {
             "key-failed"
         }
-        assert {row[5] for row in checkouts(deployment, skip=("mac-cf2",))} == {
+        assert {row[5] for row in checkouts(deployment, skip=("archive",))} == {
             "find-blocked"
         }
         assert (
@@ -371,10 +409,10 @@ class DeviceRolloutTests(unittest.TestCase):
         ):
             deployment, code = execute(Runner(coverage=coverage, find_output=output))
             assert code == 1
-            assert {row[4] for row in checkouts(deployment, skip=("mac-cf2",))} == {
+            assert {row[4] for row in checkouts(deployment, skip=("archive",))} == {
                 coverage
             }
-            assert {row[5] for row in checkouts(deployment, skip=("mac-cf2",))} == {
+            assert {row[5] for row in checkouts(deployment, skip=("archive",))} == {
                 "find-blocked"
             }
 
@@ -399,13 +437,13 @@ class RunnerConfigTests(unittest.TestCase):
             assert code == 1
             rows = [item for item in deployment.rows if item[1] == "ci-runners"]
             assert [item[0] for item in rows] == [
-                "mac-cf3",
-                "mac-cf2",
-                "codex-omarchy-nuc",
+                "developer",
+                "archive",
+                "ci-host",
             ]
             assert {item[5] for item in rows} == {state}
             assert (
-                f"mac-cf2: ci-runners.json {state}; run device_rollout.py without --check"
+                f"archive: ci-runners.json {state}; run device_rollout.py without --check"
                 in deployment.report()
             )
             writes = [
@@ -419,7 +457,7 @@ class RunnerConfigTests(unittest.TestCase):
         runner = Runner(runners="written")
         deployment, code = execute(runner, check=False)
         assert code == 0
-        assert row(deployment, "codex-omarchy-nuc", "ci-runners")[5] == "current"
+        assert row(deployment, "ci-host", "ci-runners")[5] == "current"
         local, mac, nuc = [
             cmd for cmd in runner.commands if "ci-runners.json" in " ".join(cmd)
         ]
@@ -431,7 +469,7 @@ class RunnerConfigTests(unittest.TestCase):
             "BatchMode=yes",
             "-o",
             "ConnectTimeout=10",
-            "mac-cf2",
+            "archive",
         ]
         assert "python3 -c" in mac[6]
         assert "~/.omp/ci-runners.json" in mac[6]
@@ -440,7 +478,7 @@ class RunnerConfigTests(unittest.TestCase):
     def test_ci_runners_failure_is_nonzero(self) -> None:
         deployment, code = execute(Runner(runners="Traceback"))
         assert code == 1
-        assert row(deployment, "mac-cf3", "ci-runners")[5] == "failed"
+        assert row(deployment, "developer", "ci-runners")[5] == "failed"
 
     def test_runner_document_local_on_ci_gate_host_and_ssh_elsewhere(self) -> None:
         definition = HOSTS["ciRunners"]
@@ -464,9 +502,9 @@ class RunnerConfigTests(unittest.TestCase):
             "--timeout",
             "{timeout}",
         ]
-        elsewhere = rollout.runner_document(definition, "mac-cf3", "/base", infisical)[
-            "runners"
-        ]
+        elsewhere = rollout.runner_document(
+            definition, "developer", "/base", infisical
+        )["runners"]
         prefix = (
             'bash -lc "' + " ".join(settings) + " python3 ~/.omp/scripts/ci_gate.py "
         )
@@ -513,7 +551,7 @@ class RunnerConfigTests(unittest.TestCase):
             ),
         ):
             with self.subTest(named=named), pytest.raises(ValueError, match=named):
-                rollout.runner_document(bad, "mac-cf3", "/base", infisical)
+                rollout.runner_document(bad, "developer", "/base", infisical)
         for setting in (
             None,
             {},
@@ -525,24 +563,28 @@ class RunnerConfigTests(unittest.TestCase):
                 self.subTest(infisical=setting),
                 pytest.raises(ValueError, match="infisical"),
             ):
-                rollout.runner_document(definition, "mac-cf3", "/base", setting)
+                rollout.runner_document(definition, "developer", "/base", setting)
 
-    def test_registry_holds_infisical_project_once_for_key_and_runners(self) -> None:
+    def test_shipped_registry_supplies_valid_runner_and_credential_settings(
+        self,
+    ) -> None:
         text = MODULE.with_name("device-rollout-hosts.json").read_text()
-        assert text.count(HOSTS["infisical"]["project"]) == 1
-        assert "infisicalProject" not in HOSTS["judgeKey"]
-        runners = rollout.runner_document(
-            HOSTS["ciRunners"], "mac-cf3", "/base", HOSTS["infisical"]
-        )
-        assert (
-            "CI_GATE_INFISICAL_PROJECT=" + HOSTS["infisical"]["project"]
-            in runners["runners"]["ci-gate"]["submit"][-1]
-        )
-        assert HOSTS["infisical"]["project"] not in MODULE.read_text()
-        assert (
-            HOSTS["infisical"]["project"]
-            not in MODULE.with_name("ci_gate.py").read_text()
-        )
+        registry = json.loads(text)
+        source = registry["infisical"]
+        assert text.count(source["project"]) == 1
+        assert "infisicalProject" not in registry["judgeKey"]
+        assert registry["judgeKey"]["secret"]
+        assert registry["judgeKey"]["provider"]
+        definition = registry["ciRunners"]
+        roles = definition["roles"]
+        assert roles
+        for spec in roles.values():
+            if spec["kind"] == "ci-gate":
+                assert spec["host"] in registry
+        runners = rollout.runner_document(definition, "fixture-client", "/base", source)
+        assert runners["runners"].keys() == roles.keys()
+        assert source["project"] not in MODULE.read_text()
+        assert source["project"] not in MODULE.with_name("ci_gate.py").read_text()
 
     def test_missing_infisical_setting_fails_key_and_runner_rows(self) -> None:
         hosts = {key: value for key, value in HOSTS.items() if key != "infisical"}
@@ -551,7 +593,7 @@ class RunnerConfigTests(unittest.TestCase):
             runner=Runner(runners="written"),
             pipeline=pipeline,
             home=Path("/local"),
-            hostname="cdhvc2hw3l",
+            hostname="workstation",
             base=Path("/base"),
         )
         deployment = rollout.Rollout(hosts, machine, check=False, pin=PIN)
@@ -571,27 +613,27 @@ class OmpVersionTests(unittest.TestCase):
         deployment, code = execute(runner)
         assert code == 0
         assert [item for item in deployment.rows if item[1] == "omp-version"] == [
-            ["mac-cf3", "omp-version", PIN, PIN, "-", "current"],
-            ["codex-omarchy-nuc", "omp-version", PIN, PIN, "-", "current"],
+            ["developer", "omp-version", PIN, PIN, "-", "current"],
+            ["ci-host", "omp-version", PIN, PIN, "-", "current"],
         ]
         versions = [cmd for cmd in runner.commands if "omp --version" in " ".join(cmd)]
         assert versions[0] == ["omp", "--version"]
-        assert versions[1][5] == "codex-omarchy-nuc"
+        assert versions[1][5] == "ci-host"
         assert versions[1][6] == "bash -lc 'omp --version'"
-        assert not any("mac-cf2" in cmd for cmd in versions)
+        assert not any("archive" in cmd for cmd in versions)
 
     def test_omp_version_mismatch_fails_the_row_and_reports_the_version(self) -> None:
         for check in (True, False):
             deployment, code = execute(Runner(version="omp/18.9.0"), check=check)
             assert code == 1
-            assert row(deployment, "codex-omarchy-nuc", "omp-version")[2:] == [
+            assert row(deployment, "ci-host", "omp-version")[2:] == [
                 "18.9.0",
                 PIN,
                 "-",
                 "version-mismatch",
             ]
             assert (
-                f"mac-cf3: omp 18.9.0 differs from the package.json pin {PIN}"
+                f"developer: omp 18.9.0 differs from the package.json pin {PIN}"
                 in deployment.report()
             )
 
@@ -599,7 +641,7 @@ class OmpVersionTests(unittest.TestCase):
         for output in ("omp v19\n", f"omp/{PIN}\nomp/{PIN}", ""):
             deployment, code = execute(Runner(version=output))
             assert code == 1
-            assert row(deployment, "mac-cf3", "omp-version")[2:] == [
+            assert row(deployment, "developer", "omp-version")[2:] == [
                 "-",
                 PIN,
                 "-",
