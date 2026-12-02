@@ -180,3 +180,25 @@ def test_like_patterns(path: str) -> list[str]:
 def placement(path: str) -> dict[str, Any]:
     rules: dict[str, Any] = for_path(path)["placement"]
     return rules
+
+
+def source_pack(path: str, first_line: str) -> str | None:
+    name: str = for_path(path)["name"]
+    if name in language_packs():
+        return name
+    return None if PurePosixPath(path).suffix else shebang_pack(first_line)
+
+
+def placeholder_bodies(language: str) -> dict[str, Any]:
+    vocabulary: dict[str, Any] = load_pack(language)["placeholder_bodies"]
+    return vocabulary
+
+
+def product_mocks(language: str) -> dict[str, Any]:
+    vocabulary: dict[str, Any] = load_pack(language)["product_mocks"]
+    return vocabulary
+
+
+def coverage(language: str) -> dict[str, Any]:
+    facts: dict[str, Any] = load_pack(language)["coverage"]
+    return facts

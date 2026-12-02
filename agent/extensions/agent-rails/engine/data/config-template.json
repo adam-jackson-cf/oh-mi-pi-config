@@ -79,8 +79,6 @@
     },
     "coverage": {
       "scope": "<test-guidance coverage floors: owned files and tiers>",
-      "line_floor": "<test-guidance coverage floors: line floor percent>",
-      "branch_floor": "<test-guidance coverage floors: branch floor percent>",
       "where": "<test-guidance coverage floors: configuration or policy location>"
     },
     "guards": {

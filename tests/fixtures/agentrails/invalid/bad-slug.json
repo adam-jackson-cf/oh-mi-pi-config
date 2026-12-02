@@ -133,8 +133,6 @@
       "scope": [
         "src/ledger"
       ],
-      "line_floor": 85,
-      "branch_floor": 75,
       "where": "pyproject.toml"
     },
     "guards": {

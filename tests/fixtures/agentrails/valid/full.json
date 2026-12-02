@@ -89,12 +89,6 @@
         "tests/fixtures/**"
       ]
     },
-    "coverage_ratchet": {
-      "floor_keys": [
-        "fail_under",
-        "line_floor"
-      ]
-    },
     "layout": {
       "root_directories": [
         "agent",
@@ -260,8 +254,6 @@
       "scope": [
         "src/ledger"
       ],
-      "line_floor": 85,
-      "branch_floor": 75,
       "where": "pyproject.toml"
     },
     "guards": {
@@ -302,6 +294,14 @@
       "reason": "ADR file names follow the ADR numbering convention",
       "approvedBy": "example-owner",
       "approvedAt": "2026-11-24T09:00:00Z"
+    },
+    {
+      "rule": "TEST.coverage-ratchet",
+      "path": "pyproject.toml",
+      "check": "exclusion",
+      "reason": "owner chat 2026-11-20: fixture-tree coverage exclusions approved",
+      "approvedBy": "example-owner",
+      "approvedAt": "2026-11-24T09:00:00Z"
     }
   ],
   "approvals": [
@@ -337,13 +337,6 @@
       "kind": "budget",
       "target": "m-b411bed4a2ea",
       "reason": "owner chat 2026-11-19: approved fast-tier budget 2.0 s (D5)",
-      "approvedBy": "example-owner",
-      "approvedAt": "2026-11-24T09:00:00Z"
-    },
-    {
-      "kind": "ratchet",
-      "target": "pyproject.toml",
-      "reason": "owner chat 2026-11-20: fixture-tree coverage exclusions approved",
       "approvedBy": "example-owner",
       "approvedAt": "2026-11-24T09:00:00Z"
     },

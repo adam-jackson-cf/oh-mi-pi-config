@@ -1,4 +1,5 @@
-"""TEST.coverage-ratchet, TEST.golden-change-record and TEST.identity-artefacts over git diffs."""
+"""TEST.coverage-floor, TEST.coverage-ratchet, TEST.golden-change-record and TEST.identity-artefacts
+over git repositories."""
 
 from __future__ import annotations
 
@@ -10,9 +11,9 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from guardrails.host.process import run_text
 
@@ -22,7 +23,6 @@ sys.path.insert(
 
 import pytest
 from test_agentrails_fixture import (
-    approval,
     config,
     exception as agentrails_exception,
     write_config,
@@ -37,6 +37,7 @@ from guardrails.commands.diff import (
     identity_artefacts,
     timeout_increases,
 )
+from guardrails.commands.test_evidence import coverage_floor
 
 pytestmark = pytest.mark.seam
 
@@ -88,13 +89,16 @@ class FixtureRepo:
         return self.git("rev-parse", "HEAD")
 
 
+FLOOR = "TEST.coverage-floor"
+RATCHET = "TEST.coverage-ratchet"
+
+
 def rules(findings: list[Any]) -> list[tuple[str, str]]:
     return sorted((finding.rule_id, finding.path) for finding in findings)
 
 
 BASE_REPO_CONFIG: dict[str, Any] = {
     "tests": {
-        "coverage": {"line_floor": 90, "branch_floor": 80},
         "layout": {
             "support_dir": "tests/support",
             "fixtures_dir": "tests/fixtures",
@@ -122,163 +126,343 @@ BASE_REPO_CONFIG: dict[str, Any] = {
 }
 
 
+class Pack(NamedTuple):
+    source: str
+    body: str
+    pragma: str
+    floor: Callable[[str], dict[str, str]]
+    exclusion: dict[str, str]
+    checkers: dict[str, str]
+
+
+PRAGMA_WORDS = {
+    "python": "x = 1  # pragma: no cover\n",
+    "typescript": "/* istanbul ignore next */\n",
+    "go": "// coverage-ignore\n",
+    "shell": "# :nocov:\n",
+}
+KCOV = "kcov"
+PACKS = {
+    "python": Pack(
+        "src/app/service.py",
+        "def run():\n    return 1\n",
+        PRAGMA_WORDS["python"],
+        lambda floor: {
+            "pyproject.toml": f"[tool.coverage.report]\nfail_under = {floor}\n"
+        },
+        {
+            "pyproject.toml": "[tool.coverage.report]\nfail_under = 97\n"
+            '[tool.coverage.run]\nomit = ["src/app/legacy/*"]\n'
+        },
+        {"gate/python_quality/coverage.py": "x = 1\n"},
+    ),
+    "typescript": Pack(
+        "src/service.ts",
+        "export const run = (): number => 1;\n",
+        PRAGMA_WORDS["typescript"],
+        lambda floor: {
+            "vitest.config.ts": 'import { defineConfig } from "vitest/config";\n'
+            "export default defineConfig({ test: { coverage: { thresholds: "
+            f"{{ lines: {floor} }} }} }} }});\n"
+        },
+        {
+            "vitest.config.ts": "export default { test: { coverage: { thresholds: "
+            '{ lines: 97 }, exclude: ["src/legacy/**"] } } };\n'
+        },
+        {
+            "gate/typescript-quality/coverage-floor.ts": "export {};\n",
+            "gate/typescript-quality/coverage-ratchet.ts": "export {};\n",
+        },
+    ),
+    "go": Pack(
+        "pkg/service.go",
+        "package pkg\n\nfunc Run() int { return 1 }\n",
+        PRAGMA_WORDS["go"],
+        lambda floor: {".testcoverage.yml": f"threshold:\n  total: {floor}\n"},
+        {
+            ".testcoverage.yml": 'threshold:\n  total: 97\nexclude:\n  paths: ["legacy"]\n'
+        },
+        {"gate/testevidence/coverage/coverage.go": "package coverage\n"},
+    ),
+    "shell": Pack(
+        "scripts/run.sh",
+        "#!/usr/bin/env bash\necho run\n",
+        PRAGMA_WORDS["shell"],
+        lambda floor: {"proofs.toml": f"[coverage]\nfloor = {floor}\n"},
+        {
+            "proofs.toml": "[coverage]\nfloor = 97\n",
+            "scripts/coverage.sh": f"#!/usr/bin/env bash\n{KCOV} --exclude-path=lib/legacy "
+            "out scripts/run.sh\n",
+        },
+        {"gate/python_quality/coverage.py": "x = 1\n"},
+    ),
+}
+COVERAGE_REPO_CONFIG: dict[str, Any] = {"checkers": {"check": {"exclude": []}}}
+
+
+def excepted(rule: str, path: str, check: str) -> dict[str, Any]:
+    return {"exceptions": [agentrails_exception(rule, path, "owner approved", check)]}
+
+
 class CoverageRatchetTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.repo = FixtureRepo(self)
-        self.base = self.repo.commit(
+    def ratchet(
+        self,
+        pack: Pack,
+        base: Mapping[str, str | None],
+        head: Mapping[str, str | None],
+        repo_config: dict[str, Any] = COVERAGE_REPO_CONFIG,
+    ) -> list[Any]:
+        repo = FixtureRepo(self)
+        commit = repo.commit({pack.source: pack.body, **base})
+        repo.commit(dict(head))
+        return coverage_ratchet.run(repo.path, repo_config, ["--base", commit])
+
+    def test_an_added_pragma_is_reported_and_an_unchanged_one_is_not(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                added = self.ratchet(pack, {}, {pack.source: pack.body + pack.pragma})
+                assert rules(added) == [(RATCHET, pack.source)]
+                assert added[0].check == "pragma"
+                kept = self.ratchet(
+                    pack,
+                    {pack.source: pack.body + pack.pragma},
+                    {pack.source: pack.body + pack.pragma + pack.body},
+                )
+                assert kept == []
+
+    def test_a_pragma_in_a_new_file_is_reported(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                folder, _, file_name = pack.source.rpartition("/")
+                extra = f"{folder}/extra{file_name[file_name.index('.') :]}"
+                found = self.ratchet(pack, {}, {extra: pack.body + pack.pragma})
+                assert rules(found) == [(RATCHET, extra)]
+
+    def test_a_pragma_exception_for_a_matching_glob_clears_it(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                folder = pack.source.rpartition("/")[0]
+                owner = excepted(RATCHET, f"{folder}/*", "pragma")
+                found = self.ratchet(
+                    pack, {}, {pack.source: pack.body + pack.pragma}, owner
+                )
+                assert found == []
+                other = excepted(RATCHET, f"{folder}/*", "floor")
+                found = self.ratchet(
+                    pack, {}, {pack.source: pack.body + pack.pragma}, other
+                )
+                assert rules(found) == [(RATCHET, pack.source)]
+
+    def test_a_line_matching_a_configured_marker_is_a_pragma(self) -> None:
+        python = PACKS["python"]
+        found = self.ratchet(
+            python,
             {
-                "src/app.py": "def run():\n    return 1\n",
-                ".coveragerc": "[run]\nomit =\n    build/*\n[report]\nfail_under = 90\n",
-                "package.json": '{\n  "jest": {\n    "coveragePathIgnorePatterns": [\n'
-                '      "dist/"\n    ],\n    "coverageThreshold": {"global": {"lines": 85}}\n'
-                "  }\n}\n",
+                "pyproject.toml": '[tool.coverage.report]\nexclude_also = ["if TYPE_CHECKING:"]\n'
             },
-            BASE_REPO_CONFIG,
+            {python.source: python.body + "if TYPE_CHECKING:\n    pass\n"},
         )
+        assert rules(found) == [(RATCHET, python.source)]
+        shell = PACKS["shell"]
+        script = (
+            f"#!/usr/bin/env bash\n{KCOV} --exclude-line=SKIPCOV out scripts/run.sh\n"
+        )
+        found = self.ratchet(
+            shell,
+            {"scripts/coverage.sh": script},
+            {shell.source: shell.body + "echo skipped # SKIPCOV\n"},
+        )
+        assert rules(found) == [(RATCHET, shell.source)]
 
-    def check(self, repo_config: dict[str, Any] = BASE_REPO_CONFIG) -> list[Any]:
-        return coverage_ratchet.run(self.repo.path, repo_config, ["--base", self.base])
+    def test_a_lowered_or_removed_floor_is_reported_and_a_raised_one_is_not(
+        self,
+    ) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                (home,) = pack.floor("97")
+                lowered = self.ratchet(pack, pack.floor("97"), pack.floor("96"))
+                assert rules(lowered) == [(RATCHET, home)]
+                assert "lowered from 97 to 96" in lowered[0].message
+                removed = self.ratchet(pack, pack.floor("97"), {home: None})
+                assert rules(removed) == [(RATCHET, home)]
+                assert "was removed" in removed[0].message
+                assert self.ratchet(pack, pack.floor("95"), pack.floor("96")) == []
+                owner = excepted(RATCHET, home, "floor")
+                assert (
+                    self.ratchet(pack, pack.floor("97"), pack.floor("96"), owner) == []
+                )
 
-    def test_unchanged_coverage_passes(self) -> None:
-        self.repo.commit({"src/app.py": "def run():\n    return 2\n"})
-        assert self.check() == []
+    def test_a_floor_that_stops_being_a_literal_is_reported(self) -> None:
+        pack = PACKS["typescript"]
+        found = self.ratchet(pack, pack.floor("97"), pack.floor("FLOOR"))
+        assert rules(found) == [(RATCHET, "vitest.config.ts")]
+        assert "not statically readable" in found[0].message
 
-    def test_added_pragma_is_reported(self) -> None:
-        self.repo.commit({
-            "src/app.py": "def run():  # pragma: no cover\n    return 1\n"
-        })
-        findings = self.check()
-        assert rules(findings) == [("TEST.coverage-ratchet", "src/app.py")]
-        assert "pragma" in findings[0].message
+    def test_an_added_exclusion_setting_is_reported_unless_excepted(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                homes = [path for path in pack.exclusion if path != "proofs.toml"]
+                found = self.ratchet(pack, pack.floor("97"), pack.exclusion)
+                assert rules(found) == [(RATCHET, home) for home in homes]
+                assert {finding.check for finding in found} == {"exclusion"}
+                owner = excepted(RATCHET, homes[0], "exclusion")
+                assert self.ratchet(pack, pack.floor("97"), pack.exclusion, owner) == []
 
-    def test_istanbul_ignore_is_reported(self) -> None:
-        self.repo.commit({
-            "src/view.ts": "/* istanbul ignore next */\nexport const x = 1;\n"
-        })
-        assert rules(self.check()) == [("TEST.coverage-ratchet", "src/view.ts")]
+    def test_settings_outside_the_coverage_tables_are_not_coverage(self) -> None:
+        pack = PACKS["python"]
+        found = self.ratchet(
+            pack,
+            {
+                "pyproject.toml": '[tool.ruff]\nexclude = ["build"]\n[tool.other]\nfail_under = 9\n'
+            },
+            {
+                "pyproject.toml": '[tool.ruff]\nexclude = ["vendor"]\n[tool.other]\nfail_under = 1\n'
+            },
+        )
+        assert found == []
 
-    def test_moved_pragma_line_is_not_new(self) -> None:
-        base = self.repo.commit({"src/a.py": "x = 1\ny = 2  # pragma: no cover\n"})
-        self.repo.commit({"src/a.py": "y = 2  # pragma: no cover\nx = 1\n"})
+    def test_a_pack_whose_coverage_checker_the_repo_tracks_is_left_to_it(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                owned = pack.checkers
+                found = self.ratchet(
+                    pack, owned, {pack.source: pack.body + pack.pragma}
+                )
+                assert found == []
+
+    def test_a_missing_base_is_a_finding(self) -> None:
+        repo = FixtureRepo(self)
+        repo.commit({"src/app.py": "x = 1\n"})
+        findings = coverage_ratchet.run(repo.path, COVERAGE_REPO_CONFIG, [])
+        assert rules(findings) == [(RATCHET, ".")]
+        assert "--base" in findings[0].message
+
+
+GO_PROFILE = "mode: set\n" + "".join(
+    f"pkg/service.go:{line}.1,{line}.9 1 {{count}}\n" for line in range(1, 21)
+)
+
+
+def go_profile(covered: int) -> str:
+    lines = GO_PROFILE.splitlines(keepends=True)
+    return lines[0] + "".join(
+        line.format(count=1 if index < covered else 0)
+        for index, line in enumerate(lines[1:])
+    )
+
+
+class CoverageFloorTests(unittest.TestCase):
+    def floor(
+        self,
+        pack: Pack,
+        files: Mapping[str, str],
+        repo_config: dict[str, Any] = COVERAGE_REPO_CONFIG,
+        reports: Mapping[str, str] | None = None,
+        argv: list[str] | None = None,
+    ) -> list[Any]:
+        repo = FixtureRepo(self)
+        repo.commit({pack.source: pack.body, **files})
+        for name, text in (reports or {}).items():
+            (repo.path / name).write_text(text, encoding="utf-8")
+        return coverage_floor.run(repo.path, repo_config, argv or [])
+
+    def reported(self, name: str) -> list[str]:
+        return {
+            "go": ["--report", "coverage.out"],
+            "shell": ["--report", "cobertura.xml"],
+        }.get(name, [])
+
+    def test_a_missing_floor_is_reported(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                found = self.floor(pack, {})
+                assert [finding.rule_id for finding in found] == [FLOOR]
+                assert "no " in found[0].message
+
+    def test_a_floor_at_the_minimum_passes_and_one_below_it_needs_an_exception(
+        self,
+    ) -> None:
+        reports = {
+            "coverage.out": go_profile(20),
+            "cobertura.xml": '<coverage line-rate="1"/>',
+        }
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                argv = self.reported(name)
+                assert (
+                    self.floor(pack, pack.floor("95"), reports=reports, argv=argv) == []
+                )
+                (home,) = pack.floor("90")
+                below = self.floor(pack, pack.floor("90"), reports=reports, argv=argv)
+                assert rules(below) == [(FLOOR, home)]
+                assert below[0].check == "minimum"
+                owner = excepted(FLOOR, home, "minimum")
+                assert self.floor(pack, pack.floor("90"), owner, reports, argv) == []
+                other = excepted(RATCHET, home, "floor")
+                assert rules(
+                    self.floor(pack, pack.floor("90"), other, reports, argv)
+                ) == [(FLOOR, home)]
+
+    def test_a_floor_in_two_homes_is_reported(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                if name == "shell":
+                    continue
+                files = {**pack.floor("95"), "proofs.toml": "[coverage]\nfloor = 95\n"}
+                found = self.floor(pack, files)
+                assert FLOOR in {finding.rule_id for finding in found}
+                assert "proofs.toml" in {finding.path for finding in found}
+
+    def test_a_proofs_floor_where_the_tool_has_a_setting_is_reported(self) -> None:
+        for name in ("python", "typescript"):
+            with self.subTest(pack=name):
+                found = self.floor(
+                    PACKS[name], {"proofs.toml": "[coverage]\nfloor = 95\n"}
+                )
+                assert any("never read it" in finding.message for finding in found)
+
+    def test_a_floor_that_is_not_a_number_literal_is_reported(self) -> None:
+        found = self.floor(PACKS["typescript"], PACKS["typescript"].floor("FLOOR"))
+        assert rules(found) == [(FLOOR, "vitest.config.ts")]
+        assert "not statically readable" in found[0].message
+
+    def test_a_proofs_floor_is_measured_against_the_report(self) -> None:
+        go, shell = PACKS["go"], PACKS["shell"]
+        proofs = {"proofs.toml": "[coverage]\nfloor = 95\n"}
+        at_floor = self.floor(
+            go,
+            proofs,
+            reports={"coverage.out": go_profile(19)},
+            argv=self.reported("go"),
+        )
+        assert at_floor == []
+        below = self.floor(
+            go,
+            proofs,
+            reports={"coverage.out": go_profile(18)},
+            argv=self.reported("go"),
+        )
+        assert rules(below) == [(FLOOR, "coverage.out")]
+        cobertura = {"cobertura.xml": '<coverage line-rate="0.95"/>'}
         assert (
-            coverage_ratchet.run(self.repo.path, BASE_REPO_CONFIG, ["--base", base])
+            self.floor(shell, proofs, reports=cobertura, argv=self.reported("shell"))
             == []
         )
-
-    def test_lowered_and_removed_floors_are_reported(self) -> None:
-        self.repo.commit({
-            ".coveragerc": "[run]\nomit =\n    build/*\n[report]\nfail_under = 70\n"
-        })
-        findings = self.check()
-        assert rules(findings) == [("TEST.coverage-ratchet", ".coveragerc")]
-        assert "lowered from 90 to 70" in findings[0].message
-        self.repo.commit({".coveragerc": "[run]\nomit =\n    build/*\n"})
-        assert "was removed" in self.check()[0].message
-
-    def test_deleted_config_file_removes_its_floors(self) -> None:
-        self.repo.commit({".coveragerc": None})
-        findings = self.check()
-        assert rules(findings) == [("TEST.coverage-ratchet", ".coveragerc")]
-        assert "coverage floor 'fail_under' 90 was removed" in findings[0].message
-
-    def test_deleted_config_file_with_new_approval_passes(self) -> None:
-        approved = json.loads(json.dumps(BASE_REPO_CONFIG))
-        approved["approvals"] = [approval("ratchet", ".coveragerc", "ADR-13")]
-        self.repo.commit({".coveragerc": None}, approved)
-        assert self.check(approved) == []
-
-    def test_config_renamed_to_a_non_config_name_removes_its_floors(self) -> None:
-        text = (self.repo.path / ".coveragerc").read_text()
-        self.repo.commit({".coveragerc": None, "notes/old-coveragerc.txt": text})
-        findings = self.check()
-        assert rules(findings) == [("TEST.coverage-ratchet", ".coveragerc")]
-        assert "was removed" in findings[0].message
-
-    def test_config_renamed_to_another_config_name_keeps_its_floors(self) -> None:
-        text = (self.repo.path / ".coveragerc").read_text()
-        self.repo.commit({".coveragerc": None, "tox.ini": text})
-        assert self.check() == []
-
-    def test_raised_floor_passes(self) -> None:
-        self.repo.commit({
-            ".coveragerc": "[run]\nomit =\n    build/*\n[report]\nfail_under = 95\n"
-        })
-        assert self.check() == []
-
-    def test_new_exclusions_are_reported_in_ini_and_json(self) -> None:
-        self.repo.commit({
-            ".coveragerc": "[run]\nomit =\n    build/*\n    src/slow.py\n"
-            "[report]\nfail_under = 90\n",
-            "package.json": '{\n  "jest": {\n    "coveragePathIgnorePatterns": [\n'
-            '      "dist/",\n      "src/hard/"\n    ],\n'
-            '    "coverageThreshold": {"global": {"lines": 85}}\n  }\n}\n',
-        })
-        findings = self.check()
-        assert rules(findings) == [
-            ("TEST.coverage-ratchet", ".coveragerc"),
-            ("TEST.coverage-ratchet", "package.json"),
-        ]
-        assert all("exclusion" in finding.message for finding in findings)
-
-    def test_record_floors_are_owner_config_outside_the_diff(self) -> None:
-        lowered = json.loads(json.dumps(BASE_REPO_CONFIG))
-        lowered["tests"]["coverage"]["branch_floor"] = 60
-        self.repo.commit({}, lowered)
-        assert self.check(lowered) == []
-
-    def test_record_approval_clears_the_finding(self) -> None:
-        approved = json.loads(json.dumps(BASE_REPO_CONFIG))
-        approved["approvals"] = [approval("ratchet", "src/app.py", "ADR-12")]
-        self.repo.commit(
-            {"src/app.py": "def run():  # pragma: no cover\n    return 1\n"}, approved
+        bashcov = {".last_run.json": '{"result": {"line": 94.9}}'}
+        found = self.floor(
+            shell, proofs, reports=bashcov, argv=["--report", ".last_run.json"]
         )
-        assert self.check(approved) == []
+        assert rules(found) == [(FLOOR, ".last_run.json")]
+        for name, pack in (("go", go), ("shell", shell)):
+            with self.subTest(pack=name):
+                missing = self.floor(pack, proofs, argv=self.reported(name))
+                assert [finding.rule_id for finding in missing] == [FLOOR]
+                assert "cannot be read" in missing[0].message
 
-    def test_approval_for_another_path_does_not_count(self) -> None:
-        approved = json.loads(json.dumps(BASE_REPO_CONFIG))
-        approved["approvals"] = [approval("ratchet", "lib/*", "ADR-12")]
-        self.repo.commit({
-            "src/app.py": "def run():  # pragma: no cover\n    return 1\n"
-        })
-        findings = self.check(approved)
-        assert rules(findings) == [("TEST.coverage-ratchet", "src/app.py")]
-
-    def test_placeholder_approval_does_not_count(self) -> None:
-        approved = json.loads(json.dumps(BASE_REPO_CONFIG))
-        approved["checkers"]["coverage_ratchet"] = {
-            "approvals": [{"path": "src/app.py", "approval": "<approval reference>"}]
-        }
-        self.repo.commit(
-            {"src/app.py": "def run():  # pragma: no cover\n    return 1\n"}, approved
-        )
-        assert len(self.check(approved)) == 1
-
-    def test_shared_config_counts_only_its_coverage_sections(self) -> None:
-        base = self.repo.commit({
-            "pyproject.toml": '[tool.ruff]\nexclude = [\n  "build",\n]\n'
-            '[tool.mypy]\nexclude = ["build"]\n[tool.other]\nlines = 90\n'
-            '[tool.coverage.run]\nomit = [\n  "build/*",\n]\n'
-            "[tool.coverage.report]\nfail_under = 90\n"
-        })
-        self.repo.commit({
-            "pyproject.toml": '[tool.ruff]\nexclude = [\n  "build",\n  "vendor",\n]\n'
-            '[tool.mypy]\nexclude = ["build", "vendor"]\n[tool.other]\nlines = 10\n'
-            '[tool.coverage.run]\nomit = [\n  "build/*",\n  "src/slow.py",\n]\n'
-            "[tool.coverage.report]\nfail_under = 80\n"
-        })
-        findings = coverage_ratchet.run(
-            self.repo.path, BASE_REPO_CONFIG, ["--base", base]
-        )
-        assert sorted(finding.message for finding in findings) == [
-            "coverage floor 'fail_under' lowered from 90 to 80",
-            'line 13 adds a coverage exclusion: "src/slow.py",',
-        ]
-        assert rules(findings) == [("TEST.coverage-ratchet", "pyproject.toml")] * 2
-
-    def test_missing_base_is_a_finding(self) -> None:
-        findings = coverage_ratchet.run(self.repo.path, BASE_REPO_CONFIG, [])
-        assert rules(findings) == [("TEST.coverage-ratchet", ".")]
-        assert "--base" in findings[0].message
+    def test_a_pack_whose_coverage_checker_the_repo_tracks_is_left_to_it(self) -> None:
+        for name, pack in PACKS.items():
+            with self.subTest(pack=name):
+                assert self.floor(pack, pack.checkers) == []
 
 
 class GoldenRecordTests(unittest.TestCase):
@@ -479,7 +663,7 @@ AFFECTED_REPO_CONFIG: dict[str, Any] = {
                 },
             }
         ],
-        "coverage": {"scope": ["src/shop"], "line_floor": 90, "branch_floor": 80},
+        "coverage": {"scope": ["src/shop"]},
         "verification_surface": {"journey_file_pattern": "journeys/*.journey.py"},
     },
     "structure": {

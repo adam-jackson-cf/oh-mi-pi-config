@@ -30,8 +30,17 @@
       "support_dir": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping",
       "beside_code": "oh-mi-pi-config commit 58ee04d, agent/extensions/agent-rails/references/structure-and-naming.md#structure-and-grouping"
     },
+    "grammar": "https://github.com/tree-sitter/tree-sitter-bash",
+    "placeholder_bodies": "https://www.gnu.org/software/bash/manual/bash.html#Shell-Functions",
+    "product_mocks": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/guardrail-rules.json#CODE.no-product-mocks",
     "comment_syntax": {
       "#": "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html"
+    },
+    "coverage": {
+      "command_flags": "https://github.com/SimonKagstrom/kcov/blob/master/doc/kcov.1",
+      "pragmas": "https://github.com/infertux/bashcov#ignoring-code",
+      "reports": "https://github.com/SimonKagstrom/kcov#cobertura-output; https://github.com/infertux/bashcov",
+      "repo_checkers": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/shell/guide.md#checkers"
     }
   },
   "convention_notes": [
@@ -63,5 +72,48 @@
     "word_delimiters": " \t\n;&|()<>",
     "quotes": ["\"", "'", "`"]
   },
-  "entry_points": { "files": [], "source": null }
+  "grammar": "bash",
+  "placeholder_bodies": {
+    "phrases": [
+      "todo",
+      "tbd",
+      "not implemented",
+      "not yet implemented",
+      "unimplemented",
+      "implement me"
+    ],
+    "bodies": [":", "true"],
+    "printers": ["echo", "printf"],
+    "exits": ["exit", "return"],
+    "exempt_paths": "test_source",
+    "exempt_files": []
+  },
+  "product_mocks": {
+    "libraries": [],
+    "calls": [],
+    "not_applicable": {
+      "reason": "Shell has no mock library; a fake command on PATH is judged by TEST.no-self-mocking.",
+      "source": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/guardrail-rules.json#CODE.no-product-mocks"
+    }
+  },
+  "entry_points": {
+    "files": [],
+    "source": null
+  },
+  "coverage": {
+    "configs": [],
+    "command_flags": {
+      "command": "kcov",
+      "flag": "--((?:exclude|include)-[a-z-]+)(?:=(\\S+))?",
+      "marker_flags": ["exclude-line", "exclude-region"]
+    },
+    "marker_syntax": "text",
+    "floor_in_proofs": true,
+    "pragmas": ["# :nocov:"],
+    "reports": ["cobertura", "bashcov"],
+    "repo_checkers": {
+      "TEST.coverage-floor": ["python_quality/coverage.py"],
+      "TEST.coverage-ratchet": ["python_quality/coverage.py"]
+    }
+  }
 }

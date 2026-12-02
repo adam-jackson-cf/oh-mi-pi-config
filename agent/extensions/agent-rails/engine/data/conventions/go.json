@@ -44,9 +44,17 @@
       "hidden_prefixes": "https://pkg.go.dev/embed#hdr-Directives",
       "pattern_syntax": "https://pkg.go.dev/path#Match"
     },
+    "placeholder_bodies": "https://go.dev/ref/spec#Handling_panics",
+    "product_mocks": "https://pkg.go.dev/go.uber.org/mock/gomock",
     "comment_syntax": {
       "//": "https://go.dev/ref/spec#Comments",
       "/*": "https://go.dev/ref/spec#Comments"
+    },
+    "coverage": {
+      "configs": "https://github.com/vladopajic/go-test-coverage#config",
+      "pragmas": "https://github.com/vladopajic/go-test-coverage#exclude-code-from-coverage",
+      "reports": "https://pkg.go.dev/cmd/go#hdr-Testing_flags",
+      "repo_checkers": "agent/extensions/agent-rails/skills/setup-repo-proofs/assets/implementations/go/guide.md#checkers"
     }
   },
   "convention_notes": [
@@ -93,5 +101,49 @@
     "line": ["//"],
     "block": [["/*", "*/"]]
   },
-  "entry_points": { "files": [], "source": "^package main\\b" }
+  "placeholder_bodies": {
+    "phrases": [
+      "todo",
+      "tbd",
+      "not implemented",
+      "not yet implemented",
+      "unimplemented",
+      "implement me"
+    ],
+    "call": "panic",
+    "exempt_paths": "test_files",
+    "exempt_files": []
+  },
+  "product_mocks": {
+    "libraries": [
+      "github.com/golang/mock",
+      "go.uber.org/mock",
+      "github.com/stretchr/testify/mock",
+      "github.com/vektra/mockery",
+      "github.com/gojuno/minimock",
+      "github.com/maxbrunsfeld/counterfeiter"
+    ],
+    "calls": []
+  },
+  "entry_points": {
+    "files": [],
+    "source": "^package main\\b"
+  },
+  "coverage": {
+    "configs": [
+      {
+        "files": [".testcoverage.yml"],
+        "format": "yaml",
+        "floor": ["threshold", "total"],
+        "exclusions": [["exclude"]]
+      }
+    ],
+    "floor_in_proofs": true,
+    "pragmas": ["//\\s*coverage-ignore"],
+    "reports": ["go-coverprofile"],
+    "repo_checkers": {
+      "TEST.coverage-floor": ["testevidence/coverage/coverage.go"],
+      "TEST.coverage-ratchet": ["testevidence/coverage/coverage.go"]
+    }
+  }
 }

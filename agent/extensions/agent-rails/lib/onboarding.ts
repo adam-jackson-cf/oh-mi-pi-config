@@ -38,7 +38,10 @@ const SUBCOMMANDS = {
 type Subcommand = keyof typeof SUBCOMMANDS;
 const isSubcommand = (word: string): word is Subcommand => Object.keys(SUBCOMMANDS).includes(word);
 
-const rulesList = z.object({ rules: z.array(z.object({ id: z.string(), summary: z.string() })) });
+const rulesList = z.object({
+	rules: z.array(z.object({ id: z.string(), summary: z.string() })),
+	not_applicable: z.array(z.object({ id: z.string(), reason: z.string() })),
+});
 const toolParams = z.object({
 	section: z.enum(SETUP_SECTIONS).describe("the config section: commands, checkers, structure or houseStyle after skill://setup-repo-proofs; tests after skill://test-guidance"),
 	value: z.record(z.string(), z.unknown()).describe("the whole section value, as engine/data/config-template.json describes it"),
@@ -59,7 +62,7 @@ export function onboardingInstruction(slug: string, root: string, gaps: string[]
 		"   - checkers, structure and houseStyle: the settings the engine needs (the extension's engine/data/config-template.json).",
 		"     While the engine runs python-fanout (a default step), checkers.python names source_roots (the folders the first-party packages " +
 			"import from) and fanout.root_packages (those top-level packages); guardrails init drafts both from pyproject.toml.",
-		"     Rule IDs come from `guardrails config-check --list-rules`, never from the skill's assets/guardrail-rules.json.",
+		`     Rule IDs come from \`guardrails config-check --list-rules ${root}\`, never from the skill's assets/guardrail-rules.json.`,
 		"2. Read skill://test-guidance and run it against this repository. It writes no rails config: translate its tier map, adoption choice and " +
 			"signed plan into the tests section schema (the extension's engine/data/config-template.json, tests) and record it with the agentrails_config tool.",
 		`   A draft from \`guardrails init --repo ${root} --out <a file outside the repository>\` may seed these sections.`,
@@ -97,8 +100,8 @@ async function defaultBranch(run: Run, main: string): Promise<string | undefined
 	return head?.startsWith("origin/") ? head.slice("origin/".length) : undefined;
 }
 
-async function listed(run: Run, main: string, flag: string): Promise<string> {
-	const ran = await runConfigCheck(run.pi, run.deps.check, main, [flag]);
+async function listed(run: Run, main: string, args: string[]): Promise<string> {
+	const ran = await runConfigCheck(run.pi, run.deps.check, main, args);
 	if ("failure" in ran) throw new Error(ran.failure);
 	return ran.line;
 }
@@ -116,9 +119,9 @@ async function ciContexts(run: Run, main: string, path: string): Promise<CiConte
 type QaAt = { main: string; slug: string; branch: string };
 
 async function qaEnv(run: Run, at: QaAt, current: QaSections | undefined): Promise<QaEnv> {
-	const rules = rulesList.parse(JSON.parse(await listed(run, at.main, "--list-rules"))).rules;
+	const listing = rulesList.parse(JSON.parse(await listed(run, at.main, ["--list-rules", at.main])));
 	return {
-		branch: at.branch, rules, current, problems: [],
+		branch: at.branch, rules: listing.rules, notApplicable: listing.not_applicable, current, problems: [],
 		contexts: await ciContexts(run, at.main, `repos/${at.slug}/commits/${at.branch}`),
 	};
 }
