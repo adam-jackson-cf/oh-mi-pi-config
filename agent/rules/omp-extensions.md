@@ -4,6 +4,7 @@ condition: ['.*']
 scope:
   - 'tool:edit(**/agent/extensions/**)'
   - 'tool:write(**/agent/extensions/**)'
+  - 'tool:ast_edit(**/agent/extensions)'
   - 'tool:ast_edit(**/agent/extensions/**)'
 ---
 
