@@ -136,7 +136,6 @@ class SkillReferenceTests(unittest.TestCase):
         sources = {
             PACKAGE / "rails.yml",
             PACKAGE / "index.ts",
-            *(ROOT / ".omp/rules").glob("*.md"),
             PACKAGE / "lib/rails_kernel.py",
             *PACKAGE_REFERENCES,
             *(ROOT / "agent/agents").glob("*.md"),

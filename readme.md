@@ -17,15 +17,18 @@ OMP loads guidance and enforcement in five tiers:
 | 1 | Judged enforcement | [Agent-rails rules](agent/extensions/agent-rails/rules/) |
 | 0 | Deterministic enforcement | [Agent rails](agent/extensions/agent-rails/) and the repo hook |
 
-Tier 2b rules in [`.omp/rules/`](.omp/rules/) reach main and task agents at the point of use.
-The extension and agent-rails design rules trigger on edits and writes to their respective
-trees. The NUC deployment rule triggers on matching assistant text and shell commands.
+OMP's native provider discovers the Tier 2b user rules in [`agent/rules/`](agent/rules/)
+from any working directory. They apply to every agent and consume prompt tokens only after a
+trigger. The extension and agent-rails design rules trigger on `edit`, `write`, and `ast_edit`
+in their respective trees. The NUC deployment rule triggers on matching assistant text and shell
+commands.
 Tier 2d exposes short skill descriptions in the prompt and loads skill bodies on demand.
 
 `agent/config.yml` enables `agents-md` for canonical repository `AGENTS.md` files at main-session
 startup and disables `claude-md` to avoid loading standalone `CLAUDE.md` symlinks.
 The `agents` and `native` providers discover their standard skill directories.
-`~/.agents/by-request` is the sole custom skill directory.
+The custom directories load `~/.agents/by-request` and give alternate `PI_CODING_AGENT_DIR`
+profiles access to standard OMP skills from `~/.omp/agent/skills`.
 
 The response-shaping extension (`~/.agents/response-shaping`, from the skills-directory repo)
 supplies the completion-message rules. The agent-rails package owns the
@@ -436,7 +439,7 @@ floor. The CI image installs uv by hash and the devcontainer setup syncs the loc
 - `agent/config.yml` — model-role routing and OMP runtime defaults.
 - `agent/RULES.md` — always-on guidance for main sessions and every subagent.
 - `agent/AGENTS.md` — execution permission at main-session startup.
-- `.omp/rules/` — scoped rules for extension changes, agent-rails design, and NUC deployment.
+- `agent/rules/` — user-level rules for extension changes, agent-rails design, and NUC deployment.
 - `agent/agents/` — the repository's custom evaluation and advisory roles.
 - `agent/skills/omp-config-optimise/` — model-routing preferences and the
   evidence-driven process for re-tuning `agent/config.yml`.

@@ -1,10 +1,10 @@
 ---
-agents: [main, task]
 repeatMode: once
 condition: ['.*']
 scope:
   - 'tool:edit(**/agent/extensions/agent-rails/**)'
   - 'tool:write(**/agent/extensions/agent-rails/**)'
+  - 'tool:ast_edit(**/agent/extensions/agent-rails/**)'
 ---
 
 # Agent rails: agent rules

@@ -1,10 +1,10 @@
 ---
-agents: [main, task]
 repeatMode: once
 condition: ['.*']
 scope:
   - 'tool:edit(**/agent/extensions/**)'
   - 'tool:write(**/agent/extensions/**)'
+  - 'tool:ast_edit(**/agent/extensions/**)'
 ---
 
 # OMP extensions

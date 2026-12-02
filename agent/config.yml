@@ -37,6 +37,7 @@ disabledProviders:
 skills:
   customDirectories:
     - ~/.agents/by-request
+    - ~/.omp/agent/skills
 edit:
   enforceSeenLines: true
 lsp:
