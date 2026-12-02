@@ -316,6 +316,9 @@ class CoverageRatchetTests(unittest.TestCase):
         removed = self.ratchet(go, base, head)
         assert rules(removed) == [(RATCHET, home)]
         assert "was removed" in removed[0].message
+        re_lowered = self.ratchet(go, {}, go.floor("95"), with_floor(97))
+        assert rules(re_lowered) == [(RATCHET, home)]
+        assert "lowered from 97 to 95" in re_lowered[0].message
 
     def test_an_added_exclusion_setting_is_reported_unless_excepted(self) -> None:
         for name, pack in PACKS.items():

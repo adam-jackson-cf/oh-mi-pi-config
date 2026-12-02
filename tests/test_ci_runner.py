@@ -203,6 +203,22 @@ class CiRunnerTests(Fixture):
         assert self.cli("submit", "fake", REPO, "HEAD").returncode == 2
         assert not record.exists()
 
+    def test_configured_github_actions_wait_accepts_pr_flag(self) -> None:
+        argv, record = self.recorder()
+        self.write_config({
+            "github-actions": {
+                "submit": None,
+                "wait": argv,
+                "status": argv,
+                "logs": None,
+            }
+        })
+        result = self.cli(
+            "wait", "github-actions", REPO, SHA, "--context", "gate", "--pr", "42"
+        )
+        assert result.returncode == 0, result.stderr
+        assert json.loads(record.read_text())[0:2] == [REPO, "sha=" + SHA]
+
 
 class BuiltInPollerTests(Fixture):
     def setUp(self) -> None:
