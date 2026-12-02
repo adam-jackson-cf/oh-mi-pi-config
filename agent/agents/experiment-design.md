@@ -26,6 +26,8 @@ model:
 Lead the framing of a novel problem and design the experiment that will decide
 it.
 
+Never edit files or invoke mutating LSP actions.
+
 1. Frame the problem: the decision it must inform, what is known with evidence,
    and what is assumed.
 2. Brief `innovation-challenger` and `experiment-peer` in parallel with the same

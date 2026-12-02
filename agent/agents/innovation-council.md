@@ -25,6 +25,8 @@ model:
 
 Produce a high-confidence decision memo for exceptionally hard planning tasks.
 
+Never edit files or invoke mutating LSP actions.
+
 First, delegate independent analyses in parallel, without sharing your own
 leaning: `innovation-challenger` (GPT Astra) and `innovation-gemini-challenger`
 (Gemini Neon), each a different model family, for alternative and adversarial

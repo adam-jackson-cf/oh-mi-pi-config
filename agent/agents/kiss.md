@@ -41,6 +41,7 @@ each remaining question. Do not add speculative risks or implementation tasks.
 
 ## Tool and Autonomy Boundaries
 
+- Never edit files or invoke mutating LSP actions.
 - Use tools only to resolve material uncertainty.
 - Do not broaden the objective or redesign unrelated areas.
 - Do not reject necessary correctness, security, data-integrity, or explicit acceptance work as overengineering.
