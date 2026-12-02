@@ -23,7 +23,7 @@
     "agents": "~/.agents",
     "omp": {
       "unit": "omp-config-pull.service",
-      "branch": "nuc-config",
+      "branch": "main",
       "stateFile": "~/.local/state/omp-config-sync/deployment.json"
     }
   }

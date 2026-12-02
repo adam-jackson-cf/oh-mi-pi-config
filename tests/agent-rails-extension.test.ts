@@ -1,28 +1,28 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
 import { bucketRules } from "@oh-my-pi/pi-coding-agent/capability/rule-buckets";
 import { loadCapability, type Rule } from "@oh-my-pi/pi-coding-agent/discovery";
+import { discoverRuleFromMarkdown } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { TtsrManager } from "@oh-my-pi/pi-coding-agent/export/ttsr";
 import { CI_GATE_CLI } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 
-test("CI commands use the standalone client from PATH", () => {
-	const source = readFileSync(join(import.meta.dir, "../agent/extensions/agent-rails/lib/pr-checks.ts"), "utf8");
+test("CI commands use the standalone client from PATH", async () => {
+	const source = await Bun.file(join(import.meta.dir, "../agent/extensions/agent-rails/lib/pr-checks.ts")).text();
 	assert.equal(CI_GATE_CLI, "ci-gate");
 	for (const literal of [homedir(), "/Users/", "ssh ", "BatchMode", "python3"]) {
 		assert.equal(source.includes(literal), false, `rails source must not hold ${literal}`);
 	}
 });
 
-test("native rules carry self-contained guidance for main agents and tasks", () => {
+test("native rules carry self-contained guidance for main agents and tasks", async () => {
 	const directory = join(import.meta.dir, "../agent/extensions/agent-rails/rules");
 	const files = [...new Bun.Glob("*.md").scanSync(directory)].map(name => name.slice(0, -3));
 	assert.ok(files.length > 0);
 	for (const name of files) {
-		const text = readFileSync(join(directory, `${name}.md`), "utf8");
+		const text = await Bun.file(join(directory, `${name}.md`)).text();
 		const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text);
 		assert.ok(frontmatter);
 		const rule = z.object({
@@ -92,9 +92,8 @@ test.each(["main", "designer"])("OMP scopes extension edits for the %s agent", a
 test("OMP matches only NUC deployment terms and OMP path components in text and bash", async () => {
 	const matcher = await scopedMatcher(tmpdir(), "operator");
 	const matches = [
-		"nuc-config",
-		"NUC-CONFIG",
 		"device_rollout.py",
+		"DEVICE_ROLLOUT.PY",
 		"omp-config-pull.service",
 		"codex-omarchy-nuc",
 		"omarchy",
@@ -115,8 +114,24 @@ test("OMP matches only NUC deployment terms and OMP path components in text and 
 		assert.deepEqual(text.map(rule => rule.name), expected, `text: ${subject}`);
 		assert.deepEqual(bash.map(rule => rule.name), expected, `bash: ${subject}`);
 	}
-	assert.deepEqual(matcher.checkSnapshot("nuc-config", { source: "thinking" }), []);
-	assert.deepEqual(matcher.checkSnapshot("nuc-config", { source: "tool", toolName: "read" }), []);
+	assert.deepEqual(matcher.checkSnapshot("device_rollout", { source: "thinking" }), []);
+	assert.deepEqual(matcher.checkSnapshot("omp-config-pull", { source: "tool", toolName: "read" }), []);
+});
+
+test.each(["main", "task", "designer"])("OMP scopes the Omarchy projects rule for %s", async agentName => {
+	const path = join(root, "hosts/omarchy/agent/rules/projects-folder.md");
+	const rule = discoverRuleFromMarkdown("projects-folder", await Bun.file(path).text(), path, {
+		provider: "native", providerName: "Native", level: "user", path,
+	});
+	assert.ok(rule);
+	assert.equal(rule.alwaysApply, true);
+	assert.deepEqual(rule.agents, ["main"]);
+	const matcher = new TtsrManager();
+	assert.deepEqual(bucketRules([rule], matcher, { agentName }), {
+		rulebookRules: [],
+		alwaysApplyRules: agentName === "main" ? [rule] : [],
+	});
+	assert.deepEqual(matcher.getRules(), []);
 });
 
 test("OMP waits for an explicit path boundary in streaming text", async () => {
@@ -130,24 +145,24 @@ test("OMP waits for an explicit path boundary in streaming text", async () => {
 	}
 });
 
-test("OMP discovers canonical instructions and skills and disables its eval commit prelude", () => {
+test("OMP discovers canonical instructions and skills and disables its eval commit prelude", async () => {
 	const config = z.object({
 		commit: z.object({ enabled: z.boolean() }),
 		disabledProviders: z.array(z.string()),
 		skills: z.object({ customDirectories: z.array(z.string()) }),
-	}).parse(Bun.YAML.parse(readFileSync(join(import.meta.dir, "../agent/config.yml"), "utf8")));
+	}).parse(Bun.YAML.parse(await Bun.file(join(import.meta.dir, "../agent/config.yml")).text()));
 	assert.equal(config.commit.enabled, false);
 	assert.ok(config.disabledProviders.includes("claude-md"));
 	assert.equal(config.disabledProviders.includes("agents-md"), false);
 	assert.deepEqual(config.skills.customDirectories, ["~/.agents/by-request", "~/.omp/agent/skills"]);
 });
 
-test("visible OMP optimisation and Jev skill descriptions fit within 100 characters", () => {
+test("visible OMP optimisation and Jev skill descriptions fit within 100 characters", async () => {
 	for (const skill of [
 		"../agent/skills/omp-config-optimise",
 		"../agent/extensions/agent-rails/skills/jev-actions",
 	]) {
-		const text = readFileSync(join(import.meta.dir, skill, "SKILL.md"), "utf8");
+		const text = await Bun.file(join(import.meta.dir, skill, "SKILL.md")).text();
 		const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text);
 		assert.ok(frontmatter, skill);
 		const { description } = z.object({ description: z.string().min(1) }).parse(Bun.YAML.parse(frontmatter[1] ?? ""));

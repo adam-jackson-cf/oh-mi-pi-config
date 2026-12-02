@@ -336,23 +336,6 @@ class Rollout:
             source = self.machine.home / ".omp"
             branch = "origin/" + config["branch"]
             expected = self.git(source, "rev-parse", branch).stdout.strip()
-            ancestor = self.git(
-                source,
-                "merge-base",
-                "--is-ancestor",
-                "origin/main",
-                branch,
-                allowed=(0, 1),
-            )
-            behind = ancestor.returncode == 1
-            if behind:
-                count = self.git(
-                    source, "rev-list", "--count", branch + "..origin/main"
-                ).stdout.strip()
-                self.notes.append(
-                    f"{host}: {config['branch']} behind main by {count} commits: "
-                    "open an agent/nuc-sync-<date> PR"
-                )
             if not self.check:
                 try:
                     self.command(["systemctl", "--user", "start", config["unit"]], host)
@@ -391,11 +374,7 @@ class Rollout:
             ):
                 raise ValueError("invalid revision")
             deployed = revision
-            state = (
-                "nuc-config-behind"
-                if behind
-                else ("current" if deployed == expected else "stale")
-            )
+            state = "current" if deployed == expected else "stale"
         except CommandError as error:
             state = error.state
         except (ValueError, KeyError, TypeError):

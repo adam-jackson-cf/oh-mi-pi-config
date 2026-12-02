@@ -268,7 +268,7 @@ pytest_seams=false
 git diff --cached --name-only -z >"$scratch/staged"
 while IFS= read -r -d '' file; do
   case "$file" in
-    orca-plugins/* | scripts/check_*.py | scripts/device_rollout.py | scripts/*.json | tests/*.py | .devcontainer/* | pyproject.toml | uv.lock) ;;
+    orca-plugins/* | scripts/check_*.py | scripts/device_rollout.py | scripts/omp_config_sync.py | scripts/*.json | tests/*.py | .devcontainer/* | pyproject.toml | uv.lock) ;;
     *) bun_seams=true ;;
   esac
   case "$file" in
