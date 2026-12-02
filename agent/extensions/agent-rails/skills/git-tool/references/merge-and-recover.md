@@ -20,14 +20,15 @@ Authority and approval boundaries remain in [authority-and-safety](authority-and
 
 1. Main re-reads the repo's config; a missing or invalid config fails closed.
 2. Confirm the actual PR target, the current exact head and, with `ci.enabled`, required CI green on it under the
-   table below. When the merge policy's `proof` is true, run `prove()` and `structure_review()` on that head as
-   the [proofs](../../../references/proofs.md) reference and `gates` require. A policy whose `proof` is false
-   still needs both when the PR carries new code (a changed path whose content is not on the default branch,
-   and not a bot's own verified commits); the merge refusal says so.
+   table below. Unless `gates.structureReview` is false or a merge policy matches the PR's base and
+   head prefix, load `agent/extensions/agent-rails/lib/rails_kernel.py` with `%load` in the Python
+   eval kernel and call `await structure_review(repo, parent, head, target_ref=target)`. Use the
+   worktree path for `repo`, the fetched target ref for `target`, and its merge-base with `head`
+   for `parent`. Run the review in the same omp session that will merge.
 3. Inspect `mergeStateStatus` and protection's up-to-date requirement. Rebase only for conflicts (`DIRTY`),
    or `BEHIND` when protection requires up-to-date. The assigned writer fetches the target, rebases,
    then pushes self-created `agent/*` history with `git push --force-with-lease`.
-   Rewriting other history requires owner approval. A rebased head needs exact-head CI and proofs again.
+   Rewriting other history requires owner approval. A rebased head needs exact-head CI and any required structure review again.
 4. Merge with `gh pr merge <number> --rebase --match-head-commit <head-sha>`, or the method the config's
    `mergePolicies` entry for the PR's base and head names; add `--auto` when required protection supports it. Rails
    refuse `--admin` and any other method.

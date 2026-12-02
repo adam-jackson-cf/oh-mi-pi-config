@@ -35,12 +35,11 @@ const RUNNERS = {
 	"ci-gate": { name: "ci-gate", detail: "the NUC runner, which runs the gate .devcontainer/devcontainer.json declares and posts a commit status" },
 	none: { name: "None", detail: "merges do not wait for CI" },
 } satisfies Record<Runner, { name: string; detail: string }>;
-const GATE_KEYS = ["commitChecks", "pathCheck", "prove", "structureReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
+const GATE_KEYS = ["commitChecks", "pathCheck", "structureReview"] as const satisfies readonly (keyof Omit<Gates, "audit" | "rules">)[];
 const GATES = {
-	commitChecks: { name: "Commit checks", detail: "run the repository's commit command and the harness checks before each commit" },
+	commitChecks: { name: "Commit checks", detail: "run the harness checks over the staged diff before each commit" },
 	pathCheck: { name: "Path check", detail: "check new and moved paths against the structure rules after edits and before handoff" },
-	prove: { name: "Proof", detail: "a merge first passes prove(), the outcome tests for the changed behaviour" },
-	structureReview: { name: "Structure review", detail: "a merge also passes structure_review()" },
+	structureReview: { name: "Structure review", detail: "a merge passes structure_review()" },
 } satisfies Record<typeof GATE_KEYS[number], { name: string; detail: string }>;
 const DONE = "done";
 
@@ -131,7 +130,7 @@ function answeredSections(fields: z.infer<typeof formFields>, autonomy: Autonomy
 		autonomy,
 		ci: fields.ci_runner === "none" ? { enabled: false } : { enabled: true, runner: fields.ci_runner, requiredContext: fields.ci_context },
 		gates: {
-			commitChecks: on.has("commitChecks"), pathCheck: on.has("pathCheck"), prove: on.has("prove"), structureReview: on.has("structureReview"),
+			commitChecks: on.has("commitChecks"), pathCheck: on.has("pathCheck"), structureReview: on.has("structureReview"),
 			rules: env.current?.gates.rules ?? {},
 		},
 	};

@@ -463,9 +463,9 @@ function ghCommandReason(action: GitAction): Refusal | undefined {
 		: undefined;
 }
 
-type AppliedPolicy = Omit<MergePolicy, "base" | "headPrefix"> & { source: string };
+type AppliedPolicy = Omit<MergePolicy, "base" | "headPrefix"> & { source: string; matched: boolean };
 /** The policy for a PR with no matching mergePolicies entry. */
-const DEFAULT_MERGE_POLICY: Omit<MergePolicy, "base" | "headPrefix"> = { method: "rebase", proof: true };
+const DEFAULT_MERGE_POLICY: Omit<MergePolicy, "base" | "headPrefix"> = { method: "rebase" };
 const METHOD_FLAGS = new Map([["--rebase", "rebase"], ["-r", "rebase"], ["--merge", "merge"], ["-m", "merge"], ["--squash", "squash"], ["-s", "squash"]]);
 
 function adminMergeReason(args: string[]): Refusal | undefined {
@@ -477,8 +477,8 @@ function adminMergeReason(args: string[]): Refusal | undefined {
 /** The config's first mergePolicies entry for the PR's base and head branch, else the default. */
 function mergePolicyFor(policies: MergePolicy[], base: string, head: string): AppliedPolicy {
 	const match = policies.find(policy => policy.base === base && head.startsWith(policy.headPrefix));
-	if (!match) return { ...DEFAULT_MERGE_POLICY, source: "the default policy" };
-	return { method: match.method, proof: match.proof, source: `mergePolicies {base: ${match.base}, headPrefix: ${match.headPrefix}}` };
+	if (!match) return { ...DEFAULT_MERGE_POLICY, source: "the default policy", matched: false };
+	return { method: match.method, matched: true, source: `mergePolicies {base: ${match.base}, headPrefix: ${match.headPrefix}}` };
 }
 
 function mergeMethodReason(args: string[], policy: AppliedPolicy): Refusal | undefined {

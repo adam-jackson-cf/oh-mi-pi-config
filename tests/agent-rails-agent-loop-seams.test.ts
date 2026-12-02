@@ -185,12 +185,12 @@ describe("agent-rails in the omp agent loop", () => {
 		assert.deepEqual(result.branches.toSorted(), ["agent/unit", "main"]);
 	}, runTimeout);
 
-	test("a governed clone blocks gh pr merge until prove() passes on the exact head", async () => {
+	test("a governed clone blocks gh pr merge until structure review passes on the exact head", async () => {
 		const result = await agentRun(true, [
 			[bash(`gh pr merge 1 --rebase --match-head-commit ${head}`)],
 		]);
 		const merge = outcome(result, 0);
-		assert.ok(merge.isError && merge.text.includes(`no prove() pass for ${head}`), merge.text);
+		assert.ok(merge.isError && merge.text.includes(`no valid structure_review() result for ${head}`), merge.text);
 		assert.equal(result.ghCalled, true, "the merge policy comes from the PR's base and head");
 	}, runTimeout);
 
@@ -206,13 +206,13 @@ describe("agent-rails in the omp agent loop", () => {
 		}
 	}, runTimeout * 2);
 
-	test("a governed clone refuses forged proof evidence and still finds no prove() pass", async () => {
+	test("a governed clone refuses forged structure evidence and still finds no valid structure_review() result", async () => {
 		const result = await agentRun(true, [
-			[{ name: "write", arguments: { path: `.git/omp-prove/${head}.result.json`, content: JSON.stringify({ head, status: "pass" }) } }],
+			[{ name: "write", arguments: { path: `.git/omp-structure/${head}.json`, content: JSON.stringify({ head, halt: false, status: "pass", findings: [] }) } }],
 			[bash(`gh pr merge 1 --rebase --match-head-commit ${head}`)],
 		]);
 		assert.ok(outcome(result, 0).isError && outcome(result, 0).text.includes("inside Git's internal directory"), outcome(result, 0).text);
-		assert.ok(outcome(result, 1).isError && outcome(result, 1).text.includes(`no prove() pass for ${head}`), outcome(result, 1).text);
+		assert.ok(outcome(result, 1).isError && outcome(result, 1).text.includes(`no valid structure_review() result for ${head}`), outcome(result, 1).text);
 		assert.equal(result.ghCalled, true, "the merge policy comes from the PR's base and head");
 	}, runTimeout);
 });

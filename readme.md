@@ -11,11 +11,10 @@ installation guide or an exhaustive reference.
 agent-rails design rules; `agent/AGENTS.md` holds the global behaviour rules, `agent/RULES.md` the
 session rules, and the response-shaping extension listed in `agent/config.yml`
 (`~/.agents/response-shaping`, from the skills-directory repo) the completion-message rules. The
-agent-rails package owns its judged rules (`agent/extensions/agent-rails/rules/`), two references
-([structure and naming](agent/extensions/agent-rails/references/structure-and-naming.md) and
-[proofs](agent/extensions/agent-rails/references/proofs.md)), and bundles the skills it
-calls: `test-guidance`, `setup-repo-proofs`, `git-tool` and `jev-actions`. `git-tool` owns Git,
-PR, CI and merge authority, with its merge, CI and recovery runbook.
+agent-rails package owns its judged rules (`agent/extensions/agent-rails/rules/`), the
+[structure and naming reference](agent/extensions/agent-rails/references/structure-and-naming.md),
+and bundles `test-guidance`, `setup-repo-proofs`, `git-tool` and `jev-actions`. The `git-tool`
+runbook covers Git, PR, CI and merge authority.
 
 `agent/config.yml` routes work through named `modelRoles`, so model choice
 follows the job rather than ad hoc selectors. It also defines runtime defaults
@@ -83,21 +82,15 @@ untracked, not every repository file.
 Deleted, ignored, unchanged/restored and Git-directory paths are dropped; a failed
 `git status` query fails the check. Handoff runs no suite.
 
-In a governed repository, rails guard `gh pr merge`: CI must be green on the PR's exact
-head, and `prove()`'s result file `<git-common-dir>/omp-prove/<head>.result.json`
-must say `status: pass` for that head. Rails also require
-`<git-common-dir>/omp-structure/<head>.json` with that head, `halt: false` and no errors; structure
-findings and incomplete reviews block. Rails accept
-either file only when this omp process watched the `prove()` or `structure_review()` cell write it.
-Missing or invalid files block. The repo
-config is the policy authority: when `ci.enabled` is true,
-`ci.requiredContext` must be `SUCCESS` on the exact head as a commit status or
-check run, whoever posts it, with no failing or pending entry of that name. The config's
-`mergePolicies` (set with `/agentrails merging`; onboarding writes none) choose the merge method
-and whether proof is needed per base and head prefix;
-a policy without proof holds only for a PR with no new code: every changed path already has the
-default branch's content (a sync), or a bot authored every commit with a signature GitHub verified
-(Dependabot). Any other PR on that prefix needs proof. Rails refuse `--admin`.
+In a governed repository, when `ci.enabled` is true, `ci.requiredContext` must be
+`SUCCESS` on the PR's exact head as a commit status or check run, whoever posts it,
+with no failing or pending entry of that name. By default, the merge also requires a
+passing `<git-common-dir>/omp-structure/<head>.json` with no enforced findings or
+errors, written by a `structure_review()` cell observed in this omp process.
+`gates.structureReview: false` skips the review. A matching `mergePolicies` entry,
+set with `/agentrails merging`, sets the merge method and skips structure review
+for its base and head prefix. Use these entries for sync and bot branches. Rails
+refuse `--admin`.
 
 Session rails:
 
@@ -119,18 +112,17 @@ Repository checks follow the test tiers. The repo config declares
 `commands.commit` (static checks, all T1 tests and T2 seams only for affected code) and
 `commands.ci` (the full T1 and T2 suite), each naming the repo's own command. In a
 governed repository, each agent commit runs harness `guardrails path-check --repo <worktree>`,
-then `commands.commit`, and then `guardrails check --repo <worktree>`, also run from this
-checkout, over every file the staged diff adds, modifies or renames, judged whole. Any finding
-blocks the commit; there are no baselines, and scope exclusions come from the config.
+then `guardrails check --repo <worktree>` over every file the staged diff adds, modifies or
+renames, judged whole. The rails then run implementation integrity. Git runs the repo hook,
+which runs `commands.commit` once. Any finding blocks the commit. Scope exclusions come from
+the config, and checks run without baselines.
 `guardrails check --all` scans the whole repository only on the owner's request.
-The CI runner named by `ci.runner` runs
-`commands.ci` for every push and merge. Optional `commands.format` is the formatter `freeze()`
-runs before hashing. Pulling existing commits into a branch (merge, rebase, cherry-pick, revert,
-pull) runs no harness check: those commits were checked when they were made, and CI checks the
-result. Rails block hook bypass flags/settings (`--no-verify`, `-n`, `core.hooksPath`) on Git
-commands. Standalone executable-shell assignment, `export`/`declare`, `unset` and `env -u` of
-hook-skip variables are blocked even without a Git action. Quoted messages are not assignments;
-inherited external shell state is not a sandbox guarantee.
+The runner named by `ci.runner` runs `commands.ci` for every push and merge. CI checks the result
+when a branch pulls in existing commits by merge, rebase, cherry-pick, revert or pull. Those
+operations run no harness check. Rails block hook bypass flags and settings (`--no-verify`,
+`-n`, `core.hooksPath`) on Git commands. They also block standalone executable-shell assignment,
+`export`/`declare`, `unset` and `env -u` of hook-skip variables. Quoted messages are not
+assignments. Inherited external shell state is outside this guarantee.
 
 This repository's hook is `.githooks/pre-commit`, which runs exactly the config's `commands.commit`
 (`bash scripts/run-ci-quality-gates.sh --tier commit`). Set up every clone with
@@ -244,7 +236,7 @@ the find canary run only on devices that run omp.
 ## CI runners
 
 The repo config's `ci` section declares what must pass, not where it runs:
-`"ci": {"enabled": true, "runner": "ci-gate", "requiredContext": "nuc-ci"}`. Rails and `prove()`
+`"ci": {"enabled": true, "runner": "ci-gate", "requiredContext": "nuc-ci"}`. Rails
 check only that the required context is green on the exact head, whoever posts
 it. The runner is a role name. Each device's untracked `~/.omp/ci-runners.json`,
 written by `scripts/device_rollout.py`, maps roles to submit, wait, status and logs

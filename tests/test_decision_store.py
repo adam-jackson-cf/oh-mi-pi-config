@@ -339,7 +339,7 @@ class CheckLogTests(StoreCase):
                 target,
                 ["--base", "b" * 40, "--head", "h" * 40],
                 findings,
-                "prove",
+                "pr",
             )
         return err.getvalue()
 
@@ -380,7 +380,7 @@ class CheckLogTests(StoreCase):
                 row["mode"],
             )
             for row in logged
-        } == {("check", "structure", "prove", "owner/repo", "h" * 40, "enforced")}
+        } == {("check", "structure", "pr", "owner/repo", "h" * 40, "enforced")}
         assert len({row["call_id"] for row in logged}) == 1
 
     def test_a_store_failure_is_printed_and_never_raised(self) -> None:
@@ -391,8 +391,8 @@ class CheckLogTests(StoreCase):
         )
 
     def test_the_cli_takes_a_leading_log_decisions_trigger(self) -> None:
-        assert cli.split_decision_log(["--log-decisions", "prove", "--base", "b"]) == (
-            "prove",
+        assert cli.split_decision_log(["--log-decisions", "pr", "--base", "b"]) == (
+            "pr",
             ["--base", "b"],
         )
         assert cli.split_decision_log(["--base", "b"]) == (None, ["--base", "b"])

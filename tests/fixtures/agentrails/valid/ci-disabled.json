@@ -38,7 +38,6 @@
   "gates": {
     "commitChecks": true,
     "pathCheck": true,
-    "prove": true,
     "structureReview": true,
     "audit": false,
     "rules": {}

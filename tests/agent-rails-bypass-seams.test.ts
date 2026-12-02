@@ -6,7 +6,7 @@ import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { prMerge } from "../agent/extensions/agent-rails/lib/guards.ts";
 import { gitActions, loadMapping } from "../agent/extensions/agent-rails/lib/rails-runtime.ts";
 import {
-	harness, execute, reasonOf, isBlocked, ciHead, ciGate, greenCi, mockPrCi, proveResult, structureResult, railsConfig, wrappedPublishing,
+	harness, execute, reasonOf, isBlocked, ciHead, ciGate, greenCi, mockPrCi, structureResult, railsConfig, wrappedPublishing,
 } from "./agent-rails-seams.harness.ts";
 
 type Harness = ReturnType<typeof harness>;
@@ -53,9 +53,9 @@ describe("agent-rails closes routes around the bash rails", () => {
 	}));
 
 	test("pipelines and background jobs keep the cwd, so cd cannot move a commit out of its repository", () => withHarness(true, async h => {
-		h.config({ commands: { commit: ["false"] } });
+		h.pathFailure("staged finding");
 		for (const command of ["cd / | git commit -m x", "cd /tmp & git commit -m x"]) {
-			await assertRefused(h, "bash", { command }, "commands.commit (false) failed");
+			await assertRefused(h, "bash", { command }, "staged path check failed");
 		}
 	}));
 
@@ -138,26 +138,22 @@ describe("agent-rails closes routes around the bash rails", () => {
 		});
 	});
 
-	test("proof evidence counts only when a watched prove() or structure_review() call wrote it", () => withHarness(true, async h => {
+	test("structure evidence counts only when a watched structure_review() call wrote it", () => withHarness(true, async h => {
 		mockPrCi(h, greenCi, { head: ciHead, selector: "3" });
 		const merge = { command: `gh pr merge 3 --rebase --match-head-commit ${ciHead}` };
-		mkdirSync(join(h.root, ".git/omp-prove"), { recursive: true });
 		mkdirSync(join(h.root, ".git/omp-structure"), { recursive: true });
-		writeFileSync(join(h.root, ".git/omp-prove", `${ciHead}.result.json`), JSON.stringify({ head: ciHead, status: "pass" }));
 		writeFileSync(join(h.root, ".git/omp-structure", `${ciHead}.json`), JSON.stringify({ head: ciHead, halt: false, status: "pass", findings: [] }));
-		await assertRefused(h, "bash", merge, "not written by a prove() call the rails saw");
-		await assertRefused(h, "write", { path: join(h.root, ".git/omp-prove", `${ciHead}.result.json`), content: "{}" }, "inside Git's internal directory");
-		await assertRefused(h, "bash", { command: "mkdir -p .git/omp-prove && echo '{}' > .git/omp-prove/x.result.json" }, "writes near rail state");
-		await assertRefused(h, "eval", { language: "py", code: "open('.git/omp-prove/x.result.json', 'w').write('{}')" }, "may not write rail state");
-		await assertRefused(h, "eval", { language: "py", code: "prove = lambda *args, **kwargs: None" }, "may not redefine the proof workflow");
-		await proveResult(h);
+		await assertRefused(h, "bash", merge, "not written by a structure_review() call the rails saw");
+		await assertRefused(h, "write", { path: join(h.root, ".git/omp-structure", `${ciHead}.json`), content: "{}" }, "inside Git's internal directory");
+		await assertRefused(h, "bash", { command: "mkdir -p .git/omp-structure && echo '{}' > .git/omp-structure/x.json" }, "writes near rail state");
+		await assertRefused(h, "eval", { language: "py", code: "open('.git/omp-structure/x.json', 'w').write('{}')" }, "may not write rail state");
+		await assertRefused(h, "eval", { language: "py", code: "structure_review = lambda *args, **kwargs: None" }, "may not redefine structure review");
 		await structureResult(h);
 		await assertAllowed(h, "bash", merge);
 	}));
 
 	test("a failing required context blocks the merge even beside a green one of the same name", () => withHarness(true, async h => {
 		h.config(ciGate);
-		await proveResult(h);
 		await structureResult(h);
 		mockPrCi(h, [
 			{ __typename: "StatusContext", context: "gate", state: "FAILURE" },
@@ -191,10 +187,11 @@ describe("agent-rails closes routes around the bash rails", () => {
 		await h.emit("session_start");
 		await assertAllowed(h, "bash", { command: "git commit -m x" });
 		const saved = h.configText();
-		h.config({ commands: { commit: ["false"] } });
-		await assertRefused(h, "bash", { command: "git commit -m x" }, "commands.commit (false) failed");
-		h.rawConfig(saved);
+		h.config({ gates: { pathCheck: false } });
+		h.pathFailure("staged finding");
 		await assertAllowed(h, "bash", { command: "git commit -m x" });
+		h.rawConfig(saved);
+		await assertRefused(h, "bash", { command: "git commit -m x" }, "staged path check failed");
 		h.unconfigure();
 		await assertAllowed(h, "bash", { command: "git push origin agent/test" });
 	}));

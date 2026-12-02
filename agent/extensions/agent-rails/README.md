@@ -30,6 +30,15 @@ agent's `tests` rewrite records it.
 The rails run from the first `/agentrails onboard` in a session; an invalid
 config refuses ordinary work until the owner fixes it.
 
+Before a Git commit, the extension runs the enabled staged path and harness checks, then
+implementation integrity. The repository's pre-commit hook runs `commands.commit`.
+If the hook reports `SECURITY.dependency-audit` findings, load `lib/rails_kernel.py` in the
+Python eval kernel. Call `dependency_audit_findings(repo)` to collect the advisories and
+`await triage_advisories(found, evidence)` with the cited evidence for each advisory.
+
+Merges require exact-head CI when enabled and a trusted `structure_review()` pass by default.
+Matching merge policies are intended for sync and bot branches and skip structure review.
+
 The owner types these lines in the main session to write exceptions and approvals:
 
 ```text

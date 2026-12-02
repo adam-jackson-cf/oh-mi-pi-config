@@ -59,7 +59,7 @@ CHECKED_SECTIONS = (
 PERMISSIONS = ("allowed", "ask")
 AUTONOMY_ACTIONS = ("branch", "pr", "merge")
 CI_RUNNERS = ("github-actions", "ci-gate")
-GATE_KEYS = ("commitChecks", "pathCheck", "prove", "structureReview", "audit", "rules")
+GATE_KEYS = ("commitChecks", "pathCheck", "structureReview", "audit", "rules")
 APPROVAL_KINDS = ("budget", "skip", "exemption")
 NOT_CONFIGURABLE = frozenset({"in-scope/ask_first", "dependency-severity/impact"})
 MERGE_METHODS = ("rebase", "merge")
@@ -750,11 +750,10 @@ SECTION_VALIDATORS: dict[str, Validator] = {
             "base": TEXT,
             "headPrefix": _leaf(_string),
             "method": _leaf(_one_of(MERGE_METHODS)),
-            "proof": BOOLEAN,
         })
     ),
     "afterMerge": _strict({"argv": ARGV}, {"paths": _leaf(_texts)}),
-    "commands": _strict({"commit": ARGV}, {"ci": ARGV, "audit": ARGV, "format": ARGV}),
+    "commands": _strict({"commit": ARGV}, {"ci": ARGV, "audit": ARGV}),
     "checkers": _checkers,
     "structure": _structure,
     "houseStyle": _house_style,

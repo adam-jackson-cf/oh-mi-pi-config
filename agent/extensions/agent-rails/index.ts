@@ -14,11 +14,11 @@ import {
 	codeRunsGit, INDEX_WRITES, commitScopeArgument, activateRailTools, CI_RUNNER,
 	recordRead, subagentPathReason, type GitAction, type Mapping, type State, type ToolEvent,
 	blockLine, closeEpisodes, coded, insertEntries, openEpisode, RailError, refuse, resolvedLine, storePath,
-	type Episode, type LedgerLine, type RailCode, type Refusal,
+	type Episode, type LedgerLine, type Refusal,
 } from "./lib/rails-runtime.ts";
 import {
 	PUBLISHES, adminMergeReason, autonomyReason, commitHookReason, configWriteReason, hookBypassReason, mergeMethodReason, mergePolicyFor,
-	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, routeReason, worktreeReason, type AppliedPolicy, type AutonomyApprovals, type DefaultBranches,
+	prCreateBranch, prMerge, prMergeReason, pushedBranches, pushReason, routeReason, worktreeReason, type AutonomyApprovals, type DefaultBranches,
 } from "./lib/guards.ts";
 import {
 	Approvals, defaultReviewsPath, ompJudge, registryDecide, scopeInputSchema, sessionRails, type JudgeTransport, type ObligationSource,
@@ -37,7 +37,6 @@ const prCiSchema = z.object({
 	baseRefName: z.string().min(1),
 	headRefName: z.string().min(1),
 	state: z.string().min(1),
-	author: z.object({ login: z.string(), is_bot: z.boolean() }),
 	url: z.string().regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/),
 	statusCheckRollup: z.array(z.union([
 		z.object({ __typename: z.literal("CheckRun"), name: z.string(), status: z.string(), conclusion: z.union([z.string(), z.literal(null)]) })
@@ -49,7 +48,7 @@ const prCiSchema = z.object({
 
 // Harness variables the omp runtime sets for its own commands, and the engine's environment
 // (lib/engine-run.ts). Rails strip them from every repo command they run (path check,
-// commands.commit, harness checks) so repos never see the harness.
+// harness checks) so repos never see the harness.
 const harnessVariables = ["AGENT", "UV_PROJECT_ENVIRONMENT"];
 const ALIAS_DEPTH = 8;
 // github tool operations that push, open PRs or move local branches.
@@ -222,19 +221,8 @@ const defaultConfigCheckCommand = engineRun(guardrailsProject, ["guardrails", "c
 const defaultIndexCommand = engineRun(guardrailsProject, ["--quiet", "guardrails"], ["index"]);
 // The judgment registry (lib/rails_kernel.py) as the rails call it: questions, then record.
 const defaultDecideCommand = engineRun(guardrailsProject, ["python", join(import.meta.dir, "lib", "decide.py")]);
-// The harness checks run only after commands.commit passed, so a harness-only finding can mean a repo
-// checker already enforces that step and the config has not given the step to it.
-// The plain doc the merge refusals cite by path.
-const proofsReference = join(import.meta.dir, "references", "proofs.md");
-// A commit whose checks print SECURITY.dependency-audit lines is triaged, never suppressed.
-const dependencyAuditNote =
-	"SECURITY.dependency-audit: triage every advisory with dependency_audit_findings(repo), then " +
-	"triage_advisories(found, evidence) in an eval cell. evidence maps each advisory key to exactly advisory_text, " +
-	"advisory_source, scope (runtime or dev), scope_source, code_search {queries, hits: [{location, line}]}, fix_options " +
-	"and blocked_fix (null or {blocked_by, constraint, constraint_source}). On halt give the owner the report; " +
-	"otherwise upgrade each fix entry and commit again. Never add or edit audit exceptions.";
 const harnessOnlyNote =
-	"commands.commit passed. Checks come from .agentrails/config.json commands; the owner changes them through the " +
+	"Harness check settings come from .agentrails/config.json; the owner changes them through the " +
 	"setup-repo-proofs writer. If a repo control already enforces a failing rule, do not reshape repo code to " +
 	"the harness copy: report it to the owner, who can give the rule to the repo control (checkers.check.repo). " +
 	"A finding in a touched file is fixed now, however old; one that cannot be fixed in this change needs the owner's " +
@@ -257,19 +245,8 @@ async function primaryGithubRepository(pi: ExecApi, cwd: string): Promise<string
 function repoExec(pi: ExecApi, argv: string[], cwd: string, timeout?: number) {
 	return pi.exec("env", [...harnessVariables.flatMap(name => ["-u", name]), "--", ...argv], timeout === undefined ? { cwd } : { cwd, timeout });
 }
-type Schema = Pick<ReturnType<typeof z.object>, "safeParse">;
-function parsesAs(schema: Schema, text: string): boolean {
-	try { return schema.safeParse(JSON.parse(text)).success; } catch { return false; }
-}
 const untrustedEvidence = (what: string, head: string, path: string) => refuse("merge-evidence-untrusted",
 	`Agent rails: the ${what} result for ${head} at ${path} was not written by a ${what} call the rails saw in this omp process; run ${what} for this head here, then merge.`);
-async function proveResultReason(pi: ExecApi, cwd: string, head: string, evidence: Evidence): Promise<Refusal | undefined> {
-	const path = join(await commonDir(pi, cwd), "omp-prove", `${head}.result.json`);
-	const result = z.object({ head: z.literal(head), status: z.literal("pass") });
-	const text = await readFile(path, "utf8").catch(() => "");
-	if (!parsesAs(result, text)) return refuse("merge-prove", `Agent rails: no prove() pass for ${head} at ${path}; run prove() for this head, then merge (${proofsReference}).`);
-	return evidence.trusts(path, text) ? undefined : untrustedEvidence("prove()", head, path);
-}
 type StructureVerdict = { status: string; halt: boolean; errors?: string[] | undefined; findings: { item: string; question: string; mode: "enforced" | "shadow" }[] };
 // Every enforced finding blocks: only a pass with no enforced finding, no halt and no errors admits the merge.
 // A shadow finding is logged for review and never blocks.
@@ -280,19 +257,21 @@ function structureBlock(result: StructureVerdict, head: string): Refusal | undef
 	const enforced = result.findings.filter(item => item.mode === "enforced");
 	if (result.status === "pass" && !result.halt && !enforced.length) return;
 	const findings = enforced.map(item => `${item.item}: ${item.question}`);
-	return refuse("merge-structure", `Agent rails: structure findings block ${head}: ${findings.join("; ") || "halt is true"}; fix them and rerun prove() and structure_review() on the new head.`);
+	return refuse("merge-structure", `Agent rails: structure findings block ${head}: ${findings.join("; ") || "halt is true"}; fix them and rerun structure_review() on the new head.`);
 }
 async function structureResultReason(pi: ExecApi, cwd: string, head: string, evidence: Evidence): Promise<Refusal | undefined> {
 	const path = join(await commonDir(pi, cwd), "omp-structure", `${head}.json`);
 	const finding = z.object({
-		item: z.string(), question: z.string(), mode: z.enum(["enforced", "shadow"]),
+		item: z.string(), question: z.string(), language: z.string().optional(), mode: z.enum(["enforced", "shadow"]),
 		score: z.number().min(0).max(1), threshold: z.number().min(0).max(1),
 	}).strict();
 	const schema = z.object({
 		head: z.literal(head), halt: z.boolean(), status: z.enum(["pass", "incomplete", "blocked"]),
 		findings: z.array(finding), parent: z.string().nullable().optional(),
 		pairs: z.record(z.string(), z.unknown()).optional(), kind_files: z.record(z.string(), z.unknown()).optional(),
-		consumers: z.record(z.string(), z.unknown()).optional(), errors: z.array(z.string()).optional(),
+		consumers: z.record(z.string(), z.unknown()).optional(),
+		home_fits: z.record(z.string(), z.unknown()).optional(), home_folders: z.record(z.string(), z.unknown()).optional(),
+		errors: z.array(z.string()).optional(),
 		thresholds: z.unknown().optional(), version_key: z.string().nullable().optional(),
 		model_note: z.string().optional(),
 		prComment: z.string().optional(),
@@ -300,12 +279,12 @@ async function structureResultReason(pi: ExecApi, cwd: string, head: string, evi
 	let result;
 	let text = "";
 	try { text = await readFile(path, "utf8"); result = schema.parse(JSON.parse(text)); }
-	catch { return refuse("merge-structure", `Agent rails: no valid structure_review() result for ${head} at ${path}; run structure_review() for this head, then merge (${proofsReference}).`); }
+	catch { return refuse("merge-structure", `Agent rails: no valid structure_review() result for ${head} at ${path}; run structure_review() for this head, then merge.`); }
 	if (!evidence.trusts(path, text)) return untrustedEvidence("structure_review()", head, path);
 	return structureBlock(result, head);
 }
 type PrCi = { reason: Refusal } | {
-	number: number; head: string; repository: string; base: string; headRef: string; state: string; author: { login: string; is_bot: boolean };
+	number: number; head: string; repository: string; base: string; headRef: string; state: string;
 	config: AgentRailsConfig | undefined; ciReason: Refusal | undefined;
 };
 // The turn-end status of the agent's PR: open is unmet while agents may merge; pending or failing CI
@@ -319,67 +298,16 @@ function prObligation(pr: PrCi): PrStatus {
 type PrIdentity = { head: string; repository: string };
 type PrState = Exclude<PrCi, { reason: Refusal }>;
 type MergeAt = { cwd: string; head: string; evidence: Evidence };
-type Proofs = { prove: boolean; structure: boolean };
-// The proof a merge needs: none unless its policy asks for proof; then gates.prove and gates.structureReview
-// decide whether prove() and structure_review() results are required.
-function proofsFor(proof: boolean, gates: AgentRailsConfig["gates"] | undefined): Proofs {
-	return { prove: proof && gates?.prove !== false, structure: proof && gates?.structureReview !== false };
-}
-async function proofReason(pi: ExecApi, at: MergeAt, proofs: Proofs): Promise<Refusal | undefined> {
-	const prove = proofs.prove ? await proveResultReason(pi, at.cwd, at.head, at.evidence) : undefined;
-	if (prove || !proofs.structure) return prove;
-	return structureResultReason(pi, at.cwd, at.head, at.evidence);
-}
-// A merge policy without proof matches by branch prefix only, so it holds only for a pull request that
-// carries no new code: a sync whose every changed path already has the default branch's content, or a
-// bot's pull request whose every commit the bot authored with a signature GitHub verified. Any other
-// pull request on that prefix needs proof. Returns why proof is needed, or undefined when it is not.
-async function proofFreeWhy(pi: ExecApi, cwd: string, pr: PrState): Promise<string | undefined> {
-	if (pr.author.is_bot && await botCommitsOnly(pi, cwd, pr)) return undefined;
-	const defaultBranch = pr.config?.repo.defaultBranch;
-	return defaultBranch ? syncOnlyWhy(pi, cwd, pr, defaultBranch) : "the config names no default branch";
-}
-// Whether every path the PR changes against its base already has the default branch's content.
-async function syncOnlyWhy(pi: ExecApi, cwd: string, pr: PrState, defaultBranch: string): Promise<string | undefined> {
-	const git = async (args: string[]) => {
-		const result = await pi.exec("git", args, { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
-		return { ok: result.code === 0 && !result.killed, ...result };
-	};
-	const fetched = await git(["fetch", "-q", "--no-tags", "origin", pr.head, `refs/heads/${pr.base}`, `refs/heads/${defaultBranch}`]);
-	if (!fetched.ok) return `git fetch of ${pr.head} failed: ${fetched.stderr.trim()}`;
-	const changed = await git(["diff", "--name-only", "-z", `origin/${pr.base}...${pr.head}`]);
-	if (!changed.ok) return `git diff origin/${pr.base}...${pr.head} failed: ${changed.stderr.trim()}`;
-	const changedPaths = changed.stdout.split("\0").filter(Boolean);
-	if (!changedPaths.length) return undefined;
-	const same = await git(["diff", "--quiet", `origin/${defaultBranch}`, pr.head, "--", ...changedPaths.map(path => `:(literal)${path}`)]);
-	return same.ok ? undefined : `it changes files to content that is not on ${defaultBranch}, so it carries new code`;
-}
-// Every commit of a bot's pull request is authored by that bot and carries a signature GitHub verified,
-// so no agent commit rides on a bot's branch.
-async function botCommitsOnly(pi: ExecApi, cwd: string, pr: PrState): Promise<boolean> {
-	const bot = `${pr.author.login.replace(/^app\//, "")}[bot]`;
-	const result = await pi.exec("gh", ["api", `repos/${pr.repository}/pulls/${pr.number}/commits`, "--paginate",
-		"--jq", ".[] | [.author.login // \"\", .commit.verification.verified] | @tsv"], { cwd, timeout: SUBPROCESS_TIMEOUT_MS });
-	if (result.code !== 0 || result.killed) return false;
-	const rows = result.stdout.trim().split("\n").filter(Boolean);
-	return rows.length > 0 && rows.every(row => row === `${bot}\ttrue`);
-}
-// A merge of the current head under its policy's proof: a proof-free policy whose PR carries new code
-// needs proof, and its refusal says why.
-async function policyProofReason(pi: ExecApi, at: MergeAt, pr: PrState, policy: AppliedPolicy): Promise<Refusal | undefined> {
-	const why = policy.proof ? undefined : await proofFreeWhy(pi, at.cwd, pr);
-	const refusal = await proofReason(pi, at, proofsFor(policy.proof || why !== undefined, pr.config?.gates));
-	if (refusal && why) return { ...refusal, reason: `${refusal.reason} ${policy.source} merges without proof only a PR with no new code; this one needs proof: ${why}.` };
-	return refusal ?? pr.ciReason;
-}
-// The merge policy for the PR's base and head decides the method and whether proof is needed.
 async function policyMergeReason(pi: ExecApi, args: string[], at: MergeAt, pr: PrState): Promise<Refusal | undefined> {
 	const policy = mergePolicyFor(pr.config?.mergePolicies ?? [], pr.base, pr.headRef);
 	const method = mergeMethodReason(args, policy);
 	if (method) return method;
-	if (pr.head === at.head) return policyProofReason(pi, at, pr, policy);
-	const next = proofsFor(policy.proof, pr.config?.gates).prove ? "prove() the current head" : "merge the current head";
-	return refuse("merge-head-stale", `Agent rails: PR head is ${pr.head}, not ${at.head}; ${next}`);
+	if (pr.head !== at.head) return refuse("merge-head-stale", `Agent rails: PR head is ${pr.head}, not ${at.head}; merge the current head`);
+	if (!policy.matched && pr.config?.gates.structureReview !== false) {
+		const structure = await structureResultReason(pi, at.cwd, at.head, at.evidence);
+		if (structure) return structure;
+	}
+	return pr.ciReason;
 }
 async function foreignRepository(pi: ExecApi, root: string, selector: string | undefined, repository: string): Promise<boolean> {
 	if (!selector || !/^https?:[/]{2}/i.test(selector)) return false;
@@ -525,15 +453,13 @@ async function subagentReason(map: Mapping, event: ToolEvent, ctx: ExtensionCont
 	if (!map.editTools.includes(event.toolName) || ctx.agent.kind === "main") return undefined;
 	return subagentPathReason([...pathArguments(event, map), ...(event.input.path === map.resolveDevice ? state.proposal : [])]);
 }
-type CommitRun = { code: RailCode; label: string; argv: string[] };
-function commitFailure(run: CommitRun, root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, repoOwned: boolean, log: string): Refusal {
-	if (result.killed) return refuse(run.code, `Agent rails: ${run.label} did not finish within the commit rail's ${COMMIT_CHECKS_TIMEOUT_MS / 1000}s budget in ${root}; make commands.commit faster, then commit again.`);
+function commitFailure(root: string, result: { code: number; killed?: boolean; stdout: string; stderr: string }, log: string): Refusal {
+	if (result.killed) return refuse("harness-checks", `Agent rails: harness checks (guardrails) did not finish within the commit rail's ${COMMIT_CHECKS_TIMEOUT_MS / 1000}s budget in ${root}; resolve the timeout, then commit again.`);
 	const output = `${result.stdout}\n${result.stderr}`.trim();
-	const failed = `Agent rails: ${run.label} failed in ${root} (exit ${result.code})`;
-	const audit = output.includes("SECURITY.dependency-audit") ? `\n${dependencyAuditNote}` : "";
+	const failed = `Agent rails: harness checks (guardrails) failed in ${root} (exit ${result.code})`;
 	const shown = output.length > commitOutputLimit ? `…${output.slice(-commitOutputLimit)}` : output;
-	return refuse(run.code, `${failed}; the failing step is at the end; full output: ${log}\n` +
-		`fix every finding in the repo, then commit again:\n${shown}${audit}${repoOwned ? "" : `\n${harnessOnlyNote}`}`, failed);
+	return refuse("harness-checks", `${failed}; the failing step is at the end; full output: ${log}\n` +
+		`fix every finding in the repo, then commit again:\n${shown}\n${harnessOnlyNote}`, failed);
 }
 const mergedOutput = (argv: string[]) => ["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv];
 // A GitHub token in a command lets any program call the API outside the rails.
@@ -730,7 +656,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		if (!cwd) throw new Error("cannot resolve PR action cwd");
 		const root = await repoRoot(cwd);
 		if (!root) throw new Error("PR checks require a validated local Git repository");
-		const result = await pi.exec("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,headRefOid,baseRefName,headRefName,state,author,statusCheckRollup,url"],
+		const result = await pi.exec("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,headRefOid,baseRefName,headRefName,state,statusCheckRollup,url"],
 			{ cwd, timeout: SUBPROCESS_TIMEOUT_MS });
 		if (result.code !== 0 || result.killed) return {
 			reason: refuse("merge-pr-unreadable", `Agent rails: cannot read PR head/CI via gh: ${result.stderr.trim()}; authenticate the GitHub account that owns this repository (gh auth switch) and retry.`,
@@ -743,7 +669,7 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 		}
 		const config = await publishConfig(pi, root);
 		return {
-			...identity, number: pr.number, base: pr.baseRefName, headRef: pr.headRefName, state: pr.state, author: pr.author, config,
+			...identity, number: pr.number, base: pr.baseRefName, headRef: pr.headRefName, state: pr.state, config,
 			ciReason: ciReason(pr.statusCheckRollup, config?.ci, identity),
 		};
 	}
@@ -862,9 +788,9 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			return `Agent rails: path check failed in ${root}: ${String(error)}`;
 		}
 	}
-	// gates.pathCheck runs the staged path check; gates.commitChecks runs commands.commit, then the harness checks.
+	// gates.pathCheck runs the staged path check; gates.commitChecks runs the harness checks.
 	async function commitChecksReason(root: string, config: AgentRailsConfig): Promise<Refusal | undefined> {
-		const { gates, commands } = config;
+		const { gates } = config;
 		if (gates.pathCheck) {
 			const pathResult = await repoExec(pi, [...harnessPathCommand, "--repo", root, "--event", "staged"], root, SUBPROCESS_TIMEOUT_MS);
 			if (pathResult.code !== 0 || pathResult.killed) {
@@ -873,20 +799,13 @@ export default function agentRails(pi: AgentRailsApi, options: Partial<AgentRail
 			}
 		}
 		if (!gates.commitChecks) return undefined;
-		const runs: CommitRun[] = [
-			{ code: "commit-checks", label: `commands.commit (${commands.commit.join(" ")})`, argv: commands.commit },
-			{ code: "harness-checks", label: "harness checks (guardrails)", argv: [...guardrailsCommand, "--repo", root] },
-		];
-		const deadline = Date.now() + COMMIT_CHECKS_TIMEOUT_MS;
-		for (const run of runs) {
-			const result = await repoExec(pi, mergedOutput(run.argv), root, Math.max(1, deadline - Date.now()));
-			if (result.code === 0 && !result.killed) continue;
-			const log = join(await commonDir(pi, root), "agent-rails", `${run.code}.log`);
-			await mkdir(dirname(log), { recursive: true });
-			await writeFile(log, `${result.stdout}\n${result.stderr}`);
-			return commitFailure(run, root, result, run.argv === commands.commit, log);
-		}
-		return undefined;
+		const argv = [...guardrailsCommand, "--repo", root];
+		const result = await repoExec(pi, mergedOutput(argv), root, COMMIT_CHECKS_TIMEOUT_MS);
+		if (result.code === 0 && !result.killed) return undefined;
+		const log = join(await commonDir(pi, root), "agent-rails", "harness-checks.log");
+		await mkdir(dirname(log), { recursive: true });
+		await writeFile(log, `${result.stdout}\n${result.stderr}`);
+		return commitFailure(root, result, log);
 	}
 	async function checkGroups(groups: Map<string, string[]>, ctx: ExtensionContext, state: ExtensionState, tool: string): Promise<Refusal[]> {
 		const errors: Refusal[] = [];

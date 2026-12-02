@@ -519,7 +519,7 @@ test("Git writes through the eval and github tools are refused", async () => {
 			"import subprocess\nsubprocess.run(['gh', 'pr', 'merge', '5'])", "import os\nos.system('git push origin main')",
 			"const { execSync } = require('node:child_process'); execSync('gh pr merge 5');", "await Bun.$`git push`", "!git commit --no-verify -m x",
 		]) assertBlocked(await h.call("eval", { code }), "eval code that runs git or gh", code);
-		for (const code of ["print('git is a tool')", "subprocess.run(['ls'])", "prove()"]) assert.equal(await h.call("eval", { code }), undefined, code);
+		for (const code of ["print('git is a tool')", "subprocess.run(['ls'])", "structure_review(repo, parent, head)"]) assert.equal(await h.call("eval", { code }), undefined, code);
 		for (const op of ["pr_create", "pr_push", "pr_checkout"]) assertBlocked(await h.call("github", { op }), `github tool's ${op}`, op);
 		for (const op of ["repo_view", "search_prs", "run_watch"]) assert.equal(await h.call("github", { op }), undefined, op);
 	} finally { h.cleanup(); }

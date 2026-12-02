@@ -30,10 +30,10 @@ export const RAIL_CODES = [
 	"worktree-base-unset", "worktree-origin", "worktree-placement",
 	// Commits.
 	"commit-alone", "commit-after-staging", "commit-scope", "commit-unstaged", "handoff-staged", "staged-path-check",
-	"commit-checks", "harness-checks", "judged-integrity",
+	"harness-checks", "judged-integrity",
 	// Publishing: push, PR and merge.
 	"autonomy-ask", "push-remote-head", "push-default-branch", "merge-alone", "merge-admin",
-	"merge-flag-unknown", "merge-args-ambiguous", "merge-head-format", "merge-method", "merge-head-stale", "merge-prove",
+	"merge-flag-unknown", "merge-args-ambiguous", "merge-head-format", "merge-method", "merge-head-stale",
 	"merge-structure", "merge-evidence-untrusted", "merge-pr-unreadable", "merge-foreign-repo", "merge-ci", "judged-evidence",
 	// Edits and handoff.
 	"path-check", "handoff-path-check",

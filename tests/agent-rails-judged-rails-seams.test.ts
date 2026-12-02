@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "bun:test";
 import { z } from "@oh-my-pi/pi-coding-agent";
-import { commitForm, harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, proveResult, structureResult, prBody } from "./agent-rails-seams.harness.ts";
+import { commitForm, harness, execute, reasonOf, isBlocked, askAutonomy, ciGate, harnessConfig, ciHead, ciBase, greenCi, mockPrCi, structureResult, prBody } from "./agent-rails-seams.harness.ts";
 import { commitMessage, evidenceText, impactConfig, scopeState, sections } from "../agent/extensions/agent-rails/lib/judged-rails.ts";
 import { Approvals, clip, registryDecide } from "../agent/extensions/agent-rails/lib/judge.ts";
 import { storePath } from "../agent/extensions/agent-rails/lib/decision-store.ts";
@@ -116,7 +116,6 @@ describe("implementation-integrity at a governed commit", () => {
 
 async function mergeable(h: Harness, view: Parameters<typeof mockPrCi>[2] = {}): Promise<string> {
 	h.govern();
-	await proveResult(h);
 	await structureResult(h);
 	mockPrCi(h, greenCi, { head: ciHead, selector: "3", ...view });
 	return `gh pr merge 3 --rebase --match-head-commit ${ciHead}`;

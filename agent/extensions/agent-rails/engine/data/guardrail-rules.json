@@ -2323,8 +2323,7 @@
         "run_event": "t3_nightly",
         "surviving_mutant_in_changed_behaviour_is_failure": true,
         "untested_or_unfinished_mutant_in_changed_behaviour_is_failure": true,
-        "mechanism": "normalised_mutation_report",
-        "proofs_covered_by_red_at_parent": true
+        "mechanism": "normalised_mutation_report"
       },
       "summary": "Fail when a mutation of changed code leaves every test green.",
       "remediation": {
@@ -2422,8 +2421,7 @@
           "unknown_fields_rejected": true,
           "path_matching": "fnmatchcase for globs; plain path or descendants",
           "check_matching": "exact finding sub-check when present; whole rule when omitted"
-        },
-        "prove_prerequisite": true
+        }
       },
       "summary": "Require every repo config value, allowing only four owner-approved exemptions.",
       "remediation": {
