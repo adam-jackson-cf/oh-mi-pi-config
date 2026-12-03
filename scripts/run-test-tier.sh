@@ -82,7 +82,7 @@ trap 'cleanup' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 run_bun() {
-  local args=(--preload ./scripts/bun-test-preload.ts) file file_tier
+  local args=(--preload ./tests/bun-test-preload.ts) file file_tier
   export TEST_TIER="$tier" OMP_TEST_HOME="$scratch/bun-home"
   # Seam tests spend much of their time waiting on real subprocesses. Give each file an
   # isolated worker and allow up to 60 seconds per test on slower machines.
@@ -106,8 +106,12 @@ run_bun() {
   fi
   args+=("${files[@]}")
   # Bun caches os.homedir() at startup, before running the preload.
+  export OMP_TEST_ORIGINAL_HOME="$HOME"
   mkdir -m 700 "$OMP_TEST_HOME"
   export HOME="$OMP_TEST_HOME"
+  export XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
+  export XDG_CACHE_HOME="$HOME/cache" XDG_STATE_HOME="$HOME/state"
+  mkdir -m 700 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
   if [[ -n "$coverage" ]]; then
     args=(--coverage --coverage-reporter=lcov "--coverage-dir=$coverage/bun-$tier" "${args[@]}")
     NODE_V8_COVERAGE="$coverage/node" exec bun test "${args[@]}"

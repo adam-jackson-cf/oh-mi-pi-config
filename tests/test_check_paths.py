@@ -33,6 +33,7 @@ class LayoutTests(unittest.TestCase):
     def test_misplaced_tests_require_root_test_folder(self) -> None:
         for path in (
             "foo.test.ts",
+            "scripts/bun-test-preload.ts",
             "src/test_feature.py",
             "tests/nested/foo.test.ts",
             "tests/nested/shared.harness.ts",
@@ -59,6 +60,7 @@ class LayoutTests(unittest.TestCase):
             "tests/test_feature.py",
             "tests/feature.test.ts",
             "tests/shared.harness.ts",
+            "tests/bun-test-preload.ts",
             "tests/fixture.json",
             "tests/_subprocess.py",
             "tests/conftest.py",
