@@ -141,14 +141,25 @@ function installFsGuards(): void {
 	] as const;
 	for (const [name, check] of operations) {
 		const syncName = `${name}Sync` as const;
-		const asyncGuard = guard(fs[name], check);
-		const syncGuard = guard(fs[syncName], check);
-		const promiseGuard = guard(fsPromises[name], check, true);
-		spyOn(fsExports, name).mockImplementation(asyncGuard);
-		spyOn(fsExports, syncName).mockImplementation(syncGuard);
-		spyOn(fsPromisesExports, name).mockImplementation(promiseGuard);
-		Object.assign(fs, { [name]: asyncGuard, [syncName]: syncGuard });
-		Object.assign(fsPromises, { [name]: promiseGuard });
+		// Some fs methods are absent at runtime on platforms that do not support them.
+		// oxlint-disable-next-line anti-slop/no-runtime-typeof
+		if (typeof fs[name] === "function") {
+			const asyncGuard = guard(fs[name], check);
+			spyOn(fsExports, name).mockImplementation(asyncGuard);
+			Object.assign(fs, { [name]: asyncGuard });
+		}
+		// oxlint-disable-next-line anti-slop/no-runtime-typeof
+		if (typeof fs[syncName] === "function") {
+			const syncGuard = guard(fs[syncName], check);
+			spyOn(fsExports, syncName).mockImplementation(syncGuard);
+			Object.assign(fs, { [syncName]: syncGuard });
+		}
+		// oxlint-disable-next-line anti-slop/no-runtime-typeof
+		if (typeof fsPromises[name] === "function") {
+			const promiseGuard = guard(fsPromises[name], check, true);
+			spyOn(fsPromisesExports, name).mockImplementation(promiseGuard);
+			Object.assign(fsPromises, { [name]: promiseGuard });
+		}
 	}
 	const streamGuard = guard(fs.createWriteStream, checkFirst);
 	spyOn(fsExports, "createWriteStream").mockImplementation(streamGuard);
