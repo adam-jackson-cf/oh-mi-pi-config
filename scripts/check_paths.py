@@ -105,11 +105,15 @@ def layout_error(repo: Path, path: str) -> str | None:
         return None
     # A *.harness.ts module holds helpers several bun test files share; it registers no
     # tests, so importing it never makes another file's tests run again in that file.
-    is_test = file.name.endswith((".test.ts", ".harness.ts")) or (
-        file.suffix == ".py"
-        and (
-            file.name.startswith("test_")
-            or file.name in {"_subprocess.py", "conftest.py"}
+    is_test = (
+        file.name == "bun-test-preload.ts"
+        or file.name.endswith((".test.ts", ".harness.ts"))
+        or (
+            file.suffix == ".py"
+            and (
+                file.name.startswith("test_")
+                or file.name in {"_subprocess.py", "conftest.py"}
+            )
         )
     )
     if is_test and file.parent != Path("tests"):

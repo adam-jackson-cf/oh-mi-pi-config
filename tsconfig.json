@@ -29,7 +29,6 @@
     "orca-plugins/**/*.ts",
     "orca-plugins/**/*.js",
     "orca-plugins/**/*.mjs",
-    "scripts/bun-test-preload.ts",
     "tools/**/*.ts",
     "tests/**/*.ts"
   ],

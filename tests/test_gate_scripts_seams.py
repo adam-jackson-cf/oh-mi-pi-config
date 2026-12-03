@@ -94,6 +94,7 @@ def checkout() -> Any:
             "scripts/check_paths.py",
             "scripts/install-quality-gates.sh",
             ".githooks/pre-commit",
+            "tests/bun-test-preload.ts",
         ):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(SOURCE / name, root / name)
@@ -186,7 +187,7 @@ def test_t1_runs_fast_pytest_and_bun_files_outside_the_seams(
         "bun",
         "test",
         "--preload",
-        "./scripts/bun-test-preload.ts",
+        "./tests/bun-test-preload.ts",
         "./tests/unit.test.ts",
     ]
     [pytest_call] = pytest_runs(calls)
@@ -218,7 +219,7 @@ def test_t2_runs_only_seams_and_writes_both_reports(
     ]
     assert bun[5:10] == [
         "--preload",
-        "./scripts/bun-test-preload.ts",
+        "./tests/bun-test-preload.ts",
         "--timeout",
         "60000",
         f"--parallel={bun_workers}",

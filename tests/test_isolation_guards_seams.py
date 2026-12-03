@@ -66,22 +66,88 @@ def test_original_home_write(method):
 
 BUN_PROBE = """
 import { expect, test } from "bun:test";
-import cp, { exec, spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { $ } from "bun";
+import cp, * as cpExports from "node:child_process";
+import fs, { createWriteStream, writeFile, writeFileSync } from "node:fs";
+import fsPromises, { writeFile as writeFilePromise } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 test("isolates HOME and XDG directories", () => {
     const home = homedir();
     expect(process.env.TEST_TIER).toBe(process.env.EXPECTED_TIER);
     expect(home).toBe(process.env.HOME);
     expect(home).not.toBe(process.env.EXPECTED_ORIGINAL_HOME);
+    expect(process.env.OMP_TEST_ORIGINAL_HOME).toBe(process.env.EXPECTED_ORIGINAL_HOME);
+    expect(fs.statSync(home).mode & 0o777).toBe(0o700);
     for (const name of ["CONFIG", "DATA", "CACHE", "STATE"]) {
         const directory = process.env["XDG_" + name + "_HOME"];
         expect(dirname(directory)).toBe(home);
+        expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
         writeFileSync(join(directory, "probe"), "isolated");
     }
+});
+
+test("guards filesystem destinations in both tiers", async () => {
+    const writes = [
+        (path) => writeFileSync(path, "probe"),
+        (path) => fs.writeFileSync(Buffer.from(path), "probe"),
+        (path) => promisify(writeFile)(path, "probe"),
+        (path) => promisify(fs.writeFile)(path, "probe"),
+        (path) => writeFilePromise(pathToFileURL(path), "probe"),
+        (path) => fsPromises.writeFile(path, "probe"),
+        (path) => fs.promises.writeFile(path, "probe"),
+        (path) => Bun.write(path, "probe"),
+        (path) => Bun.write(Bun.file(path), "probe"),
+        (path) => Bun.file(path).write("probe"),
+    ];
+    const original = process.env.EXPECTED_ORIGINAL_HOME;
+    const redirected = join(process.env.HOME, "allowed");
+    const alias = join(process.env.HOME, "original-alias");
+    fs.symlinkSync(original, alias);
+    const forbidden = [
+        join(original, "blocked"),
+        join(alias, "blocked"),
+        join(alias, "missing-directory", "blocked"),
+        process.env.DANGLING_HOME_ALIAS,
+    ];
+    for (const write of writes) {
+        for (const path of forbidden) {
+            await expect(Promise.resolve().then(() => write(path))).rejects.toThrow(
+                "Tests cannot write to the original home",
+            );
+        }
+        await write(redirected);
+        expect(fs.readFileSync(redirected, "utf8")).toBe("probe");
+        fs.unlinkSync(redirected);
+    }
+
+    for (const mutate of [
+        (path) => fs.openSync(path, "w"),
+        (path) => fsPromises.open(path, fs.constants.O_CREAT | fs.constants.O_WRONLY),
+        (path) => createWriteStream(path),
+        (path) => fs.createWriteStream(path),
+        (path) => fs.mkdtempSync(path),
+        (path) => fs.renameSync(redirected, path),
+        (path) => fsPromises.copyFile(redirected, path),
+        (path) => fs.linkSync(redirected, path),
+        (path) => fs.symlinkSync(redirected, path),
+        (path) => Bun.file(path).writer(),
+        (path) => Bun.file(path).delete(),
+        (path) => Bun.file(path).unlink(),
+    ]) {
+        await expect(Promise.resolve().then(() => mutate(join(alias, "blocked")))).rejects.toThrow(
+            "Tests cannot write to the original home",
+        );
+    }
+    await using readOnly = await fsPromises.open(join(original, "readable"), "r");
+    expect(await readOnly.readFile("utf8")).toBe("readable");
+    expect(() => fs.renameSync(join(original, "readable"), redirected)).toThrow(
+        "Tests cannot write to the original home",
+    );
 });
 
 test("enforces the selected process and network policy", async () => {
@@ -89,15 +155,33 @@ test("enforces the selected process and network policy", async () => {
         expect(Bun.spawnSync(["true"]).exitCode).toBe(0);
         return;
     }
+    const processError = "Fast tests cannot start processes";
     for (const run of [
         () => Bun.spawn(["true"]), () => Bun.spawnSync(["true"]),
-        () => spawn("true"), () => cp.spawnSync("true"), () => exec("true"),
+        () => Bun.$`true`, () => $`true`, () => Bun.$.nothrow()`true`,
+        () => new Bun.$.Shell()`true`,
         () => require("child_process").execSync("true"),
     ]) {
-        expect(run).toThrow("Fast tests cannot start processes");
+        expect(run).toThrow(processError);
     }
-    expect(() => connect({host: "127.0.0.1", port: 1})).toThrow("Fast tests cannot use the network");
-    await expect(fetch("http://127.0.0.1:1")).rejects.toThrow("Fast tests cannot use the network");
+    for (const module of [cp, cpExports]) {
+        for (const method of ["exec", "execFile", "execFileSync", "execSync", "fork", "spawn", "spawnSync"]) {
+            expect(() => module[method]("true")).toThrow(processError);
+        }
+    }
+
+    const networkError = "Fast tests cannot use the network";
+    const tcp = {hostname: "127.0.0.1", port: 0, socket: {}};
+    for (const run of [
+        () => connect({host: "127.0.0.1", port: 1}),
+        () => Bun.connect({...tcp, port: 1}),
+        () => Bun.listen(tcp),
+        () => Bun.serve({hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe")}),
+        () => Bun.udpSocket({hostname: "127.0.0.1", port: 0}),
+        () => fetch("http://127.0.0.1:1"),
+    ]) {
+        await expect(Promise.resolve().then(run)).rejects.toThrow(networkError);
+    }
 });
 """
 
@@ -161,20 +245,33 @@ def test_bun_isolation(
     repo = tmp_path / "repo"
     scripts = repo / "scripts"
     scripts.mkdir(parents=True)
-    for script in ("run-test-tier.sh", "bun-test-preload.ts"):
-        shutil.copy(ROOT / "scripts" / script, scripts)
+    shutil.copy(ROOT / "scripts/run-test-tier.sh", scripts)
     tests = repo / "tests"
     tests.mkdir()
+    shutil.copy(ROOT / "tests/bun-test-preload.ts", tests)
     (tests / f"probe{suffix}.test.ts").write_text(BUN_PROBE)
     run_text(["git", "init", "-q"], cwd=repo, timeout=TIMEOUT, check=True)
-    scratch = tmp_path / "scratch"
+    original = Path(original_env["HOME"])
+    scratch = (original if tier == "t2" else tmp_path) / "scratch"
     scratch.mkdir()
+    (original / "readable").write_text("readable")
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(original / "missing")
     result = run_text(
         ["bash", str(scripts / "run-test-tier.sh"), tier, "--framework", "bun"],
         cwd=repo,
-        env={**original_env, "EXPECTED_TIER": tier, "TMPDIR": str(scratch)},
+        env={
+            **original_env,
+            "EXPECTED_TIER": tier,
+            "TMPDIR": str(scratch),
+            "DANGLING_HOME_ALIAS": str(dangling),
+        },
         timeout=TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert list(Path(original_env["HOME"]).iterdir()) == []
+    expected = (
+        [original / "readable", scratch] if tier == "t2" else [original / "readable"]
+    )
+    assert sorted(original.iterdir()) == expected
+    assert (original / "readable").read_text() == "readable"
     assert list(scratch.iterdir()) == []
