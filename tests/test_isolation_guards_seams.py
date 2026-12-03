@@ -1,6 +1,7 @@
 """Exercise the isolation guards in fresh test-runner processes."""
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -50,6 +51,20 @@ def test_process_and_network():
         socket.create_connection(("127.0.0.1", 1), timeout=0.1)
 
 
+@pytest.mark.fast
+@pytest.mark.parametrize("kind", ["write", "process", "network"])
+def test_swallowed_violation(kind):
+    try:
+        if kind == "write":
+            (Path(os.environ["EXPECTED_ORIGINAL_HOME"]) / "swallowed").write_text("probe")
+        elif kind == "process":
+            subprocess.run([sys.executable, "-c", "pass"], check=True)
+        else:
+            socket.getaddrinfo("127.0.0.1", 1)
+    except Exception:
+        pass
+
+
 @pytest.mark.parametrize("method", ["absolute", "directory_fd"])
 def test_original_home_write(method):
     original = Path(os.environ["EXPECTED_ORIGINAL_HOME"])
@@ -67,14 +82,17 @@ def test_original_home_write(method):
 BUN_PROBE = """
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import cp, * as cpExports from "node:child_process";
+import cp, { ChildProcess } from "node:child_process";
+import * as cpExports from "node:child_process";
+import { createSocket } from "node:dgram";
 import fs, { createWriteStream, writeFile, writeFileSync } from "node:fs";
 import fsPromises, { writeFile as writeFilePromise } from "node:fs/promises";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import workerThreads, { Worker as ThreadWorker } from "node:worker_threads";
 
 test("isolates HOME and XDG directories", () => {
     const home = homedir();
@@ -148,6 +166,7 @@ test("guards filesystem destinations in both tiers", async () => {
     expect(() => fs.renameSync(join(original, "readable"), redirected)).toThrow(
         "Tests cannot write to the original home",
     );
+    console.log("Filesystem guard assertions passed");
 });
 
 test("enforces the selected process and network policy", async () => {
@@ -179,10 +198,44 @@ test("enforces the selected process and network policy", async () => {
         () => Bun.serve({hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe")}),
         () => Bun.udpSocket({hostname: "127.0.0.1", port: 0}),
         () => fetch("http://127.0.0.1:1"),
+        () => fetch.preconnect("http://127.0.0.1:1"),
     ]) {
         await expect(Promise.resolve().then(run)).rejects.toThrow(networkError);
     }
+    console.log("Process and network guard assertions passed");
 });
+
+if (process.env.EXPECTED_TIER === "t1") {
+    const processError = "Fast tests cannot start processes";
+    const networkError = "Fast tests cannot use the network";
+    for (const [name, message, run] of [
+        ["dgram.bind", networkError, (socket) => socket.bind(0, "127.0.0.1")],
+        ["dgram.connect", networkError, (socket) => socket.connect(1, "127.0.0.1")],
+        ["dgram.send", networkError, (socket) => socket.send("probe", 1, "127.0.0.1")],
+        ["net.Server.listen", networkError, () => createServer().listen(0, "127.0.0.1").close()],
+        ["WebSocket", networkError, () => new WebSocket("ws://127.0.0.1:1").close()],
+        ["globalThis.WebSocket", networkError, () => new globalThis.WebSocket("ws://127.0.0.1:1").close()],
+        ["workerThreads.Worker", processError, () => new workerThreads.Worker("", {eval: true}).terminate()],
+        ["named Worker", processError, () => new ThreadWorker("", {eval: true}).terminate()],
+        ["globalThis.Worker", processError, () => new globalThis.Worker("data:text/javascript,").terminate()],
+        ["ChildProcess.spawn", processError, () => new ChildProcess().spawn({file: "true", args: ["true"]})],
+    ]) {
+        test(`reports a swallowed ${name} violation`, () => {
+            const socket = createSocket("udp4");
+            let caught;
+            try {
+                run(socket);
+            } catch (error) {
+                caught = error;
+            } finally {
+                socket.close();
+            }
+            expect(caught).toBeInstanceOf(Error);
+            expect(caught.message).toBe(message);
+            console.log(`Caught the ${name} guard`);
+        });
+    }
+}
 """
 
 
@@ -234,7 +287,16 @@ def test_pytest_isolation(
     output = result.stdout + result.stderr
     assert result.returncode == 1, output
     assert "Tests cannot write to the original home" in output
-    assert f"2 failed, {2 if marker == 'fast' else 1} passed" in output
+    if marker == "fast":
+        for message in (
+            "Tests cannot write to the original home (open)",
+            "Fast tests cannot start processes (subprocess.Popen)",
+            "Fast tests cannot use the network (socket.getaddrinfo)",
+        ):
+            assert f"Test isolation violations: {message}" in output
+        assert "6 failed, 1 passed" in output
+    else:
+        assert "2 failed, 1 passed" in output
     assert list(Path(original_env["HOME"]).iterdir()) == []
 
 
@@ -268,7 +330,34 @@ def test_bun_isolation(
         },
         timeout=TIMEOUT,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "Filesystem guard assertions passed" in output
+    assert (
+        "Test isolation violations: Tests cannot write to the original home" in output
+    )
+    if tier == "t1":
+        assert "Process and network guard assertions passed" in output
+        for name in (
+            "dgram.bind",
+            "dgram.connect",
+            "dgram.send",
+            "net.Server.listen",
+            "WebSocket",
+            "globalThis.WebSocket",
+            "workerThreads.Worker",
+            "named Worker",
+            "globalThis.Worker",
+            "ChildProcess.spawn",
+        ):
+            assert f"Caught the {name} guard" in output
+        assert (
+            len(re.findall(r"^error: Test isolation violations:", output, re.M)) == 12
+        )
+        assert re.search(r"^\s*12 fail\s*$", output, re.M), output
+    else:
+        assert len(re.findall(r"^error: Test isolation violations:", output, re.M)) == 1
+        assert re.search(r"^\s*1 fail\s*$", output, re.M), output
     expected = (
         [original / "readable", scratch] if tier == "t2" else [original / "readable"]
     )

@@ -48,10 +48,16 @@ WRITE_PATHS = {
 
 _fast = False
 _checking_writes = False
+_violations: list[str] = []
 
 
 class IsolationError(RuntimeError):
     """An operation crossed a test isolation boundary."""
+
+
+def isolation_error(message: str) -> IsolationError:
+    _violations.append(message)
+    return IsolationError(message)
 
 
 def descriptor_path(fd: int) -> Path:
@@ -121,14 +127,14 @@ def install_guards(config: pytest.Config, original_home: Path, home: Path) -> No
         if not active:
             return
         if _fast and event in PROCESS_EVENTS:
-            raise IsolationError(f"Fast tests cannot start processes ({event})")
+            raise isolation_error(f"Fast tests cannot start processes ({event})")
         if _fast and event in NETWORK_EVENTS:
-            raise IsolationError(f"Fast tests cannot use the network ({event})")
+            raise isolation_error(f"Fast tests cannot use the network ({event})")
         if not _checking_writes:
             return
         for path in written_paths(event, args):
             if writes_to_original_home(path, original_home, home):
-                raise IsolationError(
+                raise isolation_error(
                     f"Tests cannot write to the original home ({event})"
                 )
 
@@ -175,6 +181,7 @@ def pytest_collection() -> Generator[None, object, object]:
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
     global _checking_writes, _fast
+    _violations.clear()
     _checking_writes = True
     _fast = item.get_closest_marker("fast") is not None
     try:
@@ -182,3 +189,16 @@ def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object
     finally:
         _fast = False
         _checking_writes = False
+        _violations.clear()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport() -> Generator[
+    None, pytest.TestReport, pytest.TestReport
+]:
+    report = yield
+    if _violations and report.passed:
+        report.outcome = "failed"
+        report.longrepr = "Test isolation violations: " + "; ".join(_violations)
+    _violations.clear()
+    return report

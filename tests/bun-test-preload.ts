@@ -1,11 +1,30 @@
-import { spyOn } from "bun:test";
+import { afterEach, beforeEach, spyOn } from "bun:test";
 import childProcess, * as childProcessExports from "node:child_process";
+import { Socket as DatagramSocket } from "node:dgram";
 import fs, * as fsExports from "node:fs";
 import fsPromises, * as fsPromisesExports from "node:fs/promises";
-import { Socket } from "node:net";
+import { Server, Socket } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import workerThreads, * as workerThreadExports from "node:worker_threads";
+
+const violations: string[] = [];
+
+beforeEach(() => {
+	violations.length = 0;
+});
+
+afterEach(() => {
+	if (violations.length === 0) return;
+	const entries = violations.splice(0);
+	throw new Error(`Test isolation violations: ${entries.join("; ")}`);
+});
+
+function isolationError(message: string): Error {
+	violations.push(message);
+	return new Error(message);
+}
 
 const originalHome = process.env["OMP_TEST_ORIGINAL_HOME"] ?? homedir();
 const runnerHome = process.env["OMP_TEST_HOME"];
@@ -78,7 +97,7 @@ function checkPath(value: PathValue | undefined, suffix = ""): void {
 	const entry = join(canonical(dirname(path)), basename(path));
 	for (const candidate of [target, entry]) {
 		if (!inside(candidate, isolatedHome) && protectedHomes.some((root) => inside(candidate, root))) {
-			throw new Error(`Tests cannot write to the original home (${candidate})`);
+			throw isolationError(`Tests cannot write to the original home (${candidate})`);
 		}
 	}
 }
@@ -192,11 +211,11 @@ function installBunFileGuards(): void {
 }
 
 function blockProcess(): never {
-	throw new Error("Fast tests cannot start processes");
+	throw isolationError("Fast tests cannot start processes");
 }
 
 function blockNetwork(): never {
-	throw new Error("Fast tests cannot use the network");
+	throw isolationError("Fast tests cannot use the network");
 }
 
 function installFastGuards(): void {
@@ -216,12 +235,29 @@ function installFastGuards(): void {
 	Bun.serve = blockNetwork;
 	Bun.udpSocket = blockNetwork;
 	Socket.prototype.connect = blockNetwork;
-	Object.assign(globalThis, { fetch: () => Promise.reject(new Error("Fast tests cannot use the network")) });
+	Server.prototype.listen = blockNetwork;
+	DatagramSocket.prototype.bind = blockNetwork;
+	DatagramSocket.prototype.connect = blockNetwork;
+	DatagramSocket.prototype.send = blockNetwork;
+	globalThis.WebSocket = new Proxy(globalThis.WebSocket, { construct: blockNetwork });
+	globalThis.fetch = Object.assign(async () => blockNetwork(), { preconnect: blockNetwork });
 
+	const childPrototype = childProcess.ChildProcess.prototype;
+	// The low-level spawn method is available at runtime but absent from the Node types.
+	// oxlint-disable-next-line anti-slop/no-runtime-typeof
+	if ("spawn" in childPrototype && typeof childPrototype.spawn === "function") {
+		Object.assign(childPrototype, { spawn: blockProcess });
+	}
 	for (const name of ["exec", "execFile", "execFileSync", "execSync", "fork", "spawn", "spawnSync"] as const) {
 		Object.assign(childProcess, { [name]: blockProcess });
 		spyOn(childProcessExports, name).mockImplementation(blockProcess);
 	}
+	const blockedWorker = new Proxy(workerThreads.Worker, { construct: blockProcess });
+	// Bun's spy typing extracts only call signatures, including for constructor spies.
+	const workerExports: { Worker: typeof workerThreads.Worker | typeof blockProcess } = workerThreadExports;
+	spyOn(workerExports, "Worker").mockImplementation(blockProcess);
+	workerThreads.Worker = blockedWorker;
+	globalThis.Worker = new Proxy(globalThis.Worker, { construct: blockProcess });
 }
 
 installFsGuards();
