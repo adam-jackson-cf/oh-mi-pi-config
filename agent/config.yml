@@ -55,16 +55,14 @@ task:
   isolation:
     enabled: true
   enableLsp: true
-  agentServiceTierOverrides:
-    sonic: priority
-    task: priority
-    kiss: priority
+  maxConcurrency: 8
+  maxRecursionDepth: 1
   agentModelOverrides:
     reviewer: "@reviewer"
     scout: anthropic/claude-haiku-5-5:medium
   perCallModel: "on"
 find:
-  enabled: "on"
+  enabled: "off"
 session:
   warnCost: 150
 checkpoint:
@@ -79,6 +77,7 @@ extendedContext: false
 compaction:
   enabled: true
   handoffSaveToDisk: true
+  keepRecentTokens: 48000
   methodOrder:
     - handoff
     - shake

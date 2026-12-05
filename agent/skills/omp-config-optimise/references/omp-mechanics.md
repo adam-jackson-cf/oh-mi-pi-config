@@ -29,13 +29,30 @@ the docs live at `omp://models.md`, `omp://settings.md`,
 
 ## Tasks and workflows
 
-- `task.maxRecursionDepth` defaults to 2: main → lead agent → peer works; a
-  peer cannot spawn further.
+- `task.maxRecursionDepth` defaults to `1` on OMP 19.4.1 (changed from `2` on
+  18.x) and is pinned to `1` in `agent/config.yml`: the main session can spawn
+  subagents, and subagents have `task` stripped and `spawns` cleared at
+  `depth >= maxRecursionDepth`. Same-agent self-recursion is also blocked by
+  `PI_BLOCKED_AGENT`. Depth-2 peer spawning (`innovation-council`,
+  `experiment-design`) requires `task.maxRecursionDepth: 2` or launching peers
+  from the main session.
+- `task.maxConcurrency` defaults to `32` and is set to `8` in `agent/config.yml`
+  to mechanically cap concurrent subagents.
 - `task.enableEffort` exposes per-spawn `effort: lo|med|hi` mapped onto the
   resolved model's lowest/middle/highest effort, clamped by `task.maxEffort`.
   The clamp is global, so a low `maxEffort` also caps council spawns.
-- `task.agentServiceTierOverrides[agent]` sets the Fast/priority tier per agent;
+- `task.agentServiceTierOverrides[agent]` sets the Fast/priority tier per agent
+  (unset in `agent/config.yml` so background subagents use standard tier);
   Vibe workers use `tier.subagent` instead.
+- `find.enabled` accepts `"auto" | "on" | "off"` (set to `"off"` in
+  `agent/config.yml`). Setting `"off"` removes the session `find` tool from
+  the built-in tool surface while leaving the `omp find` CLI command (used by
+  `scripts/device_rollout.py`) unaffected.
+- `compaction.keepRecentTokens` defaults to `20000` and is set to `48000` in
+  `agent/config.yml`; `compaction.prepare` uses it as the recent-token retention
+  floor for `soft` and speculative compaction. OMP 19.4.1 exposes no separate
+  retention-floor setting for `handoff` or `shake` (remote v2 uses
+  `compaction.v2RetainedMessageBudget`, default `64000`).
 - Bundled agents without a role alias in their frontmatter (e.g. `reviewer`) ignore a same-named
   `modelRoles` entry and inherit the parent model. Route them with
   `task.agentModelOverrides[agent]: "@<role>"` (verified 2026-09-28).

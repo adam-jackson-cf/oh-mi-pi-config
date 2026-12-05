@@ -54,7 +54,7 @@ user's own `agy` sign-in, so each device needs `agy` installed
 
 OMP supplies bundled agents; this repository deliberately does not shadow them
 locally. Its tracked custom-agent surface in `agent/agents/` is limited to
-judgment and specialist roles: `kiss`, `designer`, `operator`,
+judgment and specialist roles: `kiss`, `designer`, `operator`, `verifier`,
 `innovation-council`, `innovation-challenger`, `innovation-gemini-challenger`,
 `experiment-design`, and `experiment-peer`.
 

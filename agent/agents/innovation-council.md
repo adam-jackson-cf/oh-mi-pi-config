@@ -2,7 +2,8 @@
 name: innovation-council
 description:
   "Exceptional-task planning council. Use only for high-uncertainty, high-impact
-  problems that require novel options and adversarial design review."
+  architecture, design, or experiment reviews; never for routine code edits,
+  debugging, or single-file changes."
 tools:
   - read
   - find

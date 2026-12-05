@@ -14,10 +14,8 @@
 
 ## Code discovery order
 
-1. Behaviour or concept: `find`, with synonyms as `-k` keywords. Re-run per folder until no
-   new files appear.
-2. Symbols, definitions, references, blast radius: `lsp`; structural patterns: `ast_grep`.
-3. Exact text or file names, and confirming a negative `find` result: `grep`, `glob`.
+1. Symbols, definitions, references, blast radius: `lsp`; structural patterns: `ast_grep`.
+2. Exact text or file names: `grep`, `glob`.
 
 ## Research Coverage
 
