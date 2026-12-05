@@ -41,9 +41,10 @@ the docs live at `omp://models.md`, `omp://settings.md`,
 - `task.enableEffort` exposes per-spawn `effort: lo|med|hi` mapped onto the
   resolved model's lowest/middle/highest effort, clamped by `task.maxEffort`.
   The clamp is global, so a low `maxEffort` also caps council spawns.
-- `task.agentServiceTierOverrides[agent]` sets the Fast/priority tier per agent
-  (unset in `agent/config.yml` so background subagents use standard tier);
-  Vibe workers use `tier.subagent` instead.
+- `tier.subagent` defaults to `"inherit"`, so subagents copy the parent's live
+  `/fast` tiers; `agent/config.yml` sets it to `"none"` so background subagents
+  use standard tier even when the parent runs priority.
+  `task.agentServiceTierOverrides[agent]` (unset here) would override it per agent.
 - `find.enabled` accepts `"auto" | "on" | "off"` (set to `"off"` in
   `agent/config.yml`). Setting `"off"` removes the session `find` tool from
   the built-in tool surface while leaving the `omp find` CLI command (used by

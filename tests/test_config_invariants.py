@@ -27,11 +27,26 @@ def _load_frontmatter(agent_file: Path) -> dict[str, Any]:
     return data
 
 
-def test_no_priority_service_tier_overrides_for_background_subagents() -> None:
-    task = _load_config().get("task", {})
-    assert isinstance(task, dict)
-    overrides = task.get("agentServiceTierOverrides")
-    assert overrides is None or "priority" not in overrides.values()
+def _omp_resolve_subagent_tiers(setting: str, parent: dict[str, str]) -> dict[str, str]:
+    if setting == "inherit":
+        return dict(parent)
+    if setting == "none":
+        return {}
+    return dict.fromkeys(parent, setting)
+
+
+def test_priority_parent_gives_background_subagents_no_priority_tier() -> None:
+    config = _load_config()
+    parent = {"openai": "priority", "anthropic": "priority"}
+    subagent_setting = config.get("tier", {}).get("subagent", "inherit")
+    assert (
+        "priority" not in _omp_resolve_subagent_tiers(subagent_setting, parent).values()
+    )
+
+    overrides = config.get("task", {}).get("agentServiceTierOverrides") or {}
+    for agent, setting in overrides.items():
+        resolved = _omp_resolve_subagent_tiers(setting, parent)
+        assert "priority" not in resolved.values(), f"{agent}: override {setting!r}"
 
 
 def test_deterministic_tool_surface_and_task_bounds() -> None:
