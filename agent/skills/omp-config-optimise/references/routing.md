@@ -48,8 +48,8 @@ routing changes. Claude routes use `anthropic`; GPT routes use `openai-codex`; G
 
 ## Service tiers
 
-`task.agentServiceTierOverrides` is unset: no background subagent requests the
-`priority` service tier.
+`tier.subagent: none` and `task.agentServiceTierOverrides` is unset: background
+subagents use standard tier even when the parent session has `/fast` priority on.
 
 ## Watch items
 

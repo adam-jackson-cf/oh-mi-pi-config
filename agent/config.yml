@@ -61,6 +61,8 @@ task:
     reviewer: "@reviewer"
     scout: anthropic/claude-haiku-5-5:medium
   perCallModel: "on"
+tier:
+  subagent: none
 find:
   enabled: "off"
 session:
