@@ -15,7 +15,8 @@ routing changes. Claude routes use `anthropic`; GPT routes use `openai-codex`; G
 - `designer` → Sonnet 5.5 : medium. Used by `designer` agent. Owner decision 2026-09-30; no design
   experiment exists.
 - `reviewer` → GPT-6.1 Sol : medium. Used by bundled `reviewer` through
-  `task.agentModelOverrides.reviewer: "@reviewer"`; without the override it inherited the parent's
+  `task.agentModelOverrides.reviewer: "@reviewer"` and custom `verifier` via
+  `model: ["@reviewer"]`; without the override bundled `reviewer` inherited the parent's
   model (fresh-process check 2026-09-28). Owner decision 2026-11-22 after two pre-registered runs:
   seeded defects (`~/omp-experiments/review-detection-2026-11-22/`) hit the ceiling; real defects from
   this repo's history (`~/omp-experiments/review-real-defects-2026-11-22/`, 15 cases, 26 defects) gave
@@ -47,10 +48,8 @@ routing changes. Claude routes use `anthropic`; GPT routes use `openai-codex`; G
 
 ## Service tiers
 
-`task.agentServiceTierOverrides` sets `priority` for exactly three agents:
-`sonic`, `task` and `kiss`. Their routes are respectively GPT-6 Luna `low`,
-Haiku 5.5 `high` and GPT-6.1 Sol `low`. Whether Anthropic honours `priority` for the `task`
-route is unverified. Other agents have no per-agent tier override.
+`task.agentServiceTierOverrides` is unset: no background subagent requests the
+`priority` service tier.
 
 ## Watch items
 

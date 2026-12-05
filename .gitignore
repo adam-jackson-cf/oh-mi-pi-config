@@ -80,6 +80,7 @@ agent/agents/*
 !agent/agents/innovation-gemini-challenger.md
 !agent/agents/kiss.md
 !agent/agents/operator.md
+!agent/agents/verifier.md
 
 !agent/extensions/
 agent/extensions/*
@@ -107,6 +108,7 @@ tests/*
 !tests/test_check_coverage_seams.py
 !tests/test_check_paths.py
 !tests/test_check_paths_seams.py
+!tests/test_config_invariants.py
 !tests/test_delivery_policy.py
 !tests/test_device_rollout.py
 !tests/test_device_rollout_seams.py
